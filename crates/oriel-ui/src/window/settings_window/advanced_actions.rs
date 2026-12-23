@@ -1,6 +1,8 @@
 //! Worker-owned Git/default-FM discovery and actions; owner inbox opens folders.
 use super::*;
 use advanced_page::{Git, Update};
+#[cfg(feature = "release")]
+use oriel_shell::archive_assoc::{self, Action as ArchiveAction};
 use oriel_shell::{default_fm::SettingsAction, file_dialog_reg};
 
 enum FileDialogAction {
@@ -45,6 +47,8 @@ impl State {
             }
         }
         self.query_associations();
+        #[cfg(feature = "release")]
+        self.start_archive_assoc(ArchiveAction::Query);
         self.refresh_advanced();
     }
     pub(super) fn query_associations(&mut self) {
@@ -101,6 +105,27 @@ impl State {
                     Err(e) => {
                         self.advanced.message = Some(TextKey::Settings_AdvancedActionFailed);
                         error(&self.diag, &format!("advanced default file manager: {e}"));
+                    }
+                }
+            }
+            #[cfg(feature = "release")]
+            Update::Archive {
+                state,
+                launch_error,
+            } => {
+                self.advanced.archive_busy = false;
+                match state {
+                    Ok(registered) => {
+                        self.advanced.archive_registered = Some(registered);
+                        if let Some(e) = launch_error {
+                            self.advanced.archive_error =
+                                Some(TextKey::Settings_ArchiveAssocOpenFailed);
+                            error(&self.diag, &format!("open default apps: {e}"));
+                        }
+                    }
+                    Err(e) => {
+                        self.advanced.archive_error = Some(TextKey::Settings_AdvancedActionFailed);
+                        error(&self.diag, &format!("archive associations: {e}"));
                     }
                 }
             }
@@ -176,6 +201,21 @@ impl State {
             }
             return true;
         }
+        if matches!(id, "advanced.archiveAssoc" | "advanced.archiveAssoc.open") {
+            #[cfg(feature = "release")]
+            if id == "advanced.archiveAssoc.open" {
+                if self.advanced.archive_registered == Some(true) {
+                    self.start_archive_assoc(ArchiveAction::Open);
+                }
+            } else if let Some(on) = value.as_bool() {
+                self.start_archive_assoc(if on {
+                    ArchiveAction::Register
+                } else {
+                    ArchiveAction::Unregister
+                });
+            }
+            return true;
+        }
         let action = match id {
             "advanced.defaultFM" | "recommended.defaultFM" => {
                 if value.as_bool() == Some(true) {
@@ -234,6 +274,44 @@ impl State {
             self.advanced.filedlg_busy = false;
             self.advanced.message = Some(TextKey::Settings_FileDialogTakeoverFailed);
             error(&self.diag, &format!("advanced file dialog worker: {e}"));
+        }
+        self.refresh_advanced();
+    }
+    #[cfg(feature = "release")]
+    fn start_archive_assoc(&mut self, action: ArchiveAction) {
+        if !CURRENT.allows_default_associations || self.advanced.archive_busy {
+            return;
+        }
+        self.advanced.archive_busy = true;
+        self.advanced.archive_error = None;
+        let no = self.no;
+        let s = language::strings();
+        let label = s.t(TextKey::Text_Archive);
+        let description = s.t(TextKey::Settings_ArchiveAssoc);
+        let spawned = std::thread::Builder::new()
+            .name("oriel-settings-archive-assoc".into())
+            .spawn(move || {
+                let mut launch_error = None;
+                let state = (|| -> std::result::Result<_, String> {
+                    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                    let (registered, launch) =
+                        archive_assoc::settings_action(action, &exe, label, description)
+                            .map_err(|e| e.to_string())?;
+                    launch_error = launch.err().map(|e| e.to_string());
+                    Ok(registered)
+                })();
+                hub::settings_message(Message::Advanced {
+                    no,
+                    update: Update::Archive {
+                        state,
+                        launch_error,
+                    },
+                });
+            });
+        if let Err(e) = spawned {
+            self.advanced.archive_busy = false;
+            self.advanced.archive_error = Some(TextKey::Settings_AdvancedActionFailed);
+            error(&self.diag, &e.to_string());
         }
         self.refresh_advanced();
     }

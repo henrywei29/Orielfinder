@@ -764,8 +764,15 @@ Settings_ThemeDark	Escuro
 Settings_KeysShelf	Prateleira
 Settings_DefaultFM	Gerenciador de arquivos padrão
 Settings_ExplorerTakeover	Assumir novas janelas do Explorador de Arquivos
-Settings_ExplorerTakeoverNote	Mantém a seleção em pastas locais. OrielFolder continua na bandeja do sistema até você sair.
+Settings_ExplorerTakeoverNote	Abre aqui pastas locais e arquivos compactados e mantém a seleção. OrielFolder continua na bandeja do sistema até você sair.
 Settings_DefaultFMDevDisabled	Dev não pode alterar as associações de arquivos padrão.
+Settings_ArchiveAssoc	Abrir arquivos compactados com o OrielFolder
+Settings_ArchiveAssocNote	Após o registro, escolha o OrielFolder para .zip, .rar e .7z nos aplicativos padrão do Windows. O registro não altera os padrões atuais.
+Settings_ArchiveAssocOpen	Abrir aplicativos padrão do Windows…
+Settings_ArchiveAssocChecking	Verificando o registro para arquivos compactados…
+Settings_ArchiveAssocOn	Registrado.
+Settings_ArchiveAssocOff	Não registrado.
+Settings_ArchiveAssocOpenFailed	Registro concluído, mas não foi possível abrir os aplicativos padrão. Abra essa página nas configurações do Windows.
 Settings_ShortcutsNone	(Não definido)
 Settings_OnboardingTitle	Introdução
 Settings_OnboardingReplay	Ver a introdução novamente
@@ -812,7 +819,7 @@ Settings_RecommendedPreview	Na próxima inicialização, veja uma prévia do arq
 Settings_RecommendedLayout	Escolha como organizar os painéis na janela.
 Settings_RecommendedShelf	Reúna arquivos de várias pastas para copiá-los ou movê-los juntos.
 Settings_RecommendedDefaultFM	Abra pastas no OrielFolder com um clique duplo.
-Settings_RecommendedTakeover	Abra aqui as novas janelas de pastas locais e mantenha a seleção.
+Settings_RecommendedTakeover	Abra aqui as novas janelas de pastas locais e arquivos compactados e mantenha a seleção.
 Settings_RecommendedTray	Depois de fechar a janela, reabra o aplicativo pela bandeja do sistema.
 Settings_RecommendedAutostart	Inicie o aplicativo ao entrar no Windows.
 Settings_RecommendedDialog	Use o OrielFolder para abrir ou salvar arquivos em aplicativos compatíveis.

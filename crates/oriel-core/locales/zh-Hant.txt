@@ -764,8 +764,15 @@ Settings_ThemeDark	深色
 Settings_KeysShelf	暫存架
 Settings_DefaultFM	預設檔案管理員
 Settings_ExplorerTakeover	增強型檔案總管接管
-Settings_ExplorerTakeoverNote	接管新開的本機資料夾視窗並保留選取項目。關閉主視窗後仍在系統匣執行，結束程式後停止。
+Settings_ExplorerTakeoverNote	接管新開的本機資料夾和壓縮檔視窗，並保留選取項目。關閉主視窗後仍在系統匣執行，結束程式後停止。
 Settings_DefaultFMDevDisabled	Dev 無法變更預設檔案關聯。
+Settings_ArchiveAssoc	用 OrielFolder 開啟壓縮檔
+Settings_ArchiveAssocNote	登錄後，請在 Windows「預設應用程式」中為 .zip、.rar 和 .7z 選擇 OrielFolder。登錄本身不會變更目前的預設程式。
+Settings_ArchiveAssocOpen	開啟 Windows 預設應用程式…
+Settings_ArchiveAssocChecking	正在檢查壓縮檔登錄狀態…
+Settings_ArchiveAssocOn	已登錄。
+Settings_ArchiveAssocOff	尚未登錄。
+Settings_ArchiveAssocOpenFailed	已登錄，但無法開啟 Windows 預設應用程式。請從系統設定手動開啟。
 Settings_ShortcutsNone	（未設定）
 Settings_OnboardingTitle	引導介紹
 Settings_OnboardingReplay	重新查看引導
@@ -815,7 +822,7 @@ Settings_RecommendedPreview	下次啟動時，在側邊預覽選取的檔案。
 Settings_RecommendedLayout	選擇多個窗格在視窗中的排列方式。
 Settings_RecommendedShelf	先收集不同位置的檔案，再一起複製或移動。
 Settings_RecommendedDefaultFM	按兩下資料夾時用 OrielFolder 開啟。
-Settings_RecommendedTakeover	將新開的本機資料夾轉到這裡，並保留選取項目。
+Settings_RecommendedTakeover	將新開的本機資料夾和壓縮檔轉到這裡，並保留選取項目。
 Settings_RecommendedTray	關閉主視窗後，仍可從系統匣開啟。
 Settings_RecommendedAutostart	登入 Windows 時自動啟動應用程式。
 Settings_RecommendedDialog	在支援的應用程式中用 OrielFolder 選取或儲存檔案。

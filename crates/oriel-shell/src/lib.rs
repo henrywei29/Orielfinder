@@ -4,6 +4,8 @@
 //! generations. The wake callback runs on workers and must be quick and non-panicking.
 //! Pending batches are replaced; already running work and urgent requests survive.
 //! No Shell calls, COM objects, HWNDs or rendering resources cross the public boundary.
+#[cfg(any(test, feature = "release"))]
+pub mod archive_assoc;
 mod background;
 pub mod clipboard;
 pub mod context_menu;
@@ -19,6 +21,7 @@ mod media;
 mod native;
 pub mod ocr;
 pub mod quick_access;
+pub mod recent_opens;
 pub mod ui_language;
 pub mod update;
 pub mod wsearch;

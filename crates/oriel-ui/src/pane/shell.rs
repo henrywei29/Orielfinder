@@ -161,7 +161,7 @@ pub(super) enum ArchiveOpen {
     Stage,
 }
 
-pub(super) fn note_recent_file(
+pub(crate) fn note_recent_file(
     store: Option<&oriel_core::settings::SettingsStore>,
     path: &std::path::Path,
 ) {
@@ -596,7 +596,7 @@ impl Pane<'_> {
             }
         }
     }
-    fn shell_open(&mut self, ctx: &mut PaneContext<'_>, name: String, path: PathBuf) {
+    pub(super) fn shell_open(&mut self, ctx: &mut PaneContext<'_>, name: String, path: PathBuf) {
         let Some(service) = &self.w.shell.service else {
             return;
         };
@@ -604,6 +604,9 @@ impl Pane<'_> {
         let key = self.w.shell.next_open;
         self.w.shell.opening.insert(key, name);
         self.w.shell.message = None;
+        if oriel_core::location::local_zip_root(&path, false).is_some() {
+            crate::window::explorer::allow_explicit_explorer();
+        }
         service.open_default(0, key, path);
         record(ctx.diag, "open_requested", &[]);
     }

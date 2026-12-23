@@ -524,10 +524,12 @@ pub(crate) fn resolve(request: &Request, probe: &mut dyn FnMut(&str) -> Probe) -
             } else if launch::is_this_pc(&text) || launch::is_shell_prefix(&text) {
                 Forward::Activate
             } else {
-                match probe(&text) {
-                    Probe::Dir => Forward::Folder(text.into()),
-                    Probe::File => split(&text).unwrap_or(Forward::Activate),
-                    Probe::Missing => {
+                match launch::open_path(&text, probe(&text)) {
+                    launch::Launch::Folder(root) | launch::Launch::Archive { root, .. } => {
+                        Forward::Folder(root)
+                    }
+                    launch::Launch::File(_) => split(&text).unwrap_or(Forward::Activate),
+                    _ => {
                         hub_event("forward_missing", &[("path", &text)]);
                         Forward::Activate
                     }
@@ -1477,6 +1479,41 @@ mod tests {
             path: w(path),
         }
     }
+    #[test]
+    fn bug068_forward_archive_only_for_opening_files() {
+        for path in [
+            r"D:\dir\a.zip",
+            r"D:\dir\中文 空格, & 50%.7Z",
+            r"\\srv\share\a.RAR",
+        ] {
+            let root = format!("archive://{path}");
+            assert!(matches!(
+                resolve(&req(RequestKind::Open, path), &mut |_| Probe::File),
+                Some(Forward::Folder(p)) if p == std::path::Path::new(&root)
+            ));
+            assert!(matches!(
+                resolve(&req(RequestKind::Select, path), &mut |_| Probe::File),
+                Some(Forward::Select { parent, name }) if parent.join(&name) == std::path::Path::new(path)
+            ));
+        }
+        let dir = r"D:\dir\photos.zip\";
+        assert!(matches!(
+            resolve(&req(RequestKind::Open, dir), &mut |_| Probe::Dir),
+            Some(Forward::Folder(p)) if p == std::path::Path::new(dir)
+        ));
+        for path in [
+            r"D:\dir\a.tar.gz",
+            r"D:\dir\b.cab",
+            r"D:\dir\c.txt",
+            r"D:\dir\d.tar",
+        ] {
+            assert!(matches!(
+                resolve(&req(RequestKind::Open, path), &mut |_| Probe::File),
+                Some(Forward::Select { parent, name }) if parent.join(&name) == std::path::Path::new(path)
+            ));
+        }
+    }
+
     #[test]
     fn forwarded_requests_resolve_like_the_01_table() {
         let mut probe = |p: &str| match p {

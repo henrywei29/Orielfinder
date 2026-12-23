@@ -32,7 +32,7 @@ pub fn is_archive_file_name(name: &str, is_dir: bool) -> bool {
     !is_dir && ARCHIVE_EXTENSIONS.iter().any(|ext| suffix(name, ext))
 }
 /// Archives that open as folders. The native engine behind 7z and RAR is x64 only.
-const BROWSABLE_EXTENSIONS: &[&str] = if cfg!(target_arch = "x86_64") {
+pub const BROWSABLE_EXTENSIONS: &[&str] = if cfg!(target_arch = "x86_64") {
     &[".zip", ".7z", ".rar"]
 } else {
     &[".zip"]

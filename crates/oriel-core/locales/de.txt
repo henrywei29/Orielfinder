@@ -764,8 +764,15 @@ Settings_ThemeDark	Dunkel
 Settings_KeysShelf	Ablage
 Settings_DefaultFM	Standard-Dateimanager
 Settings_ExplorerTakeover	Neue Explorer-Fenster übernehmen
-Settings_ExplorerTakeoverNote	Die Auswahl in lokalen Ordnern bleibt erhalten. OrielFolder läuft bis zum Beenden im Infobereich weiter.
+Settings_ExplorerTakeoverNote	Lokale Ordner und Archive hier öffnen und die Auswahl beibehalten. OrielFolder läuft bis zum Beenden im Infobereich weiter.
 Settings_DefaultFMDevDisabled	Dev kann die Standard-Dateizuordnungen nicht ändern.
+Settings_ArchiveAssoc	Archive mit OrielFolder öffnen
+Settings_ArchiveAssocNote	Wählen Sie nach der Registrierung in den Windows-Standard-Apps OrielFolder für .zip, .rar und .7z aus. Die Registrierung ändert Ihre Standard-Apps nicht.
+Settings_ArchiveAssocOpen	Windows-Standard-Apps öffnen…
+Settings_ArchiveAssocChecking	Registrierung für Archive wird geprüft…
+Settings_ArchiveAssocOn	Registriert.
+Settings_ArchiveAssocOff	Nicht registriert.
+Settings_ArchiveAssocOpenFailed	Registriert. Die Windows-Standard-Apps konnten nicht geöffnet werden. Öffnen Sie sie manuell in den Einstellungen.
 Settings_ShortcutsNone	(Nicht festgelegt)
 Settings_OnboardingTitle	Einführung
 Settings_OnboardingReplay	Einführung erneut ansehen
@@ -815,7 +822,7 @@ Settings_RecommendedPreview	Beim nächsten Start erscheint die Vorschau der ausg
 Settings_RecommendedLayout	Wählen Sie, wie die Bereiche im Fenster angeordnet werden.
 Settings_RecommendedShelf	Sammeln Sie Dateien aus mehreren Ordnern, um sie zusammen zu kopieren oder zu verschieben.
 Settings_RecommendedDefaultFM	Öffnen Sie Ordner per Doppelklick in OrielFolder.
-Settings_RecommendedTakeover	Neue lokale Ordnerfenster werden hier geöffnet. Die Auswahl bleibt erhalten.
+Settings_RecommendedTakeover	Neue lokale Ordner und Archive hier öffnen und die Auswahl beibehalten.
 Settings_RecommendedTray	Öffnen Sie die App nach dem Schließen über den Infobereich erneut.
 Settings_RecommendedAutostart	Die App startet bei der Anmeldung an Windows.
 Settings_RecommendedDialog	Öffnen oder speichern Sie Dateien in unterstützten Apps mit OrielFolder.

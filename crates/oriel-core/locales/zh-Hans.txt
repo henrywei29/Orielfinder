@@ -771,7 +771,7 @@ Settings_RecommendedPreview	下次启动时，在旁边预览选中的文件。
 Settings_RecommendedLayout	选择多个窗格在窗口里的排列方式。
 Settings_RecommendedShelf	先收集不同位置的文件，再一起复制或移动。
 Settings_RecommendedDefaultFM	双击文件夹时用 OrielFolder 打开。
-Settings_RecommendedTakeover	把新开的本地文件夹转到这里，并保留选中项。
+Settings_RecommendedTakeover	把新开的本地文件夹和压缩包转到这里，并保留选中项。
 Settings_RecommendedTray	关闭主窗口后，仍可从系统托盘打开。
 Settings_RecommendedAutostart	登录 Windows 时自动启动应用。
 Settings_RecommendedDialog	在支持的应用中用 OrielFolder 选择或保存文件。
@@ -1076,8 +1076,15 @@ Settings_OpenDumps	打开转储文件夹
 Settings_AdvancedCopyPath	复制路径
 Settings_DefaultFM	默认文件管理器
 Settings_ExplorerTakeover	增强型资源管理器接管
-Settings_ExplorerTakeoverNote	接管新开的本地文件夹窗口并保留选中项。关闭主窗口后仍在托盘运行，退出后停止。
+Settings_ExplorerTakeoverNote	接管新开的本地文件夹和压缩包窗口，并保留选中项。关闭主窗口后仍在托盘运行，退出后停止。
 Settings_DefaultFMDevDisabled	Dev 身份不能更改默认文件关联。
+Settings_ArchiveAssoc	用 OrielFolder 打开压缩包
+Settings_ArchiveAssocNote	登记后，在 Windows「默认应用」里为 .zip、.rar 和 .7z 选择 OrielFolder。登记本身不会改变现在的默认程序。
+Settings_ArchiveAssocOpen	打开 Windows 默认应用…
+Settings_ArchiveAssocChecking	正在检查压缩包登记状态…
+Settings_ArchiveAssocOn	已登记。
+Settings_ArchiveAssocOff	未登记。
+Settings_ArchiveAssocOpenFailed	已登记，但无法打开 Windows 默认应用。请在系统设置中手动打开。
 Settings_DefaultFMChecking	正在检查默认文件管理器…
 Settings_DefaultFMOn	OrielFolder 已设为默认文件管理器。
 Settings_DefaultFMOff	OrielFolder 未设为默认文件管理器。

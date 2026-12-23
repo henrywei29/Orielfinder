@@ -31,7 +31,7 @@ fn privacy_allows(read: impl Fn(HKEY, &str, &str) -> Option<u32>) -> bool {
             .all(|&root| read(root, policy, "NoRecentDocsHistory") != Some(1))
 }
 
-fn directory() -> Option<PathBuf> {
+pub(crate) fn directory() -> Option<PathBuf> {
     if !privacy_allows(|root, key, name| {
         let mut value = 0u32;
         let mut size = 4;

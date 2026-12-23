@@ -771,7 +771,7 @@ Settings_RecommendedPreview	Show a preview of the selected file at the side the 
 Settings_RecommendedLayout	Choose how panes fit together in a window.
 Settings_RecommendedShelf	Collect files from different folders to copy or move together.
 Settings_RecommendedDefaultFM	Open folders in OrielFolder when you double-click them.
-Settings_RecommendedTakeover	Bring new local folder windows here and keep your selection.
+Settings_RecommendedTakeover	Open new local folders and archives here and keep your selection.
 Settings_RecommendedTray	Reopen the app from the system tray after closing the main window.
 Settings_RecommendedAutostart	Start the app when you sign in to Windows.
 Settings_RecommendedDialog	Use OrielFolder to open or save files in supported apps.
@@ -1076,8 +1076,15 @@ Settings_OpenDumps	Open crash dumps folder
 Settings_AdvancedCopyPath	Copy path
 Settings_DefaultFM	Default file manager
 Settings_ExplorerTakeover	Take over new File Explorer windows
-Settings_ExplorerTakeoverNote	Keep selections in new local folders. OrielFolder runs in the system tray until you quit.
+Settings_ExplorerTakeoverNote	Open new local folders and archives here and keep your selection. OrielFolder runs in the system tray until you quit.
 Settings_DefaultFMDevDisabled	Dev cannot change default file associations.
+Settings_ArchiveAssoc	Open archives with OrielFolder
+Settings_ArchiveAssocNote	After registration, choose OrielFolder for .zip, .rar and .7z in Windows Default apps. Registration leaves your current defaults unchanged.
+Settings_ArchiveAssocOpen	Open Windows Default apps…
+Settings_ArchiveAssocChecking	Checking archive registration…
+Settings_ArchiveAssocOn	Registered.
+Settings_ArchiveAssocOff	Not registered.
+Settings_ArchiveAssocOpenFailed	Registered, but Windows Default apps could not be opened. Open it manually in Settings.
 Settings_DefaultFMChecking	Checking default file manager…
 Settings_DefaultFMOn	OrielFolder is the default file manager.
 Settings_DefaultFMOff	OrielFolder is not the default file manager.

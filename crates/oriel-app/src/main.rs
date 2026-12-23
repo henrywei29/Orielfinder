@@ -152,6 +152,10 @@ fn run() -> io::Result<ExitCode> {
     };
     let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
     let request = match &cli.launch {
+        Launch::Archive { file, .. } => Request {
+            kind: RequestKind::Open,
+            path: wide(&file.to_string_lossy()),
+        },
         Launch::Folder(p) | Launch::File(p) | Launch::Missing(p) => Request {
             kind: RequestKind::Open,
             path: absolute(p),
@@ -360,6 +364,7 @@ fn run() -> io::Result<ExitCode> {
         Ok(start)
     } else {
         match (&cli.folder, last) {
+            (Some(folder), _) if matches!(cli.launch, Launch::Archive { .. }) => Ok(folder.clone()),
             (Some(folder), _) => resolve(folder),
             (None, Some(last)) => {
                 fallback = profile.as_deref().and_then(|p| resolve(p).ok());
@@ -384,6 +389,7 @@ fn run() -> io::Result<ExitCode> {
     let generation = if initial_error.is_none()
         && !special_start
         && !path.as_os_str().as_encoded_bytes().starts_with(br"\\")
+        && !matches!(cli.launch, Launch::Archive { .. })
     {
         // Retain hidden entries for in-memory filtering in Round 3; no UI I/O.
         match loader.request(

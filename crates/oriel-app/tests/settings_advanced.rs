@@ -37,6 +37,15 @@ fn advanced_dev_controls_discovery_and_owner_folder_tabs() {
         .iter()
         .filter(|c| c["id"].as_str().unwrap().starts_with("advanced.defaultFM"))
         .all(|c| c["enabled"] == false));
+    for id in ["advanced.archiveAssoc", "advanced.archiveAssoc.open"] {
+        let control = details
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap();
+        assert_eq!(control["enabled"], false);
+    }
     let before = run.event("tab:state", "tab_state");
     let initial = number(&before, "count");
     for (target, path) in [
@@ -113,6 +122,8 @@ fn advanced_existing_keys_persist_and_disabled_actions_do_nothing() {
         "defaultFM.repair",
         "defaultFM.exportSet",
         "defaultFM.exportRestore",
+        "archiveAssoc",
+        "archiveAssoc.open",
         "thumbsIsolated",
     ] {
         run.hook(&format!("settings:click:advanced.{id}"));

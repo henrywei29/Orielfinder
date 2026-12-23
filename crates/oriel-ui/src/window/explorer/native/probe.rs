@@ -811,6 +811,7 @@ fn bug053_motion_requires_exact_display_point_and_time() {
 #[test]
 fn bug046_probe_reports_input_and_revocation_separately() {
     let lease = Lease {
+        displayed: Arc::default(),
         live: Arc::new(AtomicBool::new(true)),
         destroyed: Arc::default(),
         epoch: EPOCH.load(Ordering::Acquire),
@@ -834,6 +835,7 @@ fn bug046_probe_reports_input_and_revocation_separately() {
     assert_eq!(lease.native_guard(), Err("revoked"));
     lease.live.store(true, Ordering::Release);
     let expired = Lease {
+        displayed: Arc::default(),
         deadline: Instant::now(),
         ..lease
     };
@@ -857,6 +859,8 @@ fn bug053_observer_skips_cover_even_before_marker_is_available() {
             tick: 0,
             pos: (0, 0),
         }),
+        front: RefCell::default(),
+        age: Duration::ZERO,
         placeholder: Arc::default(),
         had_view: false,
         preloaded_view: None,
@@ -871,6 +875,7 @@ fn bug053_observer_skips_cover_even_before_marker_is_available() {
             done: mpsc::channel().0,
         }),
         lease: Lease {
+            displayed: Arc::default(),
             live: Arc::default(),
             destroyed: Arc::default(),
             epoch: 0,

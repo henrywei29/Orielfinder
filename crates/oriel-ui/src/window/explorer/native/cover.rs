@@ -5,6 +5,9 @@ use windows::{core::w, Win32::Foundation::HANDLE};
 // A property dies with the window, unlike the numerical HWND (even within the
 // same Explorer thread). Never follow a recycled HWND or overwrite another hide.
 const MARK: windows::core::PCWSTR = w!("OrielFolder.ExplorerTemporaryHide");
+// A busy Explorer needed more than 80 ms to destroy a detached placeholder. Everything
+// else is still checked on each poll, so waiting only delays giving the window back.
+const DETACH: Duration = Duration::from_secs(2);
 static NEXT: AtomicUsize = AtomicUsize::new(1);
 static ACTIVE: Mutex<Vec<Arc<Cover>>> = Mutex::new(Vec::new());
 
@@ -80,11 +83,16 @@ impl Children {
             }
             *detached = Some(Detached {
                 new_view: new,
-                deadline: Instant::now() + Duration::from_millis(80),
+                deadline: Instant::now() + DETACH,
             });
         }
         Ok(false)
     }
+}
+
+pub(super) fn marked(hwnd: HWND) -> bool {
+    // SAFETY: read-only property lookup. The value is an opaque number.
+    unsafe { !GetPropW(hwnd, MARK).0.is_null() }
 }
 
 impl Cover {
@@ -134,10 +142,12 @@ impl Cover {
             .spawn(move || loop {
                 // Keep trying while a revoked worker is blocked, without
                 // flooding a stalled Explorer queue with SHOW requests.
-                let delay = if watch.lease.live.load(Ordering::Acquire) {
-                    20
-                } else {
+                let delay = if !watch.lease.live.load(Ordering::Acquire) {
                     250
+                } else if watch.lease.displayed.get().is_some() {
+                    100
+                } else {
+                    20
                 };
                 thread::sleep(Duration::from_millis(delay));
                 let mut pending = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
@@ -209,6 +219,7 @@ fn post_restore(lease: &Lease, returned: &AtomicBool, post: impl FnOnce() -> boo
 fn bug054_destroy_before_queued_show_is_not_a_return() {
     let mut events = Events::default();
     let lease = Lease {
+        displayed: Arc::default(),
         live: events.shown(7, 10, 11, 1).unwrap(),
         destroyed: events.births[&7].destroyed.clone(),
         epoch: EPOCH.load(Ordering::Acquire),
@@ -228,6 +239,7 @@ fn bug054_destroy_before_queued_show_is_not_a_return() {
 fn bug054_repeat_show_before_destroy_still_counts_as_fallback() {
     let mut events = Events::default();
     let lease = Lease {
+        displayed: Arc::default(),
         live: events.shown(7, 10, 11, 1).unwrap(),
         destroyed: events.births[&7].destroyed.clone(),
         epoch: EPOCH.load(Ordering::Acquire),
@@ -247,6 +259,7 @@ fn bug054_repeat_show_before_destroy_still_counts_as_fallback() {
 #[test]
 fn bug054_destroy_during_restore_does_not_count_as_a_successful_show() {
     let lease = Lease {
+        displayed: Arc::default(),
         live: Arc::new(AtomicBool::new(false)),
         destroyed: Arc::default(),
         epoch: EPOCH.load(Ordering::Acquire),
@@ -265,6 +278,7 @@ fn bug054_destroy_during_restore_does_not_count_as_a_successful_show() {
 #[test]
 fn bug054_successful_restore_survives_a_late_hide_and_failed_retry() {
     let lease = Lease {
+        displayed: Arc::default(),
         live: Arc::new(AtomicBool::new(false)),
         destroyed: Arc::default(),
         epoch: EPOCH.load(Ordering::Acquire),
@@ -291,6 +305,43 @@ pub(in crate::window::explorer) fn restore_cancelled() {
     active.retain(|c| !c.finished());
 }
 
+// The candidate STA can be blocked in Explorer for seconds. Hide the raised window
+// and bring the page back from a thread of its own.
+pub(super) fn opened_again(id: isize, expect_hide: Arc<AtomicBool>) {
+    let cover = {
+        let active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        active.iter().find(|c| c.id == id).cloned()
+    };
+    let Some(cover) = cover else {
+        return;
+    };
+    let _ = thread::Builder::new()
+        .name("oriel-explorer-again".into())
+        .spawn(move || {
+            {
+                // Same order as rehide(): publish before the synchronous HIDE.
+                let _active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+                if cover.lease.native_guard().is_err() || !cover.owns_frame() {
+                    return;
+                }
+                // Whoever sets the flag owns this HIDE and its event.
+                if expect_hide.swap(true, Ordering::AcqRel) {
+                    return;
+                }
+                cover.hiding.store(true, Ordering::Release);
+            }
+            if !cover.hide() {
+                expect_hide.store(false, Ordering::Release);
+            }
+            if let Some(target) = cover.lease.displayed.get() {
+                let shown = recorded::deliver(target, &cover.lease, || {
+                    cover.lease.native_guard().map_err(|reason| (reason, 0))
+                });
+                trace("again", if shown.is_ok() { "" } else { "no_ack" }, 0, None);
+            }
+        });
+}
+
 impl Reshow {
     fn matches_layout(
         &self,
@@ -308,10 +359,6 @@ impl Reshow {
 
 impl Candidate {
     pub(super) fn rehide(&self, cover: &Cover, reshow: &Reshow) -> Check<()> {
-        // A missed mouse-history query may retry after a short delay. Never
-        // hold the recovery lock across that wait.
-        self.input
-            .set(self.input.get().check().map_err(|s| (s, 0))?);
         {
             // Serialize publication with finished(), including a concurrent
             // cancellation. The watchdog must cover this synchronous call too.
@@ -327,10 +374,14 @@ impl Candidate {
             }) {
                 return Err(("reshow_layout", 0));
             }
+            // opened_again() may have taken over in the meantime.
+            if self.expect_hide.swap(true, Ordering::AcqRel) {
+                return Ok(());
+            }
             cover.hiding.store(true, Ordering::Release);
-            self.expect_hide.store(true, Ordering::Release);
         }
         if !cover.hide() {
+            self.expect_hide.store(false, Ordering::Release);
             return Err(("rehide", 0));
         }
         Ok(())
@@ -368,6 +419,9 @@ impl Candidate {
         });
         let hwnd = self.hwnd();
         self.guard()?;
+        self.front
+            .borrow_mut()
+            .expect(ReturnWindow::first(hwnd).map(|w| w.pid));
         {
             let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
             self.lease.native_guard().map_err(|s| (s, 0))?;
@@ -469,6 +523,24 @@ fn bug053_detached_placeholder_waits_for_destruction() {
             Ok(!alive)
         );
     }
+}
+
+#[test]
+fn bug068_busy_explorer_may_destroy_the_detached_placeholder_late() {
+    let layout = || {
+        let mut layout = Children::default();
+        layout.record(41, true);
+        layout.record(43, false);
+        layout
+    };
+    let mut wait = None;
+    let poll = |alive, wait: &mut Option<Detached>| {
+        layout().checked_ready(41, Some(42), wait, |v| v == 43, |_| alive, layout)
+    };
+    assert_eq!(poll(true, &mut wait), Ok(false));
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(poll(true, &mut wait), Ok(false));
+    assert_eq!(poll(false, &mut wait), Ok(true));
 }
 
 #[test]
@@ -582,6 +654,7 @@ fn bug053_destroyed_placeholder_rejects_unproven_handoffs() {
 #[test]
 fn bug053_sync_hide_outlives_first_successful_restore() {
     let lease = Lease {
+        displayed: Arc::default(),
         live: Arc::new(AtomicBool::new(true)),
         destroyed: Arc::default(),
         epoch: EPOCH.load(Ordering::Acquire),
@@ -608,6 +681,7 @@ fn bug053_sync_hide_outlives_first_successful_restore() {
 #[test]
 fn bug053_recover_without_waiting_for_shell_or_following_reused_handles() {
     let fresh = || Lease {
+        displayed: Arc::default(),
         live: Arc::new(AtomicBool::new(true)),
         destroyed: Arc::default(),
         epoch: EPOCH.load(Ordering::Acquire),
@@ -694,6 +768,7 @@ fn bug053_desktop_private_restore() {
                 hiding: AtomicBool::new(true),
                 returned: AtomicBool::new(false),
                 lease: Lease {
+                    displayed: Arc::default(),
                     epoch: EPOCH.load(Ordering::Acquire),
                     live: Arc::new(AtomicBool::new(true)),
                     destroyed: Arc::default(),

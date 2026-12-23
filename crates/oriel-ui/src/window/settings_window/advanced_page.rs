@@ -50,6 +50,9 @@ pub(super) struct Model {
     pub fm: Option<SettingsState>,
     pub fm_loaded: bool,
     pub fm_busy: bool,
+    pub archive_registered: Option<bool>,
+    pub archive_busy: bool,
+    pub archive_error: Option<TextKey>,
     pub filedlg: Option<FileDialogRegState>,
     pub filedlg_loaded: bool,
     pub filedlg_busy: bool,
@@ -64,6 +67,9 @@ impl Model {
             fm: None,
             fm_loaded: false,
             fm_busy: false,
+            archive_registered: None,
+            archive_busy: false,
+            archive_error: None,
             filedlg: None,
             filedlg_loaded: false,
             filedlg_busy: false,
@@ -171,6 +177,11 @@ pub(in crate::window) enum Update {
         state: std::result::Result<SettingsState, String>,
         exported: bool,
     },
+    #[cfg(feature = "release")]
+    Archive {
+        state: std::result::Result<bool, String>,
+        launch_error: Option<String>,
+    },
     FileDialog {
         state: std::result::Result<FileDialogRegState, String>,
         after_failure: Option<FileDialogRegState>,
@@ -183,6 +194,41 @@ fn control(id: &str, title: TextKey, description: &str, kind: Kind) -> Control {
 }
 fn button(id: &str, title: TextKey) -> Control {
     control(id, title, "", Kind::Button(ButtonStyle::Normal))
+}
+fn archive_controls(model: &Model, identity: &Identity) -> [Control; 2] {
+    let s = language::strings();
+    let registered = model.archive_registered == Some(true);
+    let checking =
+        model.archive_busy || (model.archive_registered.is_none() && model.archive_error.is_none());
+    let status = if !identity.allows_default_associations {
+        TextKey::Settings_DefaultFMDevDisabled
+    } else if checking {
+        TextKey::Settings_ArchiveAssocChecking
+    } else if let Some(error) = model.archive_error {
+        error
+    } else if registered {
+        TextKey::Settings_ArchiveAssocOn
+    } else {
+        TextKey::Settings_ArchiveAssocOff
+    };
+    let description = format!(
+        "{}\n{}",
+        s.t(status),
+        s.t(TextKey::Settings_ArchiveAssocNote)
+    );
+    let mut toggle = control(
+        "advanced.archiveAssoc",
+        TextKey::Settings_ArchiveAssoc,
+        &description,
+        Kind::Toggle(registered),
+    );
+    toggle.enabled = default_fm_enabled(identity, checking);
+    let mut open = button(
+        "advanced.archiveAssoc.open",
+        TextKey::Settings_ArchiveAssocOpen,
+    );
+    open.enabled = toggle.enabled && registered;
+    [toggle, open]
 }
 pub(super) fn build(model: &Model) -> Vec<Control> {
     let s = language::strings();
@@ -342,6 +388,7 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
         button("advanced.dumps.copy", TextKey::Settings_AdvancedCopyPath),
     ]);
     c.append(&mut fm_controls);
+    c.extend(archive_controls(model, CURRENT));
     c.push(Control::toggle(
         "advanced.explorerTakeover",
         s.t(TextKey::Settings_ExplorerTakeover),
@@ -413,6 +460,10 @@ pub(super) fn cards(controls: &[Control]) -> Vec<Card> {
             ])),
     );
     cards.push(
+        Card::new(index("advanced.archiveAssoc"))
+            .row(CardRow::buttons(vec![index("advanced.archiveAssoc.open")])),
+    );
+    cards.push(
         Card::new(index("advanced.data"))
             .row(CardRow::buttons(vec![index("advanced.data.open")]).description()),
     );
@@ -463,6 +514,71 @@ mod tests {
         }
     }
     #[test]
+    fn bug068_archive_assoc_card_follows_default_fm_and_explains_dev() {
+        let model = Model::new(AppPaths::from_local_app_data(r"D:\fixture"));
+        let controls = build(&model);
+        let layout = cards(&controls);
+        let fm = layout
+            .iter()
+            .position(|card| controls[card.header].id == "advanced.defaultFM")
+            .unwrap();
+        let card = &layout[fm + 1];
+        let toggle = &controls[card.header];
+        assert_eq!(toggle.id, "advanced.archiveAssoc");
+        let open = &controls[card.rows[0].controls[0]];
+        assert_eq!(open.id, "advanced.archiveAssoc.open");
+        if !CURRENT.allows_default_associations {
+            assert!(!toggle.enabled && !open.enabled);
+            assert!(toggle
+                .description
+                .contains(language::strings().t(TextKey::Settings_DefaultFMDevDisabled)));
+        }
+    }
+    #[test]
+    fn archive_assoc_release_checking_registered_launch_failure_and_retry() {
+        use oriel_core::identity::RELEASE;
+        let mut model = Model::new(AppPaths::from_local_app_data(r"D:\fixture"));
+        let s = language::strings();
+        let [toggle, open] = archive_controls(&model, &RELEASE);
+        assert!(!toggle.enabled && !open.enabled);
+        assert!(toggle
+            .description
+            .contains(s.t(TextKey::Settings_ArchiveAssocChecking)));
+        model.archive_registered = Some(false);
+        let [toggle, open] = archive_controls(&model, &RELEASE);
+        assert!(toggle.enabled && !open.enabled);
+        assert!(toggle
+            .description
+            .contains(s.t(TextKey::Settings_ArchiveAssocOff)));
+        model.archive_registered = Some(true);
+        let [toggle, open] = archive_controls(&model, &RELEASE);
+        assert!(toggle.enabled && open.enabled && matches!(toggle.kind, Kind::Toggle(true)));
+        assert_eq!(toggle.name, s.t(TextKey::Settings_ArchiveAssoc));
+        assert!(toggle
+            .tooltip_text()
+            .contains(s.t(TextKey::Settings_ArchiveAssocNote)));
+        assert!(toggle
+            .tooltip_text()
+            .contains(s.t(TextKey::Settings_ArchiveAssocOn)));
+        model.archive_busy = true;
+        let [toggle, open] = archive_controls(&model, &RELEASE);
+        assert!(!toggle.enabled && !open.enabled);
+        model.archive_busy = false;
+        model.archive_error = Some(TextKey::Settings_ArchiveAssocOpenFailed);
+        let [toggle, open] = archive_controls(&model, &RELEASE);
+        assert!(matches!(toggle.kind, Kind::Toggle(true)) && open.enabled);
+        assert!(toggle
+            .description
+            .contains(s.t(TextKey::Settings_ArchiveAssocOpenFailed)));
+        model.archive_registered = None;
+        model.archive_error = Some(TextKey::Settings_AdvancedActionFailed);
+        let [toggle, open] = archive_controls(&model, &RELEASE);
+        assert!(toggle.enabled && !open.enabled);
+        assert!(toggle
+            .description
+            .contains(s.t(TextKey::Settings_AdvancedActionFailed)));
+    }
+    #[test]
     fn dev_default_fm_has_a_reason_and_no_enabled_action() {
         assert!(!default_fm_enabled(&oriel_core::identity::DEV, false));
         assert!(default_fm_enabled(&oriel_core::identity::RELEASE, false));
@@ -499,7 +615,7 @@ mod tests {
             }
         }
         let layout = cards(&controls);
-        assert_eq!(layout.len(), 5);
+        assert_eq!(layout.len(), 6);
         assert!(layout
             .iter()
             .any(|card| controls[card.header].id == "advanced.fileDialog"));

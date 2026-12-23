@@ -465,9 +465,15 @@ impl Cli {
                 cli.start_location = Some(crate::location::SpecialLocation::RecycleBin)
             }
             Launch::Home => cli.start_location = Some(crate::location::SpecialLocation::Home),
-            Launch::None | Launch::NewWindow | Launch::ThisPc | Launch::Delegate(_) => {}
+            Launch::None
+            | Launch::NewWindow
+            | Launch::ThisPc
+            | Launch::Delegate(_)
+            | Launch::Archive { .. } => {}
         }
-        if let Some(l) = cli
+        if let Launch::Archive { root, .. } = &launch {
+            cli.folder = Some(root.clone());
+        } else if let Some(l) = cli
             .folder
             .as_deref()
             .and_then(crate::location::VirtualLocation::from_path)
@@ -640,6 +646,52 @@ mod location_tests {
     use super::*;
     use crate::launch::{Launch, Probe};
     use crate::location::SpecialLocation;
+
+    #[test]
+    fn bug068_open_archive_and_preserve_selection_and_restore_rules() {
+        let parse = |args: &str, kind| {
+            let raw = format!("OrielFolderDev.exe {args}")
+                .encode_utf16()
+                .collect::<Vec<_>>();
+            let tokens = crate::launch::tokenize(&raw)
+                .into_iter()
+                .skip(1)
+                .map(|t| t.text.into())
+                .collect();
+            Cli::parse_tokens(tokens, Some(&raw), &mut |_| kind, &|_| None).unwrap()
+        };
+        for name in ["a.zip", "中文 空格, & 50%.7Z", "b.RAR", "c.ZIP"] {
+            let path = format!(r"D:\dir\{name}");
+            for switch in ["--select ", "/select,"] {
+                let cli = parse(&format!(r#"{switch}"{path}""#), Probe::File);
+                assert_eq!(cli.folder.as_deref(), Some(Path::new(r"D:\dir")));
+                assert_eq!(cli.select_name.as_deref(), Some(name));
+            }
+            let cli = parse(&format!(r#""{path}""#), Probe::File);
+            assert_eq!(cli.folder, Some(format!("archive://{path}").into()));
+            assert_eq!(cli.select_name, None);
+        }
+        let dir = parse(r"D:\dir\photos.zip\", Probe::Dir);
+        assert_eq!(dir.folder.as_deref(), Some(Path::new(r"D:\dir\photos.zip")));
+        for name in ["a.tar.gz", "b.txt", "c.cab", "d.tar"] {
+            let cli = parse(&format!(r"D:\dir\{name}"), Probe::File);
+            assert_eq!(cli.folder.as_deref(), Some(Path::new(r"D:\dir")));
+            assert_eq!(cli.select_name.as_deref(), Some(name));
+        }
+        let restored = parse(r"archive://D:\dir\a.zip", Probe::Missing);
+        assert_eq!(restored.folder.as_deref(), Some(Path::new(r"D:\dir")));
+        let unc = r"\\server\share\a.zip";
+        assert_eq!(startup_probe(unc), Probe::Dir);
+        assert_eq!(
+            Cli::parse([unc.into()]).unwrap().folder.as_deref(),
+            Some(Path::new(unc))
+        );
+        assert_eq!(
+            parse(r"D:\dir\missing.zip", Probe::Missing).launch,
+            Launch::Missing(r"D:\dir\missing.zip".into())
+        );
+    }
+
     #[test]
     fn file_dialog_picker_requires_one_pipe() {
         let flag = "--file-dialog-picker";

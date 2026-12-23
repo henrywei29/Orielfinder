@@ -764,8 +764,15 @@ Settings_ThemeDark	Ciemny
 Settings_KeysShelf	Półka
 Settings_DefaultFM	Domyślny menedżer plików
 Settings_ExplorerTakeover	Przejmuj nowe okna Eksploratora plików
-Settings_ExplorerTakeoverNote	Zachowaj zaznaczenie w folderach lokalnych. OrielFolder działa w zasobniku do zamknięcia programu.
+Settings_ExplorerTakeoverNote	Otwieraj tu lokalne foldery i archiwa z zachowaniem zaznaczenia. OrielFolder działa w zasobniku do zamknięcia programu.
 Settings_DefaultFMDevDisabled	Wersja Dev nie może zmieniać domyślnych skojarzeń plików.
+Settings_ArchiveAssoc	Otwieraj archiwa w OrielFolder
+Settings_ArchiveAssocNote	Po rejestracji wybierz OrielFolder dla .zip, .rar i .7z w domyślnych aplikacjach systemu Windows. Rejestracja nie zmienia obecnych ustawień domyślnych.
+Settings_ArchiveAssocOpen	Otwórz domyślne aplikacje systemu Windows…
+Settings_ArchiveAssocChecking	Sprawdzanie rejestracji dla archiwów…
+Settings_ArchiveAssocOn	Zarejestrowano.
+Settings_ArchiveAssocOff	Nie zarejestrowano.
+Settings_ArchiveAssocOpenFailed	Rejestracja się powiodła, ale nie udało się otworzyć domyślnych aplikacji. Otwórz tę stronę w ustawieniach systemu Windows.
 Settings_ShortcutsNone	(Nie ustawiono)
 Settings_OnboardingTitle	Wprowadzenie
 Settings_OnboardingReplay	Obejrzyj wprowadzenie ponownie
@@ -815,7 +822,7 @@ Settings_RecommendedPreview	Po ponownym uruchomieniu z boku pojawi się podgląd
 Settings_RecommendedLayout	Wybierz sposób rozmieszczenia paneli w oknie.
 Settings_RecommendedShelf	Zbierz pliki z kilku folderów, aby razem je skopiować lub przenieść.
 Settings_RecommendedDefaultFM	Dwukrotne kliknięcie otworzy folder w OrielFolder.
-Settings_RecommendedTakeover	Otwieraj tu nowe okna folderów lokalnych z zachowaniem zaznaczenia.
+Settings_RecommendedTakeover	Otwieraj tu nowe okna lokalnych folderów i archiwów z zachowaniem zaznaczenia.
 Settings_RecommendedTray	Po zamknięciu okna otwórz aplikację z obszaru powiadomień.
 Settings_RecommendedAutostart	Uruchamiaj aplikację po zalogowaniu do systemu Windows.
 Settings_RecommendedDialog	Otwieraj i zapisuj pliki za pomocą OrielFolder w obsługiwanych aplikacjach.

@@ -113,6 +113,8 @@ pub struct Request {
     /// canonical verb (as if clicked) instead of waiting for input.
     #[doc(hidden)]
     pub pick: Option<String>,
+    /// Runs on the menu STA after the user's choice, just before Shell dispatch.
+    pub before_invoke: Option<fn()>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -768,6 +770,15 @@ mod native {
                     },
                     ..Default::default()
                 };
+                // Some dynamically generated Open With entries have no canonical verb.
+                if let Some(before_invoke) = request.before_invoke.filter(|_| {
+                    verb.as_deref().is_none_or(|v| {
+                        v.eq_ignore_ascii_case("explore")
+                            || v.to_ascii_lowercase().starts_with("open")
+                    })
+                }) {
+                    before_invoke();
+                }
                 // SAFETY: the EX struct starts with the base layout (cbSize says EX); its
                 // strings live through the synchronous NOASYNC call on this STA.
                 match unsafe { cm.InvokeCommand(&info as *const _ as *const CMINVOKECOMMANDINFO) } {

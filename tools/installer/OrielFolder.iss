@@ -1365,6 +1365,104 @@ begin
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST or SHCNF_FLUSH, 0, 0);
 end;
 
+function ReadArchiveValue(Key, Name: String; var Value: String): Boolean;
+var
+  Status: Integer;
+begin
+  Result := RegQueryStringValue(HKCU, Key, Name, Value);
+  if Result then Exit;
+  Status := RegGetValue(HKCU, Key, Name, $1000FFFF, 0, 0, 0);
+  if (Status <> 2) and (Status <> 3) then
+    Log('Archive: cannot read ' + Key + '\' + Name + ' as a string, status ' + IntToStr(Status));
+end;
+
+procedure RemoveArchiveValue(Key, Name, Expected: String; Localized: Boolean; var Changed: Boolean);
+var
+  Value, SoftwareKey: String;
+  Names: TArrayOfString;
+begin
+  try
+    if not ReadArchiveValue(Key, Name, Value) then Exit;
+    if not Localized and (CompareText(Value, Expected) <> 0) then Exit;
+    if not RegDeleteValue(HKCU, Key, Name) then begin
+      Log('Archive: failed to remove ' + Key + '\' + Name);
+      Exit;
+    end;
+    Changed := True;
+    SoftwareKey := ExtractFileDir(ClassesKey);
+    while (Key <> '') and (Key <> SoftwareKey) and (Key <> ClassesKey) do begin
+      if not RegGetSubkeyNames(HKCU, Key, Names) then begin
+        Log('Archive: cannot inspect subkeys of ' + Key);
+        Exit;
+      end;
+      if GetArrayLength(Names) <> 0 then Exit;
+      if not RegGetValueNames(HKCU, Key, Names) then begin
+        Log('Archive: cannot inspect values of ' + Key);
+        Exit;
+      end;
+      if GetArrayLength(Names) <> 0 then Exit;
+      if not RegDeleteKeyIfEmpty(HKCU, Key) then begin
+        Log('Archive: failed to remove empty key ' + Key);
+        Exit;
+      end;
+      Key := ExtractFileDir(Key);
+    end;
+  except
+    Log('Archive: ' + Key + '\' + Name + ': ' + GetExceptionMessage);
+  end;
+end;
+
+procedure RemoveArchiveAssociations;
+var
+  SoftwareKey, Prog, ClassKey, CommandKey, Caps, Exe, Command, Icon, AppName: String;
+  Extensions: TArrayOfString;
+  I: Integer;
+  Changed: Boolean;
+begin
+  Changed := False;
+  SoftwareKey := ExtractFileDir(ClassesKey);
+  Prog := RunName + '.Archive';
+  ClassKey := ClassesKey + '\' + Prog;
+  CommandKey := ClassKey + '\shell\open\command';
+  Caps := SoftwareKey + '\' + RunName + '\Capabilities';
+  Exe := ExpandConstant('{app}\{#MainExe}');
+  try
+    if ReadArchiveValue(CommandKey, '', Command) then begin
+      if (CompareText(Command, '"' + Exe + '" "%1"') <> 0) or
+         not IsInstalledExe(Copy(Command, 2, Length(Command)-7)) then begin
+        { Another copy owns the ProgID. Removing only its mappings would leave it half registered. }
+        Log('Archive: ProgID command points elsewhere. Registration retained.');
+        Exit;
+      end;
+      RemoveArchiveValue(ClassKey + '\DefaultIcon', '', '%SystemRoot%\system32\zipfldr.dll', False, Changed);
+      RemoveArchiveValue(ClassKey, '', '', True, Changed);
+      RemoveArchiveValue(CommandKey, '', Command, False, Changed);
+    end;
+  except
+    Log('Archive ProgID: ' + GetExceptionMessage);
+  end;
+  Extensions := ['.zip', '.rar', '.7z'];
+  for I := 0 to GetArrayLength(Extensions)-1 do begin
+    RemoveArchiveValue(ClassesKey + '\' + Extensions[I] + '\OpenWithProgids', Prog, '', False, Changed);
+    RemoveArchiveValue(Caps + '\FileAssociations', Extensions[I], Prog, False, Changed);
+  end;
+  RemoveArchiveValue(SoftwareKey + '\RegisteredApplications', RunName, Caps, False, Changed);
+  try
+    if ReadArchiveValue(Caps, 'ApplicationName', AppName) and
+       (CompareText(AppName, '{#DisplayName}') = 0) and
+       ReadArchiveValue(Caps, 'ApplicationIcon', Icon) and
+       (CompareText(Icon, Exe + ',0') = 0) then begin
+      RemoveArchiveValue(Caps, 'ApplicationDescription', '', True, Changed);
+      RemoveArchiveValue(Caps, 'ApplicationIcon', Icon, False, Changed);
+      RemoveArchiveValue(Caps, 'ApplicationName', AppName, False, Changed);
+    end;
+  except
+    Log('Archive Capabilities: ' + GetExceptionMessage);
+  end;
+  if Changed then
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST or SHCNF_FLUSH, 0, 0);
+end;
+
 procedure RestoreDialogView(RootKey: Integer; DllName: String);
 var
   Ids, Children: TArrayOfString;
@@ -1415,6 +1513,11 @@ begin
       RestoreClasses;
     except
       Log('R2: ' + GetExceptionMessage);
+    end;
+    try
+      RemoveArchiveAssociations;
+    except
+      Log('Archive associations: ' + GetExceptionMessage);
     end;
     try
       RestoreFileDialogProxy;

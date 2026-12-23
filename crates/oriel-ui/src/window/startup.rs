@@ -783,7 +783,17 @@ fn run_window(
             rename_edit: None,
             batch_edits: Vec::new(),
             initial_path: initial_path.iter().copied().chain(Some(0)).collect(),
-            pending_path: cli.folder.as_ref().map(|_| initial_path),
+            // The loader already owns this request. Replaying it as typed input
+            // can navigate back to the UNC file after its root has resolved.
+            pending_path: cli
+                .folder
+                .as_ref()
+                .filter(|p| {
+                    !(matches!(cli.launch, oriel_core::launch::Launch::Archive { .. })
+                        || p.as_os_str().as_encoded_bytes().starts_with(br"\\")
+                            && oriel_core::location::local_zip_root(p, false).is_some())
+                })
+                .map(|_| initial_path),
             pending_activate: false,
             folder_text: HWND::default(),
             folder_text_last: None,

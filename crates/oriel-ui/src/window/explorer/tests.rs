@@ -15,6 +15,7 @@ fn bug054_first_missed_presentation_can_settle_on_the_next_frame() {
                 visual_from,
                 painted,
                 lease: Lease {
+                    displayed: Arc::default(),
                     live: Arc::new(AtomicBool::new(true)),
                     destroyed: Arc::default(),
                     epoch: 0,
@@ -43,6 +44,205 @@ fn target() -> Target {
         vec![r"D:\聊天 文件\a.txt".into(), r"D:\聊天 文件\乙.txt".into()],
     )
     .unwrap()
+}
+
+#[test]
+fn bug068_archive_snapshot_requires_root_without_selection() {
+    let path = PathBuf::from(r"D:\a.zip");
+    let snapshot = Snapshot {
+        tab: 11,
+        view: 12,
+        target: Target::archive(path.clone(), 0).unwrap(),
+    };
+    assert!(can_close(&snapshot, &snapshot, true, true));
+    assert!(Target::archive(path.clone(), 1).is_none());
+    assert!(Target::archive(path.join("child"), 0).is_none());
+    assert!(Target::archive(r"D:\a.tar".into(), 0).is_none());
+    assert!(Target::archive(r"\\server\share\a.zip".into(), 0).is_none());
+    assert_eq!(Target::new(path.clone(), vec![]).unwrap().folder, path);
+    let url = "file:///D:/a.zip";
+    assert!(!native::location_matches(url, &snapshot.target.folder));
+    assert!(
+        native::initial_ready(Some(12), &snapshot, Duration::from_secs(1), |p| {
+            native::location_matches(url, p)
+        })
+        .is_ok()
+    );
+}
+
+#[test]
+fn bug068_archive_is_accepted_at_once_but_a_folder_still_waits_for_its_selection() {
+    let at = |target| Snapshot {
+        tab: 11,
+        view: 12,
+        target,
+    };
+    let archive = at(Target::archive(r"D:\a.zip".into(), 0).unwrap());
+    let folder = at(Target::new(r"D:\a".into(), vec![]).unwrap());
+    let early = Duration::from_millis(30);
+    assert!(native::initial_ready(Some(12), &archive, early, |_| true).is_ok());
+    assert_eq!(
+        native::initial_ready(Some(12), &archive, early, |_| false),
+        Err(("same_view_location", 0))
+    );
+    assert_eq!(
+        native::initial_ready(Some(12), &folder, early, |_| true),
+        Err(("same_view_grace", 0))
+    );
+}
+
+fn lease(left: Duration) -> Lease {
+    Lease {
+        displayed: Arc::default(),
+        live: Arc::new(AtomicBool::new(true)),
+        destroyed: Arc::default(),
+        epoch: EPOCH.load(Ordering::Acquire),
+        deadline: Instant::now() + left,
+    }
+}
+
+#[test]
+fn bug068_slow_explorer_gets_more_time_only_after_oriel_shows_the_archive() {
+    let lease = lease(Duration::ZERO);
+    assert_eq!(lease.native_guard(), Err("timeout"));
+    let archive = Target::archive(r"D:\a.zip".into(), 0).unwrap();
+    lease.displayed.set(archive).unwrap();
+    assert_eq!(lease.native_guard(), Ok(()));
+    // Shared with the recovery thread, which would otherwise return Explorer.
+    assert_eq!(lease.clone().native_guard(), Ok(()));
+    lease.live.store(false, Ordering::Release);
+    assert_eq!(lease.native_guard(), Err("revoked"));
+}
+
+#[test]
+fn bug068_opening_the_same_archive_again_keeps_the_hidden_window_ours() {
+    let mut events = Events::default();
+    let live = events.shown(7, 10, 11, 1).unwrap();
+    assert!(events.opened_again(7, (10, 11)).is_none(), "not shown yet");
+    let archive = Target::archive(r"D:\a.zip".into(), 0).unwrap();
+    events.births[&7].displayed.set(archive).unwrap();
+    assert!(events.opened_again(7, (10, 12)).is_none(), "another window");
+    let expect_hide = events.opened_again(7, (10, 11)).unwrap();
+    expect_hide.store(true, Ordering::Release);
+    events.hidden(7, 11);
+    assert!(live.load(Ordering::Acquire));
+    // And again, long after the one second for an automatic SHOW.
+    assert!(events.opened_again(7, (10, 11)).is_some());
+    live.store(false, Ordering::Release);
+    assert!(events.opened_again(7, (10, 11)).is_none(), "given back");
+}
+
+#[test]
+fn bug068_waiting_for_the_page_keeps_watching_explorer() {
+    let long = lease(Duration::from_secs(4));
+    let (painted, rx) = mpsc::channel();
+    let mut polls = 0;
+    let stopped = receive(&rx, &long, || {
+        polls += 1;
+        if polls < 3 {
+            Ok(())
+        } else {
+            Err("window_changed")
+        }
+    });
+    assert_eq!((stopped, polls), (Err(Some("window_changed")), 3));
+    let ok = || Ok::<(), &str>(());
+    assert_eq!(receive(&rx, &lease(Duration::ZERO), ok), Err(None));
+    painted.send(None).unwrap();
+    assert_eq!(receive(&rx, &long, ok), Ok(None));
+    drop(painted);
+    assert_eq!(receive(&rx, &long, ok), Err(None));
+}
+
+#[test]
+fn bug068_recorded_and_reported_archive_match_only_for_the_same_file() {
+    let archive = |path: &str| Target::archive(path.into(), 0).unwrap();
+    let recorded = archive(r"D:\下载\A.zip");
+    assert!(recorded.same_archive(&archive(r"d:\下载\a.ZIP")));
+    assert!(!recorded.same_archive(&archive(r"D:\其他\A.zip")));
+    let folder = Target::new(r"D:\下载".into(), vec![]).unwrap();
+    assert!(!recorded.same_archive(&folder));
+    assert!(!folder.same_archive(&folder));
+}
+
+#[test]
+fn bug068_reuse_archive_in_miller_with_parent_focused_but_require_active_column_for_ack() {
+    use crate::workspace::Workspaces;
+    let root = PathBuf::from(r"archive://D:\dir\a.zip");
+    let mut s = make_pane(1, root.clone());
+    s.navigation.commit(root.clone()).unwrap();
+    assert!(!s.navigation.can_back());
+    assert_eq!(
+        s.navigation.parent_target().unwrap().0,
+        Path::new(r"D:\dir")
+    );
+    s.views.mode = oriel_core::view_mode::ViewMode::MillerColumns;
+    s.model.root = root.clone();
+    s.views.miller.show_path(
+        &root,
+        &mut s.model,
+        Some(Path::new(r"D:\dir")),
+        false,
+        false,
+    );
+    assert_ne!(
+        s.views.miller.current_index(),
+        s.views.miller.active_index()
+    );
+    assert!(!folder_pane(&s, &root));
+    let panes = Workspaces::single(s);
+    assert_eq!(matching_tab(&panes, &root), Some(0));
+}
+
+#[test]
+fn bug068_archive_receipt_requires_list_or_password_at_virtual_root() {
+    let path = PathBuf::from(r"D:\a.zip");
+    let root = PathBuf::from(r"archive://D:\a.zip");
+    let target = Target::archive(path.clone(), 0).unwrap();
+    let mut s = make_pane(1, root.clone());
+    s.model.root = root.clone();
+    assert!(!target.matches(&s.model));
+    s.model.set_listing(Arc::new(FolderListing {
+        entries: vec![],
+        timings: Default::default(),
+        directory_mtime: 0,
+    }));
+    assert!(target.select(&mut s.model));
+    let pending = Pending {
+        pane: s.id,
+        generation: s.load.generation,
+        applied: true,
+        retried: false,
+        request: Request {
+            target,
+            visual_from: None,
+            painted: mpsc::channel().0,
+            lease: Lease {
+                displayed: Arc::default(),
+                live: Arc::new(AtomicBool::new(true)),
+                destroyed: Arc::default(),
+                epoch: 0,
+                deadline: Instant::now() + Duration::from_secs(1),
+            },
+        },
+    };
+    assert!(pending.matches_frame(&s, s.id));
+    s.model.set_folder_error(oriel_fs::ErrorKind::AccessDenied);
+    assert!(!pending.matches_frame(&s, s.id));
+    s.model
+        .set_folder_error(oriel_fs::ErrorKind::ArchiveEncrypted);
+    assert!(pending.request.target.select(&mut s.model));
+    assert!(pending.matches_frame(&s, s.id));
+    s.model.panel.password.extract = true;
+    assert!(!pending.matches_frame(&s, s.id));
+    s.model.panel.password.extract = false;
+    s.views.mode = oriel_core::view_mode::ViewMode::MillerColumns;
+    s.views
+        .miller
+        .show_path(&root, &mut s.model, None, true, false);
+    assert!(pending.matches_frame(&s, s.id));
+    s.model.root = path;
+    assert!(!pending.matches_frame(&s, s.id));
 }
 
 #[test]
@@ -614,6 +814,7 @@ fn bug054_receipt_survives_only_same_folder_refresh_with_same_selection() {
                 visual_from: Some(17),
                 painted,
                 lease: Lease {
+                    displayed: Arc::default(),
                     live: Arc::new(AtomicBool::new(true)),
                     destroyed: Arc::default(),
                     epoch: 0,
@@ -715,6 +916,7 @@ fn bug046_real_loader_requires_scrolled_selection_and_same_pane_and_generation()
             visual_from: None,
             painted: mpsc::channel().0,
             lease: Lease {
+                displayed: Arc::default(),
                 live: Arc::new(AtomicBool::new(true)),
                 destroyed: Arc::default(),
                 epoch: 0,

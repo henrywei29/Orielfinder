@@ -506,6 +506,24 @@ mod tests {
         assert!(center[0] < r[0] || center[0] >= r[2] || center[1] < r[1] || center[1] >= r[3]);
     }
     #[test]
+    fn archive_assoc_toggle_exposes_name_description_state_and_availability() {
+        let model = advanced_page::Model::new(oriel_core::paths::AppPaths::from_local_app_data(
+            r"D:\fixture",
+        ));
+        let controls = advanced_page::build(&model);
+        let toggle = controls
+            .iter()
+            .find(|c| c.id == "advanced.archiveAssoc")
+            .unwrap();
+        let rect = [0., 0., 500., 200.];
+        let elements = control_elements(toggle, 0, 1, rect, rect, false, TEXT_BOUNDS);
+        let root = &elements[0];
+        assert_eq!(root.name, toggle.name);
+        assert_eq!(root.help, toggle.description);
+        assert_eq!(root.toggle, Some(false));
+        assert!(!root.enabled);
+    }
+    #[test]
     fn uia_settings_control_projection_uses_real_toggle_range_combo_and_radio_state() {
         let rect = [0., 0., 500., 200.];
         let toggle = Control::new("toggle", "Toggle", Kind::Toggle(true));

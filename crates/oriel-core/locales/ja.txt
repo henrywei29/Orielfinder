@@ -764,8 +764,15 @@ Settings_ThemeDark	ダーク
 Settings_KeysShelf	シェルフ
 Settings_DefaultFM	既定のファイルマネージャー
 Settings_ExplorerTakeover	新しいエクスプローラー ウィンドウを引き継ぐ
-Settings_ExplorerTakeoverNote	ローカルフォルダーの選択を保持します。終了するまで通知領域で動作します。
+Settings_ExplorerTakeoverNote	新しく開くローカルフォルダーと圧縮ファイルを選択状態のままここで開きます。終了するまで通知領域で動作します。
 Settings_DefaultFMDevDisabled	Dev では既定のファイル関連付けを変更できません。
+Settings_ArchiveAssoc	OrielFolder で圧縮ファイルを開く
+Settings_ArchiveAssocNote	登録後、Windows の「既定のアプリ」で .zip、.rar、.7z に OrielFolder を選択してください。登録だけでは現在の既定のアプリは変更されません。
+Settings_ArchiveAssocOpen	Windows の既定のアプリを開く…
+Settings_ArchiveAssocChecking	圧縮ファイルの登録状態を確認中…
+Settings_ArchiveAssocOn	登録済みです。
+Settings_ArchiveAssocOff	未登録です。
+Settings_ArchiveAssocOpenFailed	登録は完了しましたが、既定のアプリを開けませんでした。Windows の設定から手動で開いてください。
 Settings_ShortcutsNone	（未設定）
 Settings_OnboardingTitle	紹介
 Settings_OnboardingReplay	紹介をもう一度見る
@@ -814,7 +821,7 @@ Settings_RecommendedPreview	次回の起動時から、選んだファイルを�
 Settings_RecommendedLayout	ウィンドウ内のペインの並べ方を選びます。
 Settings_RecommendedShelf	別々のフォルダーにあるファイルを集めて、まとめてコピーや移動ができます。
 Settings_RecommendedDefaultFM	フォルダーをダブルクリックすると OrielFolder で開きます。
-Settings_RecommendedTakeover	新しいローカルフォルダーのウィンドウを選択状態のままここで開きます。
+Settings_RecommendedTakeover	新しく開くローカルフォルダーと圧縮ファイルを選択状態のままここで開きます。
 Settings_RecommendedTray	ウィンドウを閉じても通知領域からアプリを開けます。
 Settings_RecommendedAutostart	Windows にサインインするとアプリが起動します。
 Settings_RecommendedDialog	対応アプリでファイルを開くときや保存するときに OrielFolder を使います。

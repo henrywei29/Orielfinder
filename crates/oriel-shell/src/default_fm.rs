@@ -41,6 +41,13 @@ pub struct ClassesRoot {
     is_system_classes: bool,
 }
 impl ClassesRoot {
+    #[cfg(any(test, feature = "release"))]
+    pub(crate) fn current_user_software() -> Self {
+        Self {
+            subkey: "Software".into(),
+            is_system_classes: true,
+        }
+    }
     /// Constructs a path only; does not open the registry.
     pub fn current_user_classes() -> Self {
         Self {
@@ -73,14 +80,14 @@ impl ClassesRoot {
     }
 }
 
-fn enabled(identity: &Identity) -> Result<(), DfmError> {
+pub(crate) fn enabled(identity: &Identity) -> Result<(), DfmError> {
     if identity.allows_default_associations {
         Ok(())
     } else {
         Err(DfmError::Disabled)
     }
 }
-fn guard_root(root: &ClassesRoot) -> Result<(), DfmError> {
+pub(crate) fn guard_root(root: &ClassesRoot) -> Result<(), DfmError> {
     if !CURRENT.allows_default_associations && root.is_system_classes() {
         Err(DfmError::RealRootForbiddenInDev)
     } else {
@@ -144,11 +151,18 @@ impl Drop for Key {
 }
 impl Key {
     pub(crate) fn open(root: &ClassesRoot, relative: &str) -> Result<Option<Self>, DfmError> {
+        Self::open_with(root, relative, KEY_READ)
+    }
+    pub(crate) fn open_with(
+        root: &ClassesRoot,
+        relative: &str,
+        access: REG_SAM_FLAGS,
+    ) -> Result<Option<Self>, DfmError> {
         guard_root(root)?;
         let path = HSTRING::from(format!(r"{}\{relative}", root.subkey));
         let mut handle = HKEY::default();
         // SAFETY: HKCU is borrowed, the path is terminated, and the output lives through the call.
-        let status = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &path, 0, KEY_READ, &mut handle) };
+        let status = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &path, 0, access, &mut handle) };
         if missing(status) {
             return Ok(None);
         }
@@ -156,9 +170,16 @@ impl Key {
         Ok(Some(Self(handle)))
     }
     pub(crate) fn create(root: &ClassesRoot, relative: &str) -> Result<Self, DfmError> {
+        Self::create_with_status(root, relative).map(|(key, _)| key)
+    }
+    pub(crate) fn create_with_status(
+        root: &ClassesRoot,
+        relative: &str,
+    ) -> Result<(Self, bool), DfmError> {
         guard_root(root)?;
         let path = HSTRING::from(format!(r"{}\{relative}", root.subkey));
         let mut handle = HKEY::default();
+        let mut disposition = REG_CREATE_KEY_DISPOSITION::default();
         // SAFETY: only the guarded HKCU root is used; live path and output; returned handle is owned.
         win32(unsafe {
             RegCreateKeyExW(
@@ -170,22 +191,47 @@ impl Key {
                 KEY_READ | KEY_WRITE,
                 None,
                 &mut handle,
-                None,
+                Some(&mut disposition),
             )
         })?;
-        Ok(Self(handle))
+        Ok((Self(handle), disposition == REG_CREATED_NEW_KEY))
     }
     pub(crate) fn set(&self, name: &str, text: &str) -> Result<(), DfmError> {
-        let name = HSTRING::from(name);
+        self.set_typed(name, text, REG_SZ)
+    }
+    pub(crate) fn set_typed(
+        &self,
+        name: &str,
+        text: &str,
+        kind: REG_VALUE_TYPE,
+    ) -> Result<(), DfmError> {
         let bytes: Vec<_> = text
             .encode_utf16()
             .chain(Some(0))
             .flat_map(u16::to_le_bytes)
             .collect();
-        // SAFETY: owned live key, terminated value name, and a REG_SZ buffer including its NUL.
-        win32(unsafe { RegSetValueExW(self.0, &name, 0, REG_SZ, Some(&bytes)) })
+        self.set_raw(name, kind, &bytes)
     }
-    pub(crate) fn string(&self, name: &str) -> Result<Option<String>, DfmError> {
+    pub(crate) fn set_raw(
+        &self,
+        name: &str,
+        kind: REG_VALUE_TYPE,
+        bytes: &[u8],
+    ) -> Result<(), DfmError> {
+        // SAFETY: owned live key, terminated name and a live buffer of the supplied type.
+        win32(unsafe { RegSetValueExW(self.0, &HSTRING::from(name), 0, kind, Some(bytes)) })
+    }
+    #[cfg(any(test, feature = "release"))]
+    pub(crate) fn delete_value(&self, name: &str) -> Result<(), DfmError> {
+        // SAFETY: live owned key and a terminated value name.
+        let status = unsafe { RegDeleteValueW(self.0, &HSTRING::from(name)) };
+        if missing(status) {
+            Ok(())
+        } else {
+            win32(status)
+        }
+    }
+    pub(crate) fn raw(&self, name: &str) -> Result<Option<(REG_VALUE_TYPE, Vec<u8>)>, DfmError> {
         let name = HSTRING::from(name);
         let mut kind = REG_VALUE_TYPE::default();
         let mut len = 0;
@@ -196,9 +242,6 @@ impl Key {
             return Ok(None);
         }
         win32(status)?;
-        if kind != REG_SZ && kind != REG_EXPAND_SZ {
-            return Ok(None);
-        }
         let mut bytes = vec![0; len as usize];
         // SAFETY: initialized output storage has exactly len bytes; no pointer is retained.
         win32(unsafe {
@@ -211,10 +254,16 @@ impl Key {
                 Some(&mut len),
             )
         })?;
+        bytes.truncate(len as usize);
+        Ok(Some((kind, bytes)))
+    }
+    pub(crate) fn string(&self, name: &str) -> Result<Option<String>, DfmError> {
+        let Some((kind, bytes)) = self.raw(name)? else {
+            return Ok(None);
+        };
         if kind != REG_SZ && kind != REG_EXPAND_SZ {
             return Ok(None);
         }
-        bytes.truncate(len as usize);
         let units: Vec<_> = bytes
             .as_chunks::<2>()
             .0
@@ -283,7 +332,7 @@ fn prune_empty(root: &ClassesRoot, verb: Verb) -> Result<(), DfmError> {
     Ok(())
 }
 
-fn notify(notify_shell: bool) {
+pub(crate) fn notify(notify_shell: bool) {
     if notify_shell {
         // SAFETY: association-change broadcast carries no pointers and retains no data.
         unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, None, None) };
@@ -345,7 +394,7 @@ fn leftovers_at(identity: &Identity, root: &ClassesRoot) -> Result<Vec<Verb>, Df
     }
     Ok(leftovers)
 }
-fn exe_text(exe: &Path) -> Result<&str, DfmError> {
+pub(crate) fn exe_text(exe: &Path) -> Result<&str, DfmError> {
     exe.to_str()
         .filter(|s| {
             exe.is_absolute() && !s.contains(['\0', '\r', '\n', '"']) && exe.file_name().is_some()
@@ -579,4 +628,4 @@ fn settings_action_at(
 
 #[cfg(test)]
 #[path = "default_fm_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -203,7 +203,7 @@ fn dev_entry_points_and_real_root_guard_return_before_registry_access() {
     );
 }
 
-struct Fixture(ClassesRoot);
+pub(crate) struct Fixture(pub(crate) ClassesRoot);
 
 fn assert_restore_export(root: &ClassesRoot, paths: &[&str]) {
     let export = settings_action_at(
@@ -369,7 +369,7 @@ fn advanced_page_release_actions_use_only_a_private_classes_root() {
     assert_eq!(reg, REG_HEADER);
 }
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         use std::{
             sync::atomic::{AtomicU64, Ordering},
             time::{SystemTime, UNIX_EPOCH},

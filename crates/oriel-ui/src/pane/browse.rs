@@ -164,6 +164,18 @@ impl Pane<'_> {
         }
         let results: Vec<_> = self.s.load.drain().collect();
         for result in results {
+            // A new tab and cold start have no history yet. For UNC the worker
+            // decides whether the initial path is a file or a directory.
+            if self.s.navigation.entries().is_empty() {
+                if let Some(archive) = oriel_core::location::archive_location(&result.path) {
+                    let file = std::path::Path::new(archive.uri_prefix());
+                    if archive.inner().is_empty()
+                        && (self.s.load.path == result.path || self.s.load.path == file)
+                    {
+                        super::shell::note_recent_file(ctx.store, file);
+                    }
+                }
+            }
             // Only the current generation reaches drain(). ZIP address probing can
             // resolve a different identity than the address originally submitted.
             if self.s.address.pending_path.is_some()

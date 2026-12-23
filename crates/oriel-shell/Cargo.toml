@@ -3,6 +3,9 @@ name = "oriel-shell"
 version.workspace = true
 edition.workspace = true
 
+[features]
+release = ["oriel-core/release"]
+
 [dependencies]
 oriel-core.workspace = true
 oriel-preview = { path = "../oriel-preview" }

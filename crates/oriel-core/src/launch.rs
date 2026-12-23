@@ -245,6 +245,11 @@ pub enum Launch {
     None,
     NewWindow,
     Folder(PathBuf),
+    /// Forward the real file over IPC, but load its virtual root on cold start.
+    Archive {
+        file: PathBuf,
+        root: PathBuf,
+    },
     /// Parent folder + select this item (a file argument).
     File(PathBuf),
     /// `--select`: parent + select, never navigating into a selected folder.
@@ -317,12 +322,22 @@ pub fn classify(
                     None => Launch::Delegate(p),
                 };
             }
-            match probe(&p) {
-                Probe::Dir => Launch::Folder(p.into()),
-                Probe::File => Launch::File(p.into()),
-                Probe::Missing => Launch::None,
-            }
+            open_path(&p, probe(&p))
         }
+    }
+}
+
+pub fn open_path(path: &str, kind: Probe) -> Launch {
+    match kind {
+        Probe::Dir => Launch::Folder(path.into()),
+        Probe::File => match crate::location::local_zip_root(Path::new(path), false) {
+            Some(root) => Launch::Archive {
+                file: path.into(),
+                root,
+            },
+            None => Launch::File(path.into()),
+        },
+        Probe::Missing => Launch::None,
     }
 }
 

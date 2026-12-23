@@ -764,8 +764,15 @@ Settings_ThemeDark	Sombre
 Settings_KeysShelf	Étagère
 Settings_DefaultFM	Gestionnaire de fichiers par défaut
 Settings_ExplorerTakeover	Reprendre les nouvelles fenêtres de l’Explorateur
-Settings_ExplorerTakeoverNote	Conserve la sélection des dossiers locaux. OrielFolder reste dans la zone de notification jusqu’à ce que vous le quittiez.
+Settings_ExplorerTakeoverNote	Ouvrez ici les dossiers et archives locaux en conservant la sélection. OrielFolder reste dans la zone de notification jusqu’à ce que vous le quittiez.
 Settings_DefaultFMDevDisabled	Dev ne peut pas modifier les associations de fichiers par défaut.
+Settings_ArchiveAssoc	Ouvrir les archives avec OrielFolder
+Settings_ArchiveAssocNote	Après l’inscription, choisissez OrielFolder pour .zip, .rar et .7z dans les applications par défaut de Windows. L’inscription ne modifie pas vos choix actuels.
+Settings_ArchiveAssocOpen	Ouvrir les applications par défaut de Windows…
+Settings_ArchiveAssocChecking	Vérification de l’inscription pour les archives…
+Settings_ArchiveAssocOn	Inscription effectuée.
+Settings_ArchiveAssocOff	Aucune inscription.
+Settings_ArchiveAssocOpenFailed	Inscription effectuée. Impossible d’ouvrir les applications par défaut de Windows. Ouvrez cette page dans les paramètres.
 Settings_ShortcutsNone	(Non défini)
 Settings_OnboardingTitle	Présentation
 Settings_OnboardingReplay	Revoir la présentation
@@ -812,7 +819,7 @@ Settings_RecommendedPreview	Au prochain démarrage, un aperçu du fichier sélec
 Settings_RecommendedLayout	Choisissez la disposition des volets dans la fenêtre.
 Settings_RecommendedShelf	Regroupez des fichiers de plusieurs dossiers pour les copier ou les déplacer ensemble.
 Settings_RecommendedDefaultFM	Un double-clic ouvre les dossiers dans OrielFolder.
-Settings_RecommendedTakeover	Ouvrez ici les nouveaux dossiers locaux en conservant la sélection.
+Settings_RecommendedTakeover	Ouvrez ici les nouveaux dossiers et archives locaux en conservant la sélection.
 Settings_RecommendedTray	Après avoir fermé la fenêtre, rouvrez l’application depuis la zone de notification.
 Settings_RecommendedAutostart	L’application démarre à la connexion à Windows.
 Settings_RecommendedDialog	Utilisez OrielFolder pour ouvrir ou enregistrer des fichiers dans les applications compatibles.

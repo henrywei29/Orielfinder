@@ -2,7 +2,8 @@
 
 mod provider;
 pub use oriel_archive::{
-    is_archive_file_name, is_browsable_archive_name, mentions_browsable_archive, safe_relative_path,
+    is_archive_file_name, is_browsable_archive_name, mentions_browsable_archive,
+    safe_relative_path, BROWSABLE_EXTENSIONS,
 };
 pub use provider::{try_build_archive, Crumb, LocationKind, VirtualLocation};
 

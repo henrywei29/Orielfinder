@@ -301,6 +301,12 @@ unsafe extern "system" fn event(
                 events.block(id);
                 return Err("pid_tid");
             }
+            if kind == EVENT_OBJECT_SHOW {
+                if let Some(expect_hide) = events.opened_again(id, (pid, tid)) {
+                    cover::opened_again(id, expect_hide);
+                    return Err("opened_again");
+                }
+            }
             if GetAncestor(hwnd, GA_ROOTOWNER) != hwnd {
                 events.block(id);
                 return Err("owner");
@@ -345,12 +351,17 @@ unsafe extern "system" fn event(
             destroyed: birth.destroyed.clone(),
             epoch: birth.epoch,
             deadline: Instant::now() + Duration::from_secs(4),
+            displayed: birth.displayed.clone(),
         };
+        // SAFETY: same wrapping tick clock as the WinEvent timestamp.
+        let age = unsafe { GetTickCount().wrapping_sub(tick) } as u64;
         Ok(Candidate {
             id,
             pid,
             tid,
             input: Cell::new(Input::read().ok_or("input_unavailable")?.0),
+            front: RefCell::default(),
+            age: Duration::from_millis(age),
             placeholder: birth.placeholder.clone(),
             had_view: birth.view.is_some(),
             // CREATE can consume the one allowed replacement before the old
@@ -372,9 +383,27 @@ unsafe extern "system" fn event(
         probe::record(id, kind, candidate);
         return;
     }
-    if let Ok(c) = candidate {
-        c.start();
+    match candidate {
+        Ok(c) => c.start(),
+        Err(reason) if kind == EVENT_OBJECT_SHOW && reason != "class" => {
+            trace("skipped", reason, 0, None);
+        }
+        Err(_) => (),
     }
+}
+
+// Fixed step and stage names only. Diagnostics must not reveal Shell data.
+fn trace(step: &str, reason: &str, code: i32, started: Option<Instant>) {
+    let ms = started.map_or(0, |at| at.elapsed().as_millis());
+    hub::hub_event(
+        "explorer_takeover",
+        &[
+            ("step", step),
+            ("reason", reason),
+            ("code", &format!("{code:#x}")),
+            ("ms", &ms.to_string()),
+        ],
+    );
 }
 
 struct Candidate {
@@ -382,6 +411,8 @@ struct Candidate {
     pid: u32,
     tid: u32,
     input: Cell<Input>,
+    front: RefCell<front::Front>,
+    age: Duration,
     placeholder: Arc<AtomicBool>,
     had_view: bool,
     preloaded_view: Option<isize>,
@@ -403,7 +434,10 @@ macro_rules! checked {
 }
 
 mod cover;
+mod front;
+mod recorded;
 pub(super) use cover::restore_cancelled;
+use recorded::Recorded;
 #[cfg(all(test, not(feature = "release")))]
 mod probe;
 
@@ -463,7 +497,7 @@ fn empty_ready(preloaded: bool, elapsed: Duration, stable: Duration) -> bool {
     elapsed >= grace && stable >= Duration::from_millis(280)
 }
 
-fn initial_ready(
+pub(super) fn initial_ready(
     old: Option<isize>,
     snapshot: &Snapshot,
     elapsed: Duration,
@@ -472,17 +506,18 @@ fn initial_ready(
     // CREATE can see a new frame hidden even when SHOW already has its
     // final view. Leave the placeholder replaceable through automatic SHOW.
     if old == Some(snapshot.view) && snapshot.target.selected.is_empty() {
-        if elapsed < Duration::from_secs(1) {
+        // A placeholder never shows an archive, and no selection can follow.
+        if snapshot.target.archive_file.is_none() && elapsed < Duration::from_secs(1) {
             return Err(("same_view_grace", 0));
         }
-        if !matches_browser(&snapshot.target.folder) {
+        if !matches_browser(snapshot.target.shell_path()) {
             return Err(("same_view_location", 0));
         }
     }
     Ok(())
 }
 
-fn location_matches(url: &str, folder: &Path) -> bool {
+pub(super) fn location_matches(url: &str, folder: &Path) -> bool {
     if !url
         .get(..8)
         .is_some_and(|s| s.eq_ignore_ascii_case("file:///"))
@@ -527,6 +562,7 @@ fn retry_initial(stage: &str) -> bool {
     matches!(
         stage,
         "marker_not_ready"
+            | "placeholder"
             | "same_view_grace"
             | "same_view_location"
             | "view_not_ready"
@@ -549,6 +585,25 @@ fn retry_initial(stage: &str) -> bool {
             | "GetCurFolder"
             | "null_pidl"
     )
+}
+
+// Oriel already shows the archive, so a half-loaded Explorer may take a little
+// longer. A window that turns out to be something else must come back soon.
+fn still_loading(stage: &str, answered: Option<Instant>, now: Instant) -> bool {
+    let limit = Duration::from_secs(if retry_initial(stage) { 10 } else { 2 });
+    stage != "identity_changed" && answered.is_none_or(|at| now.duration_since(at) < limit)
+}
+
+#[test]
+fn bug068_recorded_archive_does_not_hide_another_explorer_window_for_long() {
+    let at = Instant::now();
+    let later = |ms| at + Duration::from_millis(ms);
+    assert!(still_loading("folder_path", None, later(9000)));
+    assert!(still_loading("folder_path", Some(at), later(1999)));
+    assert!(!still_loading("folder_path", Some(at), later(2000)));
+    assert!(still_loading("busy", Some(at), later(9999)));
+    assert!(!still_loading("busy", Some(at), later(10000)));
+    assert!(!still_loading("identity_changed", Some(at), at));
 }
 
 fn start_sta(work: impl FnOnce() + Send + 'static) {
@@ -806,12 +861,15 @@ impl Candidate {
     fn start(mut self) {
         let serial = next_open();
         start_sta(move || {
-            let result = self.run(Instant::now(), serial).map(|receipt| {
+            let started = Instant::now();
+            let result = self.run(started, serial).map(|receipt| {
+                trace("closed", "", 0, Some(started));
                 if let Some(receipt) = receipt {
                     self.after_quit(receipt);
                 }
             });
-            if result.is_err() {
+            if let Err((reason, code)) = result {
+                trace("kept", reason, code, Some(started));
                 self.lease.live.store(false, Ordering::Release);
                 if self.covered.is_some() {
                     restore_cancelled();
@@ -877,13 +935,19 @@ impl Candidate {
 
     fn guard_ready(&self, detached: &mut Option<cover::Detached>) -> Check<bool> {
         self.lease.native_guard().map_err(|reason| (reason, 0))?;
+        // Reading a huge archive can stall Explorer. Do not call into it now, and
+        // do not take the stall for a different window while Oriel shows it.
+        // SAFETY: read-only window state.
+        let displayed = self.lease.displayed.get().is_some();
+        if displayed && unsafe { IsHungAppWindow(self.hwnd()).as_bool() } {
+            return Ok(false);
+        }
         let (ready, visible) = match &self.covered {
             Some(cover) => cover.current(self.preloaded_view, detached)?,
             None if Self::same_window(self.hwnd(), self.pid, self.tid) => (true, false),
             None => return Err(("window_changed", 0)),
         };
-        self.input
-            .set(self.input.get().check().map_err(|reason| (reason, 0))?);
+        self.check_input()?;
         // The isolated desktop probe has no Oriel hub and cannot deliver or quit.
         #[cfg(all(test, not(feature = "release")))]
         if self.probe.is_some() {
@@ -892,15 +956,25 @@ impl Candidate {
         if !hub::takeover_live() {
             return Err(("hub", 0));
         }
+        if displayed && visible {
+            // opened_again() is hiding it.
+            return Ok(false);
+        }
         if let (true, true, Some(cover)) = (ready, visible, &self.covered) {
             let r = self.reshow.as_ref().ok_or(("window_changed", 0))?;
             // SAFETY: same wrapping millisecond clock as the first SHOW.
             let tick = unsafe { GetTickCount() };
-            if r.take(tick).map_err(|s| (s, 0))? {
-                self.rehide(cover, r)?;
-                return self.guard_ready(detached);
-            }
-            return Ok(false);
+            let hidden = match r.take(tick) {
+                Ok(false) => return Ok(false),
+                Ok(true) => self.rehide(cover, r),
+                Err(reason) => Err((reason, 0)),
+            };
+            return match hidden {
+                Ok(()) => self.guard_ready(detached),
+                // The page got ready just now, opened_again() hides the window.
+                Err(_) if self.lease.displayed.get().is_some() => Ok(false),
+                Err(error) => Err(error),
+            };
         }
         Ok(ready)
     }
@@ -936,6 +1010,8 @@ impl Candidate {
         let mut bound: Option<IWebBrowser2> = None;
         let mut retry = QUICK_CHECK;
         let show_view = self.preloaded_view;
+        let recorded = Recorded::watch(self, started);
+        let mut answered = None;
         let mut first = loop {
             self.guard()?;
             let attempt = (|| {
@@ -963,12 +1039,11 @@ impl Candidate {
                 }
                 // Open the Shell collection while a preloaded placeholder is
                 // being replaced. Never bind a stale placeholder browser.
-                while self.had_view
+                if self.had_view
                     && self.placeholder.load(Ordering::Acquire)
                     && started.elapsed() < Duration::from_millis(180)
                 {
-                    self.guard()?;
-                    thread::sleep(Duration::from_millis(8));
+                    return Err(("placeholder", 0));
                 }
                 let browser =
                     unique_browser(collection.as_ref().ok_or(("collection", 0))?, self.hwnd())?;
@@ -980,6 +1055,7 @@ impl Candidate {
                     }
                 } else {
                     bound = Some(browser.clone());
+                    answered = Some(Instant::now());
                 }
                 let snapshot = self.snapshot(&browser)?;
                 initial_ready(show_view, &snapshot, started.elapsed(), |folder| {
@@ -999,25 +1075,35 @@ impl Candidate {
                     self.placeholder.store(false, Ordering::Release);
                     break snapshot;
                 }
-                Err((stage, _))
-                    if retry_initial(stage)
-                        || (stage == "folder_path" && self.preloaded_view.is_some()) =>
-                {
+                Err((stage, code)) => {
+                    let wait_more = if self.lease.displayed.get().is_some() {
+                        still_loading(stage, answered, Instant::now())
+                    } else {
+                        retry_initial(stage)
+                            || (stage == "folder_path" && self.preloaded_view.is_some())
+                    };
+                    if !wait_more {
+                        return Err((stage, code));
+                    }
                     self.guard()?;
                     thread::sleep(retry);
-                    retry = (retry * 2).min(MAX_POLL);
+                    if stage != "placeholder" {
+                        retry = (retry * 2).min(MAX_POLL);
+                    }
                 }
-                Err(error) => return Err(error),
             }
         };
+        let page = recorded.finish(|| self.guard())?;
         let windows = collection.ok_or(("collection", 0))?;
         let browser = bound.ok_or(("browser", 0))?;
         let identity = checked!("identity", browser.cast::<IUnknown>());
+        // Windows never selects anything inside an archive it opens.
+        let archive = first.target.archive_file.is_some();
         let empty_start = Instant::now();
         let mut wait = QUICK_CHECK;
         let stable = loop {
             thread::sleep(selection_delay(
-                !first.target.selected.is_empty(),
+                archive || !first.target.selected.is_empty(),
                 started.elapsed(),
                 &mut wait,
             ));
@@ -1025,11 +1111,12 @@ impl Candidate {
             if let Some(r) = &self.reshow {
                 r.sampled(next.target.selected.is_empty());
             }
-            let allow_empty = empty_ready(
-                self.reshow.as_ref().is_some_and(|r| r.preloaded),
-                started.elapsed(),
-                empty_start.elapsed(),
-            );
+            let allow_empty = archive
+                || empty_ready(
+                    self.reshow.as_ref().is_some_and(|r| r.preloaded),
+                    started.elapsed(),
+                    empty_start.elapsed(),
+                );
             if settled(&first, &next, !allow_empty).map_err(|reason| (reason, 0))? {
                 initial_ready(show_view, &next, started.elapsed(), |folder| {
                     browser_matches(&browser, folder)
@@ -1038,7 +1125,8 @@ impl Candidate {
             }
             first = next;
         };
-        if let Some(r) = &self.reshow {
+        // Without that wait, the automatic SHOW may still be ahead of us.
+        if let Some(r) = self.reshow.as_ref().filter(|_| !archive) {
             r.advance(Reshow::ARMED, Reshow::CLOSED);
         }
         self.guard()?;
@@ -1054,9 +1142,17 @@ impl Candidate {
             println!("046 production=rechecked exact=true");
             return Ok(None);
         }
-        let receipt = navigate(&stable.target, &self.lease);
-        let ack = receipt.is_ok();
-        let visual = receipt.map_err(|_| ("no_ack", 0))?;
+        trace("ready", "", 0, Some(started));
+        let visual = match page.filter(|(target, _)| target.same_archive(&stable.target)) {
+            Some((_, visual)) => visual,
+            None => {
+                let visual = recorded::deliver(&stable.target, &self.lease, || self.guard())?;
+                if archive {
+                    let _ = self.lease.displayed.set(stable.target.clone());
+                }
+                visual
+            }
+        };
         // Snapshot once, before the final Shell identity and input checks.
         // Never learn a new foreground from the post-Quit desktop.
         let candidate = if visual.as_ref().is_some_and(|v| v.source == self.id) {
@@ -1066,7 +1162,7 @@ impl Candidate {
         };
         let after = self.recheck(&windows, &identity)?;
         self.guard()?;
-        if !can_close(&stable, &after, ack, self.lease.current()) {
+        if !can_close(&stable, &after, true, self.lease.current()) {
             return Err(("recheck_changed", 0));
         }
         let receipt = visual.and_then(|visual| {
@@ -1081,7 +1177,10 @@ impl Candidate {
                 candidate,
                 serial,
                 epoch: self.lease.epoch,
-                deadline: self.lease.deadline,
+                deadline: self
+                    .lease
+                    .limit()
+                    .min(Instant::now() + Duration::from_secs(4)),
                 tick: self.input.get().tick,
             })
         });
@@ -1188,24 +1287,7 @@ impl Candidate {
             {
                 return Err(("folder_alias", 0));
             }
-            let root = folder
-                .to_str()
-                .and_then(|p| p.get(..3))
-                .ok_or(("drive", 0))?;
-            if !matches!(GetDriveTypeW(&HSTRING::from(root)), 2 | 3) || !folder.is_dir() {
-                return Err(("drive_or_directory", 0));
-            }
-            // A local drive letter can traverse a junction into a remote share.
-            let resolved = folder.canonicalize().map_err(|_| ("canonicalize", 0))?;
-            let resolved = Path::new(
-                resolved
-                    .to_str()
-                    .and_then(|p| p.strip_prefix(r"\\?\"))
-                    .ok_or(("canonical_path", 0))?,
-            );
-            if !local_path(resolved) || !crate::pane::model::same_folder(&folder, resolved) {
-                return Err(("redirected", 0));
-            }
+            let is_dir = local_kind(&folder)?;
             for known in [FOLDERID_Desktop, FOLDERID_PublicDesktop] {
                 let desktop = take_path(checked!(
                     "desktop_path",
@@ -1220,6 +1302,11 @@ impl Candidate {
             if !(0..=4096).contains(&count) {
                 return Err(("selection_limit", 0));
             }
+            let archive = if !is_dir {
+                Some(Target::archive(folder.clone(), count).ok_or(("invalid_archive", 0))?)
+            } else {
+                None
+            };
             let mut paths = Vec::new();
             if count > 0 {
                 let items = checked!("GetSelection", folder_view.GetSelection(false));
@@ -1255,10 +1342,37 @@ impl Candidate {
             Ok(Snapshot {
                 tab,
                 view: handle.0 as isize,
-                target: Target::new(folder, paths).ok_or(("invalid_selection", 0))?,
+                target: archive
+                    .or_else(|| Target::new(folder, paths))
+                    .ok_or(("invalid_selection", 0))?,
             })
         }
     }
+}
+
+/// Whether an ordinary local path is a folder. Files are archives at most.
+fn local_kind(path: &Path) -> Check<bool> {
+    let root = path.to_str().and_then(|p| p.get(..3)).ok_or(("drive", 0))?;
+    // SAFETY: classify a drive letter from a live NUL-terminated string.
+    if !matches!(unsafe { GetDriveTypeW(&HSTRING::from(root)) }, 2 | 3) {
+        return Err(("drive_or_directory", 0));
+    }
+    let meta = path.metadata().map_err(|_| ("drive_or_directory", 0))?;
+    if !meta.is_dir() && !meta.is_file() {
+        return Err(("drive_or_directory", 0));
+    }
+    // A local drive letter can traverse a junction into a remote share.
+    let resolved = path.canonicalize().map_err(|_| ("canonicalize", 0))?;
+    let resolved = Path::new(
+        resolved
+            .to_str()
+            .and_then(|p| p.strip_prefix(r"\\?\"))
+            .ok_or(("canonical_path", 0))?,
+    );
+    if !local_path(resolved) || !crate::pane::model::same_folder(path, resolved) {
+        return Err(("redirected", 0));
+    }
+    Ok(meta.is_dir())
 }
 
 fn view_visible(root: HWND, mut view: HWND, covered: bool) -> bool {

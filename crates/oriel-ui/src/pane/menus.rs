@@ -80,6 +80,7 @@ struct ShellPending {
 }
 enum ActionKind {
     Terminal(String),
+    ArchiveOpenWith,
     Other,
 }
 pub(crate) struct Menus {
@@ -914,7 +915,16 @@ impl Pane<'_> {
         self.run_shell(Action::Reveal(paths), ActionKind::Other);
     }
     fn run_shell(&mut self, action: Action, kind: ActionKind) {
+        let kind = match &action {
+            Action::OpenWith(path)
+                if oriel_core::location::local_zip_root(path, false).is_some() =>
+            {
+                ActionKind::ArchiveOpenWith
+            }
+            _ => kind,
+        };
         if matches!(&action, Action::Reveal(_))
+            || matches!(kind, ActionKind::ArchiveOpenWith)
             || matches!(&action, Action::Launch { file, .. } if file.eq_ignore_ascii_case("explorer.exe"))
         {
             crate::window::explorer::allow_explicit_explorer();
@@ -951,7 +961,13 @@ impl Pane<'_> {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                self.open_file(ctx, name, path.to_path_buf());
+                // Quick Look promises the system default, even for browsable archives.
+                if oriel_core::location::local_zip_root(path, false).is_some() {
+                    super::shell::note_recent_file(ctx.store, path);
+                    self.shell_open(ctx, name, path.to_path_buf());
+                } else {
+                    self.open_file(ctx, name, path.to_path_buf());
+                }
             }
             QuickLookCommand::OpenWith => {
                 self.run_shell(Action::OpenWith(path.to_path_buf()), ActionKind::Other)
@@ -1367,6 +1383,16 @@ impl Pane<'_> {
             ShellTarget::Items(i) => i.clone(),
             ShellTarget::Background(_) => vec![],
         };
+        let archive = pending_items.first().is_some_and(|first| {
+            let model = self.interaction_model();
+            model.selected_items().any(|id| {
+                model.entry(id).is_some_and(|e| !e.is_dir())
+                    && model.path_of(id).is_some_and(|path| {
+                        path.parent() == first.parent()
+                            && oriel_core::location::local_zip_root(&path, false).is_some()
+                    })
+            })
+        });
         self.w.menus.pending.insert(
             id,
             ShellPending {
@@ -1392,6 +1418,7 @@ impl Pane<'_> {
             extended,
             requested: Instant::now(),
             pick,
+            before_invoke: archive.then_some(crate::window::explorer::allow_explicit_explorer),
         });
     }
 
@@ -1499,6 +1526,10 @@ impl Pane<'_> {
                 }
                 Event::Action { id, result } => {
                     let kind = self.w.menus.actions.remove(&id);
+                    // The user may spend longer than the exemption in the chooser.
+                    if matches!(kind, Some(ActionKind::ArchiveOpenWith)) && result.is_ok() {
+                        crate::window::explorer::allow_explicit_explorer();
+                    }
                     if let Err(e) = result {
                         error(ctx.diag, &format!("Shell action: {e}"));
                         let text = match kind {

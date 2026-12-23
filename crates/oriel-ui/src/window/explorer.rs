@@ -48,12 +48,26 @@ struct Lease {
     destroyed: Arc<AtomicBool>,
     epoch: u64,
     deadline: Instant,
+    // Oriel already shows this archive. Explorer only has to be checked and closed.
+    displayed: Arc<OnceLock<Target>>,
 }
 impl Lease {
+    // A large archive can keep Explorer busy for many seconds before it reports
+    // its path. By then nobody is waiting for the hidden window any more.
+    const CLOSE_LATER: Duration = Duration::from_secs(60);
+
+    fn limit(&self) -> Instant {
+        if self.displayed.get().is_some() {
+            self.deadline + Self::CLOSE_LATER
+        } else {
+            self.deadline
+        }
+    }
+
     fn native_guard(&self) -> Result<(), &'static str> {
         if !self.live.load(Ordering::Acquire) || self.epoch != EPOCH.load(Ordering::Acquire) {
             Err("revoked")
-        } else if Instant::now() >= self.deadline {
+        } else if Instant::now() >= self.limit() {
             Err("timeout")
         } else if EXPLICIT_OPEN
             .lock()
@@ -138,6 +152,7 @@ struct Birth {
     expect_hide: Arc<AtomicBool>,
     live: Arc<AtomicBool>,
     destroyed: Arc<AtomicBool>,
+    displayed: Arc<OnceLock<Target>>,
 }
 
 impl Birth {
@@ -205,8 +220,22 @@ impl Events {
                 expect_hide: Arc::default(),
                 live: Arc::new(AtomicBool::new(true)),
                 destroyed: Arc::default(),
+                displayed: Arc::default(),
             },
         );
+    }
+    // Opening the same archive again makes Explorer raise the window we have hidden
+    // instead of creating one. Oriel shows that archive, so this is not a new use.
+    fn opened_again(&self, id: isize, owner: (u32, u32)) -> Option<Arc<AtomicBool>> {
+        self.births
+            .get(&id)
+            .filter(|b| {
+                b.shown
+                    && (b.pid, b.tid) == owner
+                    && b.live.load(Ordering::Acquire)
+                    && b.displayed.get().is_some()
+            })
+            .map(|b| b.expect_hide.clone())
     }
     // Reject even transient extra tabs and a replaced folder view. A later
     // return to the original path does not reinstate the right to close.
@@ -301,7 +330,9 @@ impl Events {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Target {
+    // Navigation identity. Only Shell comparisons use the underlying file.
     folder: PathBuf,
+    archive_file: Option<PathBuf>,
     selected: HashSet<Vec<u16>>,
 }
 fn local_path(path: &Path) -> bool {
@@ -325,17 +356,49 @@ impl Target {
                 return None;
             }
         }
-        Some(Self { folder, selected })
+        Some(Self {
+            folder,
+            archive_file: None,
+            selected,
+        })
     }
 
-    fn listed(&self, m: &FolderModel) -> bool {
-        m.root == self.folder && !m.load_error && m.listing.is_some() && m.search_paths.is_none()
+    fn archive(file: PathBuf, selection_count: i32) -> Option<Self> {
+        if selection_count != 0 || !local_path(&file) {
+            return None;
+        }
+        Some(Self {
+            folder: oriel_core::location::local_zip_root(&file, false)?,
+            archive_file: Some(file),
+            selected: HashSet::new(),
+        })
+    }
+
+    fn same_archive(&self, other: &Self) -> bool {
+        self.archive_file
+            .as_deref()
+            .zip(other.archive_file.as_deref())
+            .is_some_and(|(a, b)| crate::pane::model::same_folder(a, b))
+    }
+
+    fn shell_path(&self) -> &Path {
+        self.archive_file.as_deref().unwrap_or(&self.folder)
+    }
+
+    fn ready(&self, m: &FolderModel) -> bool {
+        m.root == self.folder
+            && m.search_paths.is_none()
+            && if m.load_error {
+                self.archive_file.is_some() && m.panel.encrypted() && !m.panel.password.extract
+            } else {
+                m.listing.is_some()
+            }
     }
 
     // Match leaf names only inside this exact root and its top-level entries.
     // Never partially replace a selection when hidden rows or filters interfere.
     fn select(&self, m: &mut FolderModel) -> bool {
-        if !self.listed(m) {
+        if !self.ready(m) {
             return false;
         }
         let mut ids = Vec::new();
@@ -363,7 +426,7 @@ impl Target {
     }
 
     fn matches(&self, m: &FolderModel) -> bool {
-        self.listed(m)
+        self.ready(m)
             && m.selection.selected.len() == self.selected.len()
             && m.selection.selected.iter().all(|&id| {
                 m.listing
@@ -446,12 +509,17 @@ impl Request {
 
 // Serialize only the bounded UI transfer. Each worker retains its own Shell
 // object and its own one-shot receipt. A late frame cannot satisfy another open.
-fn navigate(target: &Target, lease: &Lease) -> Result<Option<Visual>, mpsc::RecvTimeoutError> {
+// Err(None) means no receipt, Err(Some) carries the failed `poll`.
+fn navigate<E>(
+    target: &Target,
+    lease: &Lease,
+    poll: impl FnMut() -> Result<(), E>,
+) -> Result<Option<Visual>, Option<E>> {
     static DELIVERY: Mutex<()> = Mutex::new(());
     let foreground = super::foreground_id();
     let _delivery = DELIVERY.lock().unwrap_or_else(|e| e.into_inner());
     if !lease.current() {
-        return Err(mpsc::RecvTimeoutError::Disconnected);
+        return Err(None);
     }
     let (painted, rx) = mpsc::channel();
     hub::submit(hub::Delivery {
@@ -464,7 +532,24 @@ fn navigate(target: &Target, lease: &Lease) -> Result<Option<Visual>, mpsc::Recv
             painted,
         }),
     });
-    rx.recv_timeout(lease.deadline.saturating_duration_since(Instant::now()))
+    receive(&rx, lease, poll)
+}
+
+// Keep watching Explorer while the UI loads. It may show its window again.
+fn receive<E>(
+    rx: &mpsc::Receiver<Option<Visual>>,
+    lease: &Lease,
+    mut poll: impl FnMut() -> Result<(), E>,
+) -> Result<Option<Visual>, Option<E>> {
+    loop {
+        match rx.recv_timeout(Duration::from_millis(16)) {
+            Ok(visual) => return Ok(visual),
+            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < lease.limit() => {
+                poll().map_err(Some)?;
+            }
+            Err(_) => return Err(None),
+        }
+    }
 }
 
 pub(super) struct Pending {
@@ -519,24 +604,38 @@ fn folder_pane(s: &PaneState, folder: &Path) -> bool {
 }
 
 fn showing_folder(s: &PaneState, folder: &Path) -> bool {
+    at_folder(s, folder)
+        && (s.views.mode != oriel_core::view_mode::ViewMode::MillerColumns
+            || s.views.miller.current_index() == s.views.miller.active_index())
+}
+
+fn at_folder(s: &PaneState, folder: &Path) -> bool {
     s.location == Location::Folder
         && !s.log_page.open
         && !s.search.active()
         && s.rename.editor.is_none()
         && (s.views.mode != oriel_core::view_mode::ViewMode::MillerColumns
-            || (s.views.miller.current_index() == s.views.miller.active_index()
-                && s.views.miller.path(s.views.miller.active_index()) == Some(folder)))
+            || s.views.miller.path(s.views.miller.current_index()) == Some(folder))
         && s.navigation.current == folder
         && s.pending_select.is_none()
 }
 
 fn matching_tab(panes: &crate::workspace::Workspaces<PaneState>, folder: &Path) -> Option<usize> {
+    // Double-clicking an archive in Miller can leave its parent focused.
+    let archive = oriel_core::location::archive_location(folder).is_some();
     std::iter::once(panes.active_tab)
         .chain(0..panes.tabs.len())
         .find(|&i| {
             panes
                 .get(panes.tabs[i].workspace.active())
-                .is_some_and(|s| folder_pane(s, folder))
+                .is_some_and(|s| {
+                    s.navigation.loading.is_none()
+                        && if archive {
+                            at_folder(s, folder)
+                        } else {
+                            showing_folder(s, folder)
+                        }
+                })
         })
 }
 
@@ -551,7 +650,17 @@ impl App {
             if self.win.panes.active_tab != i {
                 return;
             }
-            self.with_pane(|p, ctx| p.request_refresh(ctx, true));
+            self.with_pane(|p, ctx| {
+                if request.target.archive_file.is_some() && p.in_miller() {
+                    let s = &mut *p.s;
+                    let current = s.views.miller.current_index();
+                    s.views.miller.focus_column(current, &mut s.model, false);
+                }
+                p.request_refresh(ctx, true);
+            });
+            if let Some(file) = &request.target.archive_file {
+                crate::pane::shell::note_recent_file(Some(&self.store), file);
+            }
         } else {
             let old = self.win.panes.active_id();
             let view = Some(self.win.active().views.mode).filter(|v| v.is_folder_view());

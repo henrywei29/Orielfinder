@@ -3,6 +3,7 @@ mod native;
 mod recent;
 use crate::background::{LazyWorker, Mailbox};
 use oriel_core::settings::{RecentItem, RecentItems};
+pub(crate) use recent::directory as recent_directory;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     path::PathBuf,

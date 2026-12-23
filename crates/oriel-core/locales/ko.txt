@@ -764,8 +764,15 @@ Settings_ThemeDark	다크
 Settings_KeysShelf	선반
 Settings_DefaultFM	기본 파일 관리자
 Settings_ExplorerTakeover	새 파일 탐색기 창 가져오기
-Settings_ExplorerTakeoverNote	로컬 폴더의 선택 항목을 유지합니다. 종료할 때까지 시스템 트레이에서 실행됩니다.
+Settings_ExplorerTakeoverNote	새로 여는 로컬 폴더와 압축 파일을 선택 항목과 함께 여기에서 엽니다. 종료할 때까지 시스템 트레이에서 실행됩니다.
 Settings_DefaultFMDevDisabled	Dev에서는 기본 파일 연결을 변경할 수 없습니다.
+Settings_ArchiveAssoc	OrielFolder로 압축 파일 열기
+Settings_ArchiveAssocNote	등록 후 Windows 기본 앱에서 .zip, .rar, .7z에 대해 OrielFolder를 선택하세요. 등록만으로는 현재 기본 앱이 변경되지 않습니다.
+Settings_ArchiveAssocOpen	Windows 기본 앱 열기…
+Settings_ArchiveAssocChecking	압축 파일 등록 상태 확인 중…
+Settings_ArchiveAssocOn	등록됨.
+Settings_ArchiveAssocOff	등록되지 않음.
+Settings_ArchiveAssocOpenFailed	등록했지만 Windows 기본 앱을 열 수 없습니다. 설정에서 직접 열어 주세요.
 Settings_ShortcutsNone	(없음)
 Settings_OnboardingTitle	소개
 Settings_OnboardingReplay	소개 다시 보기
@@ -815,7 +822,7 @@ Settings_RecommendedPreview	다음 실행부터 선택한 파일의 미리 보�
 Settings_RecommendedLayout	창 안에 여러 창을 배치하는 방식을 선택합니다.
 Settings_RecommendedShelf	여러 폴더의 파일을 모아 한 번에 복사하거나 이동합니다.
 Settings_RecommendedDefaultFM	폴더를 두 번 클릭하면 OrielFolder에서 엽니다.
-Settings_RecommendedTakeover	새 로컬 폴더 창을 선택 항목과 함께 여기에서 엽니다.
+Settings_RecommendedTakeover	새로 여는 로컬 폴더와 압축 파일을 선택 항목과 함께 여기에서 엽니다.
 Settings_RecommendedTray	창을 닫은 후에도 알림 영역에서 앱을 다시 열 수 있습니다.
 Settings_RecommendedAutostart	Windows에 로그인할 때 앱을 시작합니다.
 Settings_RecommendedDialog	지원되는 앱에서 파일을 열거나 저장할 때 OrielFolder를 사용합니다.

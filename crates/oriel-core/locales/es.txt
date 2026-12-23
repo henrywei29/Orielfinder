@@ -764,8 +764,15 @@ Settings_ThemeDark	Oscuro
 Settings_KeysShelf	Bandeja
 Settings_DefaultFM	Explorador de archivos predeterminado
 Settings_ExplorerTakeover	Gestionar nuevas ventanas del Explorador
-Settings_ExplorerTakeoverNote	Conserva la selección en carpetas locales. OrielFolder sigue en la bandeja del sistema hasta que salgas.
+Settings_ExplorerTakeoverNote	Abre aquí las carpetas y los archivos comprimidos locales y conserva la selección. OrielFolder sigue en la bandeja del sistema hasta que salgas.
 Settings_DefaultFMDevDisabled	Dev no puede cambiar las asociaciones de archivos predeterminadas.
+Settings_ArchiveAssoc	Abrir archivos comprimidos con OrielFolder
+Settings_ArchiveAssocNote	Tras el registro, elige OrielFolder para .zip, .rar y .7z en Aplicaciones predeterminadas de Windows. El registro no cambia las aplicaciones predeterminadas actuales.
+Settings_ArchiveAssocOpen	Abrir Aplicaciones predeterminadas de Windows…
+Settings_ArchiveAssocChecking	Comprobando el registro de archivos comprimidos…
+Settings_ArchiveAssocOn	Registrado.
+Settings_ArchiveAssocOff	Sin registrar.
+Settings_ArchiveAssocOpenFailed	Se completó el registro, pero no se pudo abrir Aplicaciones predeterminadas. Abre esa página en Configuración de Windows.
 Settings_ShortcutsNone	(Sin asignar)
 Settings_OnboardingTitle	Introducción
 Settings_OnboardingReplay	Volver a ver la introducción
@@ -813,7 +820,7 @@ Settings_RecommendedPreview	Al volver a iniciar la aplicación, verás una vista
 Settings_RecommendedLayout	Elige cómo organizar los paneles en la ventana.
 Settings_RecommendedShelf	Reúne archivos de varias carpetas para copiarlos o moverlos juntos.
 Settings_RecommendedDefaultFM	Abre las carpetas en OrielFolder al hacer doble clic.
-Settings_RecommendedTakeover	Abre aquí las nuevas ventanas de carpetas locales y conserva la selección.
+Settings_RecommendedTakeover	Abre aquí las nuevas ventanas de carpetas y archivos comprimidos locales y conserva la selección.
 Settings_RecommendedTray	Tras cerrar la ventana, vuelve a abrir la aplicación desde la bandeja del sistema.
 Settings_RecommendedAutostart	Inicia la aplicación al entrar en Windows.
 Settings_RecommendedDialog	Usa OrielFolder para abrir o guardar archivos en aplicaciones compatibles.

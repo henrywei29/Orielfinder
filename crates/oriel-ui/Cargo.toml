@@ -5,7 +5,7 @@ edition.workspace = true
 
 [features]
 default = []
-release = ["oriel-core/release", "oriel-render/release"]
+release = ["oriel-core/release", "oriel-render/release", "oriel-shell/release"]
 
 [dependencies]
 oriel-core.workspace = true
