@@ -16,6 +16,7 @@ pub(super) fn visible_card(
 pub struct ControlText {
     pub width: f32,
     pub name: TextLayout,
+    pub icon: Option<TextLayout>,
     pub description: TextLayout,
     pub value: TextLayout,
     pub items: Vec<TextLayout>,
@@ -151,6 +152,41 @@ pub fn card_label_rect(card: [f32; 4], bounds: [f32; 4], has_description: bool) 
         nav_text_rect(row, bounds)
     }
 }
+impl Control {
+    fn center_card_text(&self, width: f32) -> bool {
+        self.glyph.is_some() && !self.description.is_empty() && !self.stacked_action(width)
+    }
+
+    pub(crate) fn card_text_positions(
+        &self,
+        card: [f32; 4],
+        name: [f32; 4],
+        description: [f32; 4],
+    ) -> ([f32; 4], f32) {
+        let image_combo = matches!(&self.kind, Kind::Combo(c) if c.row_height > Combo::ROW_HEIGHT);
+        let mut header = card;
+        if image_combo {
+            header[3] = card[1] + 76.;
+        } else if matches!(self.kind, Kind::ColorBox(_) | Kind::Hue(_)) {
+            header[3] = card[1] + 34.;
+        } else if matches!(self.kind, Kind::Radio(_)) {
+            header[3] = card[1] + 64.;
+        }
+        let mut label = card_label_rect(header, name, !self.description.is_empty() && !image_combo);
+        label[0] += self.glyph_indent();
+        if self.center_card_text(card[2] - card[0]) {
+            let height = name[3] - name[1] + 4. + (description[3] - description[1]);
+            let padding = ((card[3] - card[1] - height) * 0.5).max(16.);
+            label[1] = card[1] + padding - name[1];
+        }
+        let description_y = if image_combo {
+            card[1] + 82.
+        } else {
+            label[1] + name[3] + 4. - description[1]
+        };
+        (label, description_y)
+    }
+}
 pub fn edit_box_rect(card: [f32; 4]) -> [f32; 4] {
     let cy = (card[1] + card[3]) * 0.5;
     [card[2] - 250., cy - 17., card[2] - 16., cy + 17.]
@@ -161,6 +197,22 @@ pub fn edit_content_rect(outer: [f32; 4], line_height: f32) -> [f32; 4] {
     [outer[0] + 8., y, outer[2] - 8., y + height]
 }
 pub fn control_box_rect(control: &Control, card: [f32; 4]) -> [f32; 4] {
+    if control.glyph.is_some() {
+        let cy = if control.stacked_action(card[2] - card[0]) {
+            card[3] - 30.
+        } else {
+            (card[1] + card[3]) * 0.5
+        };
+        if matches!(control.kind, Kind::Toggle(_)) {
+            return [card[2] - 66., cy - 11., card[2] - 24., cy + 11.];
+        }
+        return [
+            (card[2] - 196.).max(card[0] + 16.),
+            cy - 18.,
+            card[2] - 16.,
+            cy + 18.,
+        ];
+    }
     let mut r = edit_box_rect(card);
     if matches!(&control.kind, Kind::Combo(c) if c.row_height > Combo::ROW_HEIGHT) {
         let cy = card[1] + 38.;
@@ -201,10 +253,17 @@ impl ControlText {
             82. + 8.
         } else if !label {
             24.
+        } else if control.center_card_text(self.width) {
+            16. + name_height + 4. + 16.
         } else {
             16. + name_height + 4. + 12.
         };
-        (padding + self.description.height()).ceil()
+        let action = if control.stacked_action(self.width) {
+            48.
+        } else {
+            0.
+        };
+        (padding + self.description.height() + action).ceil()
     }
 
     pub fn overflow_tooltip<'a>(&self, control: &'a Control) -> Option<&'a str> {
@@ -267,6 +326,11 @@ impl ControlText {
         let image_combo =
             matches!(&control.kind, Kind::Combo(c) if c.row_height > Combo::ROW_HEIGHT);
         let box_rect = control_box_rect(control, [0., 0., width, 100.]);
+        if control.stacked_action(width) {
+            reserved = 32. + control.glyph_indent();
+        } else if control.glyph.is_some() {
+            reserved = width - box_rect[0] + 16. + control.glyph_indent() + 12.;
+        }
         let value_width = if let Kind::Combo(combo) = &control.kind {
             let r = combo_text_rect(combo, box_rect, true);
             r[2] - r[0]
@@ -303,13 +367,16 @@ impl ControlText {
                     TextStyle::Name
                 },
             )?;
-            let drawing_width = if matches!(control.kind, Kind::Button(_)) {
-                let button = button_width(text.width(), width - 32.);
-                reserved = reserved.max(button + 48.);
-                button - 24.
-            } else {
-                value_width
-            };
+            let drawing_width =
+                if control.glyph.is_some() && matches!(control.kind, Kind::Button(_)) {
+                    box_rect[2] - box_rect[0] - 24.
+                } else if matches!(control.kind, Kind::Button(_)) {
+                    let button = button_width(text.width(), width - 32.);
+                    reserved = reserved.max(button + 48.);
+                    button - 24.
+                } else {
+                    value_width
+                };
             text.set_width(drawing_width.max(1.))?;
             text
         } else {
@@ -327,7 +394,29 @@ impl ControlText {
                 )?)
             },
             width,
-            name: if control.id == "general.backupStatus" {
+            icon: control
+                .glyph
+                .map(|glyph| {
+                    engine.layout_sized(
+                        &[glyph],
+                        28.,
+                        32. + level,
+                        TextStyle::Icon,
+                        false,
+                        Some(18. + level),
+                    )
+                })
+                .transpose()?,
+            name: if control.glyph.is_some() {
+                wrapped(
+                    control.row_label.as_deref().unwrap_or(&control.name),
+                    14. + level,
+                    width - reserved,
+                )?
+            } else if matches!(
+                control.id.as_str(),
+                "general.backupStatus" | "recommended.intro"
+            ) {
                 wrapped(&control.name, 14. + level, width - 32.)?
             } else {
                 layout(
@@ -392,7 +481,9 @@ impl ControlText {
         let ink = |paint: PaintColor| color(p.disabled_ink(paint, c.enabled));
         let [l, top, right, bottom] = r;
         let image_combo = matches!(&c.kind, Kind::Combo(c) if c.row_height > Combo::ROW_HEIGHT);
-        let cy = if image_combo {
+        let cy = if c.stacked_action(right - l) {
+            bottom - 30.
+        } else if image_combo {
             top + 38.
         } else {
             (top + bottom) * 0.5
@@ -406,20 +497,16 @@ impl ControlText {
                 ink(p.border_subtle),
             );
         }
-        let header = if image_combo {
-            [l, top, right, top + 76.]
-        } else if matches!(c.kind, Kind::ColorBox(_) | Kind::Hue(_)) {
-            [l, top, right, top + 34.]
-        } else if matches!(c.kind, Kind::Radio(_)) {
-            [l, top, right, top + 64.]
-        } else {
-            r
-        };
-        let mut label = card_label_rect(
-            header,
-            self.name.bounds(),
-            !c.description.is_empty() && !image_combo,
-        );
+        let (mut label, description_y) =
+            c.card_text_positions(r, self.name.bounds(), self.description.bounds());
+        if let Some(icon) = &self.icon {
+            f.text_layout(
+                icon,
+                nav_text_rect([l + 16., top, l + 44., bottom], icon.bounds()),
+                p.disabled_ink(p.text_primary, c.enabled).rgb,
+                opacity,
+            );
+        }
         if c.id.starts_with("appearance.tags.name.") {
             label[0] += 20.;
         }
@@ -452,15 +539,19 @@ impl ControlText {
                 );
             }
         }
-        let description_y = label[1] + self.name.bounds()[3] + 4. - self.description.bounds()[1];
         let reason = !c.enabled && !c.description.is_empty();
         if row.description {
             f.text_layout(
                 &self.description,
                 if image_combo {
-                    [l + 16., top + 82., right - 16., bottom - 8.]
+                    [l + 16., description_y, right - 16., bottom - 8.]
                 } else if row.label {
-                    [l + 16., description_y, right - 16., bottom]
+                    [
+                        l + 16. + c.glyph_indent(),
+                        description_y,
+                        right - 16.,
+                        bottom,
+                    ]
                 } else {
                     nav_text_rect(
                         [l + 16., top, right - 16., bottom],
@@ -644,7 +735,11 @@ impl ControlText {
             Kind::Button(style) => {
                 let style = button_paint(*p, *style, c.enabled, v);
                 let width = button_width(self.value.width(), right - l - 32.);
-                let button = [right - 16. - width, cy - 18., right - 16., cy + 18.];
+                let button = if c.glyph.is_some() {
+                    control_box_rect(c, r)
+                } else {
+                    [right - 16. - width, cy - 18., right - 16., cy + 18.]
+                };
                 f.rounded_fill(
                     button,
                     crate::theme::metrics::CONTROL_RADIUS,

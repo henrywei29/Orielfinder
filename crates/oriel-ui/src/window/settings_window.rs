@@ -39,6 +39,7 @@ mod gallery;
 mod native_edit;
 mod opensource_page;
 mod pages;
+mod recommended;
 mod shortcuts_model;
 mod shortcuts_page;
 mod tag_names;
@@ -776,6 +777,7 @@ impl State {
                         .cache_previews(self.palette.generation);
                     appearance_page::build(&self.settings, self.appearance_assets.previews.clone())
                 }
+                Page::Recommended => recommended::build(&self.advanced, CURRENT),
                 Page::Advanced => advanced_page::build(&self.advanced),
                 Page::About => about_page::build(&self.about),
                 Page::Shortcuts => {
@@ -795,8 +797,10 @@ impl State {
                 scroll: Scroll::default(),
             });
         }
-        if page == Page::General {
-            if first {
+        if matches!(page, Page::General | Page::Recommended) {
+            if first && self.autostart_busy {
+                self.decorate_pages();
+            } else if first {
                 self.start_autostart(None);
             } else if !self.autostart_busy {
                 // Retain the last state for this frame, then recheck external changes.
@@ -813,6 +817,8 @@ impl State {
         }
         if page == Page::Advanced {
             self.visit_advanced();
+        } else if page == Page::Recommended {
+            self.query_associations();
         }
         if page == Page::About {
             self.visit_about();
@@ -844,8 +850,10 @@ impl State {
         self.pressed = None;
         self.request_tooltip(None);
         self.pending_page = Some((page, started, first));
-        // General/Tools initialization and Appearance tag sync already lay out.
-        if !(first && matches!(page, Page::General | Page::Tools)) && page != Page::Appearance {
+        // General/Recommended/Tools initialization and Appearance tag sync already lay out.
+        if !(first && matches!(page, Page::General | Page::Recommended | Page::Tools))
+            && page != Page::Appearance
+        {
             self.layout_scroll();
         }
         #[cfg(not(feature = "release"))]
@@ -938,6 +946,9 @@ impl State {
                     Page::from_index(i)
                 {
                     page.controls = pages::build(p, &self.settings);
+                }
+                if i == Page::Recommended as usize {
+                    page.controls = recommended::build(&self.advanced, CURRENT);
                 }
                 if i == Page::Advanced as usize {
                     page.controls = advanced_page::build(&self.advanced);
@@ -1048,7 +1059,11 @@ impl State {
         let width = (self.width - self.nav_width() - 44.).max(1.);
         let level = self.level;
         let density = oriel_core::view_mode::Metrics::from_settings(&self.settings).spacing;
+        let recommended_page = self.navigation.page == Page::Recommended;
         let arrange = |page: &PageState| {
+            if recommended_page {
+                return recommended::layout(&page.controls, &page.text, width, level, density);
+            }
             controls::PageLayout::with_text(
                 &page.controls,
                 &groups,
@@ -1954,6 +1969,15 @@ impl State {
         self.keyboard = true;
         self.request_tooltip(None);
         self.dirty = true;
+        let key = if self.navigation.page == Page::Recommended
+            && matches!(self.focus, Focus::Control(_))
+            && self.open_combo().is_none()
+            && matches!(key, Key::Up | Key::Down | Key::Left | Key::Right)
+        {
+            Key::Tab(matches!(key, Key::Up | Key::Left))
+        } else {
+            key
+        };
         if let Key::Tab(reverse) = key {
             self.focus = match self.focus {
                 Focus::Nav => {
@@ -2336,7 +2360,8 @@ fn drain(hwnd: HWND) {
             }
             Message::CheckAutostart => {
                 with(|s| {
-                    if s.navigation.page == Page::General && !s.closing {
+                    if matches!(s.navigation.page, Page::General | Page::Recommended) && !s.closing
+                    {
                         s.start_autostart(None);
                     }
                 });
@@ -2762,7 +2787,10 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             uia::auxiliary::invalidate();
             with(|s| {
                 s.active = wp.0 & 0xffff != WA_INACTIVE as usize;
-                if s.active && s.navigation.page == Page::General && !s.autostart_busy {
+                if s.active
+                    && matches!(s.navigation.page, Page::General | Page::Recommended)
+                    && !s.autostart_busy
+                {
                     s.start_autostart(None);
                 }
                 s.dirty = true;
@@ -3262,7 +3290,8 @@ impl State {
                 ],
             );
         } else if let Some(id) = op.strip_prefix("click:") {
-            if id == "general.autostart" && std::env::var_os("ORIEL_AUTOSTART_TEST_ROOT").is_none()
+            if matches!(id, "general.autostart" | "recommended.autostart")
+                && std::env::var_os("ORIEL_AUTOSTART_TEST_ROOT").is_none()
             {
                 return;
             }
@@ -3276,7 +3305,8 @@ impl State {
             .strip_prefix("set-control:")
             .and_then(|s| s.split_once('='))
         {
-            if id == "general.autostart" && std::env::var_os("ORIEL_AUTOSTART_TEST_ROOT").is_none()
+            if matches!(id, "general.autostart" | "recommended.autostart")
+                && std::env::var_os("ORIEL_AUTOSTART_TEST_ROOT").is_none()
             {
                 return;
             }

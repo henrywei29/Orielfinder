@@ -30,6 +30,17 @@ fn decorate_autostart(
     } else {
         pages::autostart_base_description(strings)
     };
+    if c.id == "recommended.autostart" {
+        c.description = strings.t(TextKey::Settings_RecommendedAutostart).into();
+        if busy || (failed && state.changeable()) {
+            c.description.push('\n');
+            c.description.push_str(&c.tooltip);
+        } else if !state.changeable() {
+            c.description.push('\n');
+            c.description
+                .push_str(strings.t(pages::autostart_presentation(state).2));
+        }
+    }
 }
 
 fn picker_failure(id: &str, controls: &mut Vec<Control>) {
@@ -56,11 +67,14 @@ fn picker_failure(id: &str, controls: &mut Vec<Control>) {
 impl State {
     pub(in crate::window) fn decorate_pages(&mut self) {
         let strings = language::strings();
-        if let Some(page) = self.pages[Page::General as usize].as_mut() {
+        for page in [Page::General, Page::Recommended] {
+            let Some(page) = self.pages[page as usize].as_mut() else {
+                continue;
+            };
             if let Some(c) = page
                 .controls
                 .iter_mut()
-                .find(|c| c.id == "general.autostart")
+                .find(|c| matches!(c.id.as_str(), "general.autostart" | "recommended.autostart"))
             {
                 decorate_autostart(
                     c,
@@ -70,7 +84,10 @@ impl State {
                     self.autostart_busy,
                     self.autostart_failed,
                 );
+                page.text.clear();
             }
+        }
+        if let Some(page) = self.pages[Page::General as usize].as_mut() {
             page.controls
                 .retain(|c| c.id != "general.pathError" && c.id != "general.pickerError");
             if let Some(id) = &self.path_error {
@@ -200,10 +217,25 @@ impl State {
             self.decorate_pages();
             return true;
         }
+        if id == "recommended.fileDialog" && matches!(c.kind, Kind::Button(_)) {
+            self.visit(Page::Advanced);
+            if let Some(index) = self.page().controls.iter().position(|c| {
+                matches!(
+                    c.id.as_str(),
+                    "advanced.fileDialog.switch" | "advanced.fileDialog.confirm"
+                )
+            }) {
+                self.focus = Focus::Control(index);
+                self.reveal_control(index);
+            }
+            return true;
+        }
         if page == Page::About && self.about_action(&id, value.clone()) {
             return true;
         }
-        if page == Page::Advanced && self.advanced_action(&id, value.clone()) {
+        if matches!(page, Page::Advanced | Page::Recommended)
+            && self.advanced_action(&id, value.clone())
+        {
             return true;
         }
         if page == Page::Appearance {
@@ -225,7 +257,7 @@ impl State {
                 self.seed_accent();
             }
         }
-        if id == "general.autostart" {
+        if matches!(id.as_str(), "general.autostart" | "recommended.autostart") {
             self.start_autostart(value.as_bool());
             return true;
         }
@@ -405,6 +437,54 @@ mod tests {
                 )));
     }
 
+    #[test]
+    fn recommended_autostart_shows_pending_failure_and_unavailable_reasons() {
+        use autostart::State::*;
+        let s = language::strings();
+        let mut c = Control::new("recommended.autostart", "Startup", Kind::Toggle(false));
+        for (state, loaded, busy, failed, reason) in [
+            (
+                Unavailable,
+                false,
+                true,
+                false,
+                TextKey::Settings_AutostartReading,
+            ),
+            (
+                Enabled,
+                true,
+                true,
+                false,
+                TextKey::Settings_AutostartWorking,
+            ),
+            (
+                Disabled,
+                true,
+                false,
+                true,
+                TextKey::Settings_AutostartFailed,
+            ),
+            (
+                Unavailable,
+                true,
+                false,
+                false,
+                TextKey::Settings_AutostartUnavailable,
+            ),
+            (
+                Enabled,
+                true,
+                false,
+                false,
+                TextKey::Settings_RecommendedAutostart,
+            ),
+        ] {
+            decorate_autostart(&mut c, s, state, loaded, busy, failed);
+            assert_eq!(c.enabled, state.changeable() && !busy);
+            assert_eq!(c.value(), Value::Bool(state.on()));
+            assert!(c.description.contains(s.t(reason)));
+        }
+    }
     #[test]
     fn autostart_initial_loading_and_tooltip_text() {
         use autostart::State::{Disabled, Unavailable};

@@ -342,6 +342,42 @@ fn navigation_hc_selection_and_hover_use_highlight_and_highlight_text() {
 }
 
 #[test]
+fn recommended_navigation_order_and_ids_round_trip() {
+    let ids = [
+        "general",
+        "recommended",
+        "appearance",
+        "browsing",
+        "sidebar",
+        "tools",
+        "shortcuts",
+        "advanced",
+        "about",
+        "opensource",
+    ];
+    let pages: Vec<_> = NAV_ROWS
+        .iter()
+        .filter_map(|row| match row {
+            NavRow::Page(page) => Some(*page),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pages, Page::ALL);
+    assert_eq!(Page::ALL.map(Page::id).as_slice(), ids);
+    let mut nav = Navigation::default();
+    assert_eq!(nav.move_by(-1), Page::General);
+    for (i, id) in ids.into_iter().enumerate() {
+        let page = pages[i];
+        assert_eq!(page as usize, i);
+        assert_eq!(Page::parse(id), Some(page));
+        assert_eq!(Page::from_index(i), Some(page));
+        assert!(nav.visit(page));
+        assert_eq!(nav.move_by(1), pages[(i + 1).min(ids.len() - 1)]);
+    }
+    assert_eq!(Page::from_index(Page::COUNT), None);
+}
+
+#[test]
 fn navigation_skips_headers_and_separator_and_builds_once() {
     let mut nav = Navigation::default();
     assert_eq!(

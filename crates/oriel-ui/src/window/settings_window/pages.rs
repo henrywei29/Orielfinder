@@ -124,6 +124,19 @@ pub(super) fn cards(page: Page, controls: &[Control]) -> Vec<Card> {
     }
     cards
 }
+pub(super) fn layout_combo(id: &str, description: TextKey) -> Control {
+    combo(
+        id,
+        "MultiPaneLayoutMode",
+        TextKey::Settings_Layout,
+        description,
+        &[
+            (TextKey::Settings_LayoutClassic, 0.into()),
+            (TextKey::Settings_LayoutTiled, 1.into()),
+            (TextKey::Settings_LayoutFloating, 2.into()),
+        ],
+    )
+}
 fn general() -> Vec<Control> {
     let mut default_views = views().to_vec();
     default_views[2].1 = 2.into();
@@ -172,17 +185,7 @@ fn general() -> Vec<Control> {
                 (TextKey::Settings_AlignmentParent, 2.into()),
             ],
         ),
-        combo(
-            "general.layout",
-            "MultiPaneLayoutMode",
-            TextKey::Settings_Layout,
-            TextKey::Settings_LiveAllWindows,
-            &[
-                (TextKey::Settings_LayoutClassic, 0.into()),
-                (TextKey::Settings_LayoutTiled, 1.into()),
-                (TextKey::Settings_LayoutFloating, 2.into()),
-            ],
-        ),
+        layout_combo("general.layout", TextKey::Settings_LiveAllWindows),
     ];
     for (behavior, path, pick, view, keys, title) in [
         (

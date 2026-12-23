@@ -30,6 +30,9 @@ struct Run {
 }
 impl Run {
     fn start(ops: &str) -> Self {
+        Self::with_settings(ops, true)
+    }
+    fn with_settings(ops: &str, existing: bool) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let name = format!(
             "m97-{}-{}-{}",
@@ -78,7 +81,9 @@ impl Run {
             {"command":"span.settings.toggle.copilot","keys":["Ctrl+Shift+F12"]}
         ]})
         .to_string();
-        fs::write(data.join("settings.json"), json!({"version":1,"Language":"en","MinimizeToTray":false,"Tab1StartupBehavior":0,"PersistentIndexEnabled":false,"ShowGitIntegration":false,"DefaultPreviewEnabled":false,"UseIsolatedThumbnails":false,"KeyBindingsJson":bindings}).to_string()).unwrap();
+        if existing {
+            fs::write(data.join("settings.json"), json!({"version":1,"Language":"en","MinimizeToTray":false,"Tab1StartupBehavior":0,"PersistentIndexEnabled":false,"ShowGitIntegration":false,"DefaultPreviewEnabled":false,"UseIsolatedThumbnails":false,"KeyBindingsJson":bindings}).to_string()).unwrap();
+        }
         let output = root.join("events.jsonl");
         let registry_root = format!(r"Software\OrielFolderDevTest\{name}");
         let child = spawn(&root, &output, &registry_root, Some(&folder), ops);
@@ -352,6 +357,89 @@ fn new_window_starts_on_home_and_leaves_the_source_folder_open() {
     );
     assert_eq!(r.event("1", "tab:state", "tab_state")["headers"], "folder");
     r.close();
+}
+
+#[test]
+fn recommended_first_run_uses_the_app_loader_and_lazy_navigation() {
+    let mut r = Run::with_settings("settings:open:sidebar", false);
+    r.ready("sidebar", 1);
+    assert_eq!(r.state()["pages_built"], "sidebar");
+    assert_eq!(count(&r.events(), "settings_autostart"), 0);
+    r.open("recommended");
+    let state = r.state();
+    assert_eq!(state["pages_built"], "recommended,sidebar");
+    for id in [
+        "preview",
+        "shelf",
+        "explorerTakeover",
+        "tray",
+        "quickLook",
+        "indexEnabled",
+        "tags",
+    ] {
+        assert_eq!(control(&state, &format!("recommended.{id}"))[3], "false");
+    }
+    for (key, id) in [
+        ("Tab", "preview"),
+        ("Down", "layout"),
+        ("Tab", "shelf"),
+        ("Up", "layout"),
+        ("Right", "shelf"),
+        ("Left", "layout"),
+    ] {
+        r.hook("1", &format!("settings:key:{key}"));
+        assert_eq!(r.state()["focused"], format!("recommended.{id}"));
+    }
+    r.wait(|events| count(events, "settings_autostart") > 0);
+    assert_eq!(count(&r.events(), "advanced_git"), 0);
+    r.close();
+    let saved = r.saved();
+    for key in [
+        "DefaultPreviewEnabled",
+        "ShelfEnabled",
+        "ExplorerTakeover",
+        "MinimizeToTray",
+        "EnableQuickLook",
+        "PersistentIndexEnabled",
+        "FolderTagsEnabled",
+    ] {
+        assert_eq!(saved[key], false, "{key}");
+    }
+}
+
+#[test]
+fn recommended_and_original_pages_share_live_values_in_two_windows() {
+    let mut r = Run::start("tab:window+settings:open:general");
+    r.ready("general", 2);
+    for no in ["1", "2"] {
+        assert_eq!(
+            r.event(no, "multi:toggle", "multi_state")["shape"],
+            "classic"
+        );
+    }
+    r.open("recommended");
+    let state = r.state();
+    assert_eq!(state["page"], "recommended");
+    assert_eq!(control(&state, "recommended.defaultFM")[4], "false");
+    r.set("recommended.layout", 1.into(), "MultiPaneLayoutMode");
+    for no in ["1", "2"] {
+        assert_eq!(r.event(no, "multi:state", "multi_state")["shape"], "tiled");
+    }
+    r.set("recommended.preview", true.into(), "DefaultPreviewEnabled");
+    r.open("general");
+    assert_eq!(control(&r.state(), "general.preview")[3], "true");
+    r.set("general.preview", false.into(), "DefaultPreviewEnabled");
+    r.set("general.layout", 0.into(), "MultiPaneLayoutMode");
+    r.open("recommended");
+    assert_eq!(control(&r.state(), "recommended.preview")[3], "false");
+    for no in ["1", "2"] {
+        assert_eq!(
+            r.event(no, "multi:state", "multi_state")["shape"],
+            "classic"
+        );
+    }
+    r.close();
+    assert_eq!(r.saved()["DefaultPreviewEnabled"], false);
 }
 
 #[test]

@@ -762,6 +762,22 @@ Settings_NavGroupSettings	Settings
 Settings_NavGroupBrowser	Browser
 Settings_NavGroupAdvanced	Advanced
 Settings_NavGeneral	General
+Settings_NavRecommended	Recommended
+Settings_RecommendedIntro	These are the same switches as on the other settings pages. You can turn them off at any time.
+Settings_RecommendedShelfName	Shelf
+Settings_RecommendedTrayName	Run in background
+Settings_RecommendedPreview	Show a preview of the selected file at the side the next time you start the app.
+Settings_RecommendedLayout	Choose how panes fit together in a window.
+Settings_RecommendedShelf	Collect files from different folders to copy or move together.
+Settings_RecommendedDefaultFM	Open folders in OrielFolder when you double-click them.
+Settings_RecommendedTakeover	Bring new local folder windows here and keep your selection.
+Settings_RecommendedTray	Reopen the app from the system tray after closing the main window.
+Settings_RecommendedAutostart	Start the app when you sign in to Windows.
+Settings_RecommendedDialog	Use OrielFolder to open or save files in supported apps.
+Settings_RecommendedQuickLook	Select a file and press Space to preview it.
+Settings_RecommendedIndex	Remember file names for faster searches next time.
+Settings_RecommendedTags	Mark folders with colors to spot them quickly.
+Settings_RecommendedAdvanced	Go to Advanced
 Settings_NavAppearance	Appearance
 Settings_NavBrowsing	Browsing
 Settings_NavTools	Tools

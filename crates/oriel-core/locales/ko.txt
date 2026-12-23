@@ -806,6 +806,22 @@ Settings_Title	설정
 Settings_NavGroupSettings	설정
 Settings_NavGroupAdvanced	고급
 Settings_NavGeneral	일반
+Settings_NavRecommended	추천 설정
+Settings_RecommendedIntro	다른 설정 페이지와 같은 스위치입니다. 언제든지 끌 수 있습니다.
+Settings_RecommendedShelfName	임시 보관함
+Settings_RecommendedTrayName	백그라운드에서 실행
+Settings_RecommendedPreview	다음 실행부터 선택한 파일의 미리 보기를 옆에 표시합니다.
+Settings_RecommendedLayout	창 안에 여러 창을 배치하는 방식을 선택합니다.
+Settings_RecommendedShelf	여러 폴더의 파일을 모아 한 번에 복사하거나 이동합니다.
+Settings_RecommendedDefaultFM	폴더를 두 번 클릭하면 OrielFolder에서 엽니다.
+Settings_RecommendedTakeover	새 로컬 폴더 창을 선택 항목과 함께 여기에서 엽니다.
+Settings_RecommendedTray	창을 닫은 후에도 알림 영역에서 앱을 다시 열 수 있습니다.
+Settings_RecommendedAutostart	Windows에 로그인할 때 앱을 시작합니다.
+Settings_RecommendedDialog	지원되는 앱에서 파일을 열거나 저장할 때 OrielFolder를 사용합니다.
+Settings_RecommendedQuickLook	파일을 선택하고 스페이스바를 누르면 미리 볼 수 있습니다.
+Settings_RecommendedIndex	파일 이름을 기억해 다음 검색이 빨라집니다.
+Settings_RecommendedTags	폴더를 색으로 구분해 쉽게 찾을 수 있습니다.
+Settings_RecommendedAdvanced	고급 설정으로
 Settings_NavAppearance	모양
 Settings_NavBrowsing	탐색
 Settings_NavTools	도구

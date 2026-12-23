@@ -12,7 +12,8 @@ fn settings_commands_and_palette_sections_are_enabled_without_changing_defaults(
             .id,
         settings.id
     );
-    for page in Page::ALL.into_iter().take(7) {
+    let sections = &Page::ALL[..Page::About as usize];
+    for &page in sections {
         assert_eq!(
             entry(&format!("span.settings.open.{}", page.id()))
                 .unwrap()
@@ -21,6 +22,13 @@ fn settings_commands_and_palette_sections_are_enabled_without_changing_defaults(
         );
     }
     let catalog = build_catalog(&EN, &Bindings::default(), &Settings::default(), &[]);
+    let jumps: Vec<_> = catalog
+        .iter()
+        .filter(|i| i.kind == ItemKind::SettingsSection)
+        .map(|i| i.command_id.as_str())
+        .collect();
+    assert_eq!(jumps.len(), sections.len());
+    assert_eq!(jumps[1], "span.settings.open.recommended");
     assert!(catalog
         .iter()
         .filter(|i| i.kind == ItemKind::SettingsSection)

@@ -901,9 +901,35 @@ impl Settings {
     pub fn load(path: &Path) -> io::Result<(Self, Option<String>)> {
         Self::load_with_wait(path, std::thread::sleep)
     }
+    /// Only the main app opts new profiles out. Helpers and recovery keep schema defaults.
+    pub fn load_for_app(path: &Path) -> io::Result<(Self, Option<String>)> {
+        Self::read_with_wait(path, std::thread::sleep, Self::for_new_user)
+    }
+    fn for_new_user() -> Self {
+        let mut settings = Self::default();
+        for key in [
+            "DefaultPreviewEnabled",
+            "ShelfEnabled",
+            "ExplorerTakeover",
+            "MinimizeToTray",
+            "EnableQuickLook",
+            "PersistentIndexEnabled",
+            "FolderTagsEnabled",
+        ] {
+            settings.set_bool(key, false);
+        }
+        settings
+    }
     fn load_with_wait(
         path: &Path,
+        wait: impl FnMut(Duration),
+    ) -> io::Result<(Self, Option<String>)> {
+        Self::read_with_wait(path, wait, Self::default)
+    }
+    fn read_with_wait(
+        path: &Path,
         mut wait: impl FnMut(Duration),
+        missing: fn() -> Self,
     ) -> io::Result<(Self, Option<String>)> {
         // ReplaceFileW may briefly hide the destination. Never parse the writer's
         // temporary file or forget evidence of a writer if it later disappears.
@@ -936,7 +962,7 @@ impl Settings {
                 match fs::read(path) {
                     Ok(bytes) => break bytes,
                     Err(e) if !replacing && e.kind() == io::ErrorKind::NotFound => {
-                        return Ok((Self::default(), None))
+                        return Ok((missing(), None))
                     }
                     Err(e) => return Err(e),
                 }

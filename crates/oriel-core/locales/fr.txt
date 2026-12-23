@@ -803,6 +803,22 @@ Nav_TerminalNeedsFolder	Ouvrez un dossier du système de fichiers pour lancer un
 Nav_NotCached	Ce dossier n’est pas en cache pour la navigation hors connexion.
 Settings_AnimationsDesc	Glissement et défilement des colonnes Miller, notifications, étagère, ombres des cartes d’Accueil, fondus au survol des boutons et transitions des paramètres et de la présentation. Si cette option ou les animations Windows sont désactivées, les changements sont instantanés.
 Settings_NavGeneral	Général
+Settings_NavRecommended	Recommandé
+Settings_RecommendedIntro	Ces options sont les mêmes que sur les autres pages des paramètres. Vous pouvez les désactiver à tout moment.
+Settings_RecommendedShelfName	Zone de dépôt
+Settings_RecommendedTrayName	En arrière-plan
+Settings_RecommendedPreview	Au prochain démarrage, un aperçu du fichier sélectionné apparaît sur le côté.
+Settings_RecommendedLayout	Choisissez la disposition des volets dans la fenêtre.
+Settings_RecommendedShelf	Regroupez des fichiers de plusieurs dossiers pour les copier ou les déplacer ensemble.
+Settings_RecommendedDefaultFM	Un double-clic ouvre les dossiers dans OrielFolder.
+Settings_RecommendedTakeover	Ouvrez ici les nouveaux dossiers locaux en conservant la sélection.
+Settings_RecommendedTray	Après avoir fermé la fenêtre, rouvrez l’application depuis la zone de notification.
+Settings_RecommendedAutostart	L’application démarre à la connexion à Windows.
+Settings_RecommendedDialog	Utilisez OrielFolder pour ouvrir ou enregistrer des fichiers dans les applications compatibles.
+Settings_RecommendedQuickLook	Sélectionnez un fichier et appuyez sur Espace pour le prévisualiser.
+Settings_RecommendedIndex	Mémorisez les noms de fichiers pour accélérer les prochaines recherches.
+Settings_RecommendedTags	Repérez vos dossiers grâce à des couleurs.
+Settings_RecommendedAdvanced	Options avancées
 Settings_NavAppearance	Apparence
 Settings_NavBrowsing	Navigation
 Settings_NavTools	Outils

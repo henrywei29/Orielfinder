@@ -112,6 +112,7 @@ impl Strings {
             "span.settings.iconPack.phosphor" => self.t(Key::Text_Phosphor),
             "span.settings.iconPack.tabler" => self.t(Key::Text_Tabler),
             "span.settings.open.general" => self.t(Key::Text_GeneralSettings),
+            "span.settings.open.recommended" => self.t(Key::Settings_NavRecommended),
             "span.settings.open.appearance" => self.t(Key::Text_AppearanceSettings),
             "span.settings.open.browsing" => self.t(Key::Text_BrowsingSettings),
             "span.settings.open.sidebar" => self.t(Key::Text_SidebarSettings),

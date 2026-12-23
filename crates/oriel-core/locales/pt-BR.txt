@@ -803,6 +803,22 @@ Nav_TerminalNeedsFolder	Abra uma pasta do sistema de arquivos para iniciar um te
 Nav_NotCached	Esta pasta não está em cache para navegação offline.
 Settings_AnimationsDesc	Deslizamento e rolagem das colunas Miller, notificações, prateleira, sombras dos cartões de Início, transições ao passar sobre botões e efeitos das configurações e da introdução. Ao desativar esta opção ou as animações do Windows, as mudanças são instantâneas.
 Settings_NavGeneral	Geral
+Settings_NavRecommended	Recomendado
+Settings_RecommendedIntro	Estas são as mesmas opções das outras páginas de configurações. Você pode desativá-las a qualquer momento.
+Settings_RecommendedShelfName	Bandeja temporária
+Settings_RecommendedTrayName	Executar em segundo plano
+Settings_RecommendedPreview	Na próxima inicialização, veja uma prévia do arquivo selecionado ao lado.
+Settings_RecommendedLayout	Escolha como organizar os painéis na janela.
+Settings_RecommendedShelf	Reúna arquivos de várias pastas para copiá-los ou movê-los juntos.
+Settings_RecommendedDefaultFM	Abra pastas no OrielFolder com um clique duplo.
+Settings_RecommendedTakeover	Abra aqui as novas janelas de pastas locais e mantenha a seleção.
+Settings_RecommendedTray	Depois de fechar a janela, reabra o aplicativo pela bandeja do sistema.
+Settings_RecommendedAutostart	Inicie o aplicativo ao entrar no Windows.
+Settings_RecommendedDialog	Use o OrielFolder para abrir ou salvar arquivos em aplicativos compatíveis.
+Settings_RecommendedQuickLook	Selecione um arquivo e pressione Espaço para ver uma prévia.
+Settings_RecommendedIndex	Guarde os nomes dos arquivos para acelerar as próximas pesquisas.
+Settings_RecommendedTags	Identifique as pastas pelas cores.
+Settings_RecommendedAdvanced	Ir para Avançado
 Settings_NavAppearance	Aparência
 Settings_NavBrowsing	Navegação
 Settings_NavTools	Ferramentas

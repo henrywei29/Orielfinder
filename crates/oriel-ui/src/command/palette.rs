@@ -794,17 +794,11 @@ pub fn build_catalog(
         );
     }
 
-    // 5. 7 SettingsSection jumps (disabled until M9).
-    for id in [
-        "span.settings.open.general",
-        "span.settings.open.appearance",
-        "span.settings.open.browsing",
-        "span.settings.open.sidebar",
-        "span.settings.open.tools",
-        "span.settings.open.shortcuts",
-        "span.settings.open.advanced",
-    ] {
-        add_settings_section(&mut catalog, strings, id);
+    // 5. Settings page jumps in registry order.
+    for cmd in REGISTRY {
+        if matches!(cmd.command, Command::OpenSettings(Some(_))) {
+            add_settings_section(&mut catalog, strings, cmd.id);
+        }
     }
 
     // 6. Open tabs in current window.
@@ -1216,7 +1210,7 @@ mod tests {
             .iter()
             .filter(|i| i.kind == ItemKind::SettingsSection)
             .collect();
-        assert_eq!(sections.len(), 7);
+        assert_eq!(sections.len(), crate::controls::Page::About as usize);
 
         let tab_items: Vec<_> = catalog.iter().filter(|i| i.kind == ItemKind::Tab).collect();
         assert_eq!(tab_items.len(), 1);

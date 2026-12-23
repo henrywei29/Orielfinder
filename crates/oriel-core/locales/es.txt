@@ -804,6 +804,22 @@ Nav_NotCached	Esta carpeta no está en caché para la navegación sin conexión.
 Settings_AnimationsDesc	Deslizamiento y desplazamiento de columnas Miller, notificaciones, bandeja, sombras de tarjetas de Inicio, fundidos al pasar sobre botones y transiciones de configuración e introducción. Al desactivar esta opción o las animaciones de Windows, los cambios son instantáneos.
 Settings_NavGroupAdvanced	Avanzado
 Settings_NavGeneral	General
+Settings_NavRecommended	Recomendado
+Settings_RecommendedIntro	Son los mismos interruptores que en las demás páginas de configuración. Puedes desactivarlos en cualquier momento.
+Settings_RecommendedShelfName	Bandeja temporal
+Settings_RecommendedTrayName	Ejecutar en segundo plano
+Settings_RecommendedPreview	Al volver a iniciar la aplicación, verás una vista previa del archivo seleccionado a un lado.
+Settings_RecommendedLayout	Elige cómo organizar los paneles en la ventana.
+Settings_RecommendedShelf	Reúne archivos de varias carpetas para copiarlos o moverlos juntos.
+Settings_RecommendedDefaultFM	Abre las carpetas en OrielFolder al hacer doble clic.
+Settings_RecommendedTakeover	Abre aquí las nuevas ventanas de carpetas locales y conserva la selección.
+Settings_RecommendedTray	Tras cerrar la ventana, vuelve a abrir la aplicación desde la bandeja del sistema.
+Settings_RecommendedAutostart	Inicia la aplicación al entrar en Windows.
+Settings_RecommendedDialog	Usa OrielFolder para abrir o guardar archivos en aplicaciones compatibles.
+Settings_RecommendedQuickLook	Selecciona un archivo y pulsa Espacio para ver su contenido.
+Settings_RecommendedIndex	Recuerda los nombres de archivo para agilizar las próximas búsquedas.
+Settings_RecommendedTags	Distingue las carpetas por colores.
+Settings_RecommendedAdvanced	Ir a Avanzado
 Settings_NavAppearance	Apariencia
 Settings_NavBrowsing	Exploración
 Settings_NavTools	Herramientas

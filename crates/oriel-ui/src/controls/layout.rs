@@ -253,6 +253,29 @@ impl PageLayout {
         layout.height = top + 20.;
         layout
     }
+    /// Keep a full-width introduction followed by two columns of flat cards.
+    /// The control vector stays in keyboard order. The caller reshapes text at slot width.
+    pub(crate) fn split_columns(&mut self, width: f32) {
+        let count = self.cards.len().saturating_sub(1);
+        if count < 2 {
+            return;
+        }
+        let split = count.div_ceil(2);
+        let column = (width - 12.) * 0.5;
+        let mut top = [self.cards[1].rect[1]; 2];
+        for (i, card) in self.cards.iter_mut().skip(1).enumerate() {
+            let side = usize::from(i >= split);
+            let x = side as f32 * (column + 12.);
+            let y = top[side];
+            let bottom = y + (card.rect[3] - card.rect[1]);
+            card.rect = [x, y, x + column, bottom];
+            let slot = &mut self.slots[card.header];
+            slot.rect = card.rect;
+            slot.hit = card.rect;
+            top[side] = bottom + 12.;
+        }
+        self.height = top[0].max(top[1]) + 20.;
+    }
     pub fn hit(&self, controls: &[Control], point: [f32; 2]) -> Option<usize> {
         self.slots
             .iter()

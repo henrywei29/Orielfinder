@@ -169,21 +169,10 @@ fn control_elements(
     }
     let image_combo =
         matches!(&c.kind, Kind::Combo(c) if c.row_height > controls::Combo::ROW_HEIGHT);
-    let mut header = rect;
-    if image_combo {
-        header[3] = rect[1] + 76.;
-    } else if matches!(c.kind, Kind::ColorBox(_) | Kind::Hue(_)) {
-        header[3] = rect[1] + 34.;
-    } else if matches!(c.kind, Kind::Radio(_)) {
-        header[3] = rect[1] + 64.;
-    }
-    let label_origin = controls::card_label_rect(
-        header,
-        text_bounds.0,
-        !c.description.is_empty() && !image_combo,
-    );
+    let (label_origin, description_y) = c.card_text_positions(rect, text_bounds.0, text_bounds.1);
     let ink = |x: f32, y: f32, bounds: [f32; 4]| {
         let right = if c.focusable()
+            && !c.stacked_action(rect[2] - rect[0])
             && !matches!(c.kind, Kind::ColorBox(_) | Kind::Hue(_) | Kind::Radio(_))
             && !image_combo
         {
@@ -202,16 +191,11 @@ fn control_elements(
         )
     };
     if !c.description.is_empty() {
-        let y = if image_combo {
-            rect[1] + 82.
-        } else {
-            label_origin[1] + text_bounds.0[3] + 4. - text_bounds.1[1]
-        };
         let mut e = make(
             65534,
             UIA_TextControlTypeId,
             c.description.clone(),
-            ink(rect[0] + 16., y, text_bounds.1),
+            ink(label_origin[0], description_y, text_bounds.1),
         );
         e = e.parent(Surface::Settings, 3, 0);
         e.set_parent_generation(0);
@@ -485,6 +469,30 @@ impl State {
 mod tests {
     use super::*;
     const TEXT_BOUNDS: ([f32; 4], [f32; 4]) = ([0., 0., 120., 20.], [0., 0., 180., 16.]);
+    #[test]
+    fn recommended_uia_centers_only_unstacked_icon_card_text() {
+        let mut c = Control::new(
+            "card",
+            "Action",
+            Kind::Button(controls::ButtonStyle::Normal),
+        );
+        c.row_label = Some("Name".into());
+        c.description = "Note".into();
+        for (glyph, width, top) in [
+            (None, 500., 16.),
+            (Some(1), 359., 16.),
+            (Some(1), 360., 40.),
+        ] {
+            c.glyph = glyph;
+            let rect = [0., 0., width, 120.];
+            let elements = control_elements(&c, 0, 1, rect, rect, false, TEXT_BOUNDS);
+            let name = elements.iter().find(|e| e.name == "Name").unwrap();
+            let note = elements.iter().find(|e| e.name == "Note").unwrap();
+            assert_eq!(name.rect[1], top);
+            assert_eq!(note.rect[1], top + 24.);
+        }
+    }
+
     #[test]
     fn uia_settings_description_does_not_cover_the_control_hit_target() {
         let rect = [0., 0., 500., 82.];

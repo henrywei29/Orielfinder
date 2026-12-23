@@ -194,7 +194,7 @@ fn run() -> io::Result<ExitCode> {
         Ok(false) => {}
     }
     window::set_app_user_model_id(&mut diagnostics);
-    let (settings, warning) = Settings::from_load_result(Settings::load(&paths.settings()));
+    let (settings, warning) = Settings::from_load_result(Settings::load_for_app(&paths.settings()));
     if let Some(warning) = warning {
         diagnostics.log.warn(&warning)?;
     }

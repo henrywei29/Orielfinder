@@ -806,6 +806,22 @@ Settings_Title	設定
 Settings_NavGroupSettings	設定
 Settings_NavGroupAdvanced	進階
 Settings_NavGeneral	一般
+Settings_NavRecommended	推薦設定
+Settings_RecommendedIntro	這裡和其他設定頁共用相同的開關，隨時可以關閉。
+Settings_RecommendedShelfName	暫存框
+Settings_RecommendedTrayName	背景執行
+Settings_RecommendedPreview	下次啟動時，在側邊預覽選取的檔案。
+Settings_RecommendedLayout	選擇多個窗格在視窗中的排列方式。
+Settings_RecommendedShelf	先收集不同位置的檔案，再一起複製或移動。
+Settings_RecommendedDefaultFM	按兩下資料夾時用 OrielFolder 開啟。
+Settings_RecommendedTakeover	將新開的本機資料夾轉到這裡，並保留選取項目。
+Settings_RecommendedTray	關閉主視窗後，仍可從系統匣開啟。
+Settings_RecommendedAutostart	登入 Windows 時自動啟動應用程式。
+Settings_RecommendedDialog	在支援的應用程式中用 OrielFolder 選取或儲存檔案。
+Settings_RecommendedQuickLook	選取檔案後按空白鍵快速預覽。
+Settings_RecommendedIndex	記住檔名，讓下次搜尋更快。
+Settings_RecommendedTags	為資料夾加上顏色，方便快速辨識。
+Settings_RecommendedAdvanced	前往進階設定
 Settings_NavAppearance	外觀
 Settings_NavBrowsing	瀏覽
 Settings_NavTools	工具

@@ -39,6 +39,7 @@ pub enum Key {
 #[repr(usize)]
 pub enum Page {
     General,
+    Recommended,
     Appearance,
     Browsing,
     Sidebar,
@@ -51,9 +52,10 @@ pub enum Page {
     Gallery,
 }
 impl Page {
-    pub const COUNT: usize = 9 + cfg!(not(feature = "release")) as usize;
-    pub const ALL: [Self; 9] = [
+    pub const COUNT: usize = Self::ALL.len() + cfg!(not(feature = "release")) as usize;
+    pub const ALL: [Self; 10] = [
         Self::General,
+        Self::Recommended,
         Self::Appearance,
         Self::Browsing,
         Self::Sidebar,
@@ -70,6 +72,7 @@ impl Page {
         }
         [
             "general",
+            "recommended",
             "appearance",
             "browsing",
             "sidebar",
@@ -101,6 +104,7 @@ impl Page {
         }
         [
             TextKey::Settings_NavGeneral,
+            TextKey::Settings_NavRecommended,
             TextKey::Settings_NavAppearance,
             TextKey::Settings_NavBrowsing,
             TextKey::Settings_SidebarNav,
@@ -117,7 +121,7 @@ impl Page {
             return 0xe713;
         }
         [
-            0xe713, 0xe790, 0xe8b7, 0xe700, 0xe90f, 0xe765, 0xe115, 0xe946, 0xe943,
+            0xe713, 0xe734, 0xe790, 0xe8b7, 0xe700, 0xe90f, 0xe765, 0xe115, 0xe946, 0xe943,
         ][self as usize]
     }
 }
@@ -155,9 +159,10 @@ impl NavRow {
         }
     }
 }
-pub const NAV_ROWS: [NavRow; 13] = [
+pub const NAV_ROWS: [NavRow; Page::ALL.len() + 4] = [
     NavRow::Header(TextKey::Settings_NavGroupSettings),
     NavRow::Page(Page::General),
+    NavRow::Page(Page::Recommended),
     NavRow::Page(Page::Appearance),
     NavRow::Header(TextKey::Settings_NavGroupBrowser),
     NavRow::Page(Page::Browsing),
@@ -218,7 +223,7 @@ impl Navigation {
     }
     pub fn move_by(&mut self, delta: isize) -> Page {
         self.page = if let Some(index) = Page::ALL.iter().position(|p| *p == self.page) {
-            Page::ALL[(index as isize + delta).clamp(0, 8) as usize]
+            Page::ALL[index.saturating_add_signed(delta).min(Page::ALL.len() - 1)]
         } else if delta < 0 {
             Page::OpenSource
         } else {
@@ -278,6 +283,7 @@ pub struct Control {
     pub name: String,
     /// Optional row label distinct from the button's caption / accessible name.
     pub row_label: Option<String>,
+    pub glyph: Option<u16>,
     pub description: String,
     pub tooltip: String,
     pub enabled: bool,
@@ -292,6 +298,7 @@ impl Control {
             id: id.into(),
             name: name.into(),
             row_label: None,
+            glyph: None,
             description: String::new(),
             tooltip: String::new(),
             enabled: true,
@@ -299,6 +306,22 @@ impl Control {
             badge: String::new(),
             binding: None,
             kind,
+        }
+    }
+    pub fn stacked_action(&self, width: f32) -> bool {
+        self.glyph.is_some()
+            && width
+                < if matches!(self.kind, Kind::Toggle(_)) {
+                    224.
+                } else {
+                    360.
+                }
+    }
+    pub fn glyph_indent(&self) -> f32 {
+        if self.glyph.is_some() {
+            32.
+        } else {
+            0.
         }
     }
     pub fn height(&self, width: f32, level: f32, density: f32) -> f32 {
@@ -344,6 +367,7 @@ impl Control {
             id: id.into(),
             name: name.into(),
             row_label: None,
+            glyph: None,
             description: description.into(),
             tooltip: String::new(),
             enabled: true,

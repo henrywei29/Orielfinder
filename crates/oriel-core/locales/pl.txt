@@ -806,6 +806,22 @@ Settings_Title	Ustawienia
 Settings_NavGroupSettings	Ustawienia
 Settings_NavGroupAdvanced	Zaawansowane
 Settings_NavGeneral	Ogólne
+Settings_NavRecommended	Polecane
+Settings_RecommendedIntro	Te same przełączniki znajdziesz na innych stronach ustawień. Możesz je wyłączyć w każdej chwili.
+Settings_RecommendedShelfName	Schowek na pliki
+Settings_RecommendedTrayName	Działaj w tle
+Settings_RecommendedPreview	Po ponownym uruchomieniu z boku pojawi się podgląd wybranego pliku.
+Settings_RecommendedLayout	Wybierz sposób rozmieszczenia paneli w oknie.
+Settings_RecommendedShelf	Zbierz pliki z kilku folderów, aby razem je skopiować lub przenieść.
+Settings_RecommendedDefaultFM	Dwukrotne kliknięcie otworzy folder w OrielFolder.
+Settings_RecommendedTakeover	Otwieraj tu nowe okna folderów lokalnych z zachowaniem zaznaczenia.
+Settings_RecommendedTray	Po zamknięciu okna otwórz aplikację z obszaru powiadomień.
+Settings_RecommendedAutostart	Uruchamiaj aplikację po zalogowaniu do systemu Windows.
+Settings_RecommendedDialog	Otwieraj i zapisuj pliki za pomocą OrielFolder w obsługiwanych aplikacjach.
+Settings_RecommendedQuickLook	Wybierz plik i naciśnij spację, aby zobaczyć podgląd.
+Settings_RecommendedIndex	Zapamiętaj nazwy plików, aby przyspieszyć kolejne wyszukiwania.
+Settings_RecommendedTags	Oznacz foldery kolorami, aby łatwiej je rozpoznać.
+Settings_RecommendedAdvanced	Zaawansowane
 Settings_NavAppearance	Wygląd
 Settings_NavBrowsing	Przeglądanie
 Settings_NavTools	Narzędzia

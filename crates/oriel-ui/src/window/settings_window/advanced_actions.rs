@@ -44,6 +44,10 @@ impl State {
                 error(&self.diag, &format!("advanced Git discovery: {e}"));
             }
         }
+        self.query_associations();
+        self.refresh_advanced();
+    }
+    pub(super) fn query_associations(&mut self) {
         if CURRENT.allows_default_associations && !self.advanced.fm_loaded && !self.advanced.fm_busy
         {
             self.start_default_fm(SettingsAction::Refresh);
@@ -51,9 +55,16 @@ impl State {
         if !self.advanced.filedlg_loaded && !self.advanced.filedlg_busy {
             self.start_file_dialog_reg(FileDialogAction::Query);
         }
-        self.refresh_advanced();
     }
     pub(super) fn refresh_advanced(&mut self) {
+        if let Some(page) = self.pages[Page::Recommended as usize].as_mut() {
+            recommended::decorate(&mut page.controls, &self.advanced, CURRENT);
+            page.text.clear();
+            if self.navigation.page == Page::Recommended {
+                self.layout_scroll();
+                self.dirty = true;
+            }
+        }
         if let Some(page) = self.pages[Page::Advanced as usize].as_mut() {
             page.controls = advanced_page::build(&self.advanced);
             self.binding.load(&mut page.controls, &self.settings);
@@ -146,7 +157,7 @@ impl State {
             }
             return true;
         }
-        if id == "advanced.fileDialog" {
+        if matches!(id, "advanced.fileDialog" | "recommended.fileDialog") {
             if self.advanced.filedlg_enabled() {
                 self.start_file_dialog_reg(FileDialogAction::Set(value.as_bool() == Some(true)));
             }
@@ -166,7 +177,7 @@ impl State {
             return true;
         }
         let action = match id {
-            "advanced.defaultFM" => {
+            "advanced.defaultFM" | "recommended.defaultFM" => {
                 if value.as_bool() == Some(true) {
                     SettingsAction::Enable
                 } else {

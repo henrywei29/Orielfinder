@@ -78,7 +78,7 @@ impl Model {
                 .as_ref()
                 .is_some_and(|st| st.has_foreign_conflict || st.sibling_owner.is_some())
     }
-    fn filedlg_owner(&self) -> Option<&'static str> {
+    pub(super) fn filedlg_owner(&self) -> Option<&'static str> {
         self.filedlg
             .filter(|st| !st.has_foreign_conflict)?
             .sibling_owner
@@ -118,8 +118,11 @@ impl Model {
         default_fm_enabled(CURRENT, self.fm_busy)
     }
     pub fn fm_text(&self) -> &'static str {
+        self.fm_text_for(CURRENT)
+    }
+    pub(super) fn fm_text_for(&self, identity: &Identity) -> &'static str {
         let s = language::strings();
-        s.t(if !CURRENT.allows_default_associations {
+        s.t(if !identity.allows_default_associations {
             TextKey::Settings_DefaultFMDevDisabled
         } else if self.fm_busy || !self.fm_loaded {
             TextKey::Settings_DefaultFMChecking
@@ -130,7 +133,7 @@ impl Model {
         })
     }
 }
-fn default_fm_enabled(identity: &Identity, busy: bool) -> bool {
+pub(super) fn default_fm_enabled(identity: &Identity, busy: bool) -> bool {
     identity.allows_default_associations && !busy
 }
 /// Scope diagnostic paths to a system UI format. The rest of Settings retains
