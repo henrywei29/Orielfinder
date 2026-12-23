@@ -65,6 +65,13 @@ struct Pending {
     index: usize,
     child: Option<Vec<u16>>,
 }
+/// Where Back or Forward leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryStep {
+    /// Drop the folder that is still loading; the shown one is the target.
+    Stay,
+    Jump(usize),
+}
 pub struct Navigation {
     pub current: PathBuf,
     pub loading: Option<PathBuf>,
@@ -141,6 +148,34 @@ impl Navigation {
             _ => None,
         };
         target.is_some_and(|index| self.jump(index))
+    }
+    /// Counts from the folder the user is on the way to, not from the one still shown.
+    pub fn history_target(&self, kind: NavigationKind) -> Option<HistoryStep> {
+        let pending = self.pending.as_ref().filter(|_| !self.entries.is_empty());
+        let target = match (kind, pending.map(|p| (p.kind, p.index))) {
+            // A new folder will become the entry after the shown one.
+            (NavigationKind::Back, Some((NavigationKind::New | NavigationKind::Up, _))) => {
+                self.index
+            }
+            (
+                NavigationKind::Back,
+                Some((NavigationKind::Back | NavigationKind::Forward, index)),
+            ) => index.checked_sub(1)?,
+            (
+                NavigationKind::Forward,
+                Some((NavigationKind::Back | NavigationKind::Forward, index)),
+            ) => index + 1,
+            (NavigationKind::Back, _) => self.index.checked_sub(1)?,
+            (NavigationKind::Forward, _) => self.index + 1,
+            _ => return None,
+        };
+        if target >= self.entries.len() {
+            None
+        } else if target == self.index {
+            Some(HistoryStep::Stay)
+        } else {
+            Some(HistoryStep::Jump(target))
+        }
     }
     /// Select an existing entry without truncating either history direction.
     /// The visible index changes only when its listing successfully commits.
@@ -352,6 +387,50 @@ mod jump_tests {
         assert_eq!(committed.view, view);
         assert_eq!(n.index(), 0);
         assert_eq!(n.entries().len(), 3);
+    }
+    #[test]
+    fn back_and_forward_count_from_the_folder_still_loading() {
+        use HistoryStep::*;
+        use NavigationKind::{Back, Forward};
+        let mut n = Navigation::new("C:\\a".into());
+        // Nothing to go back to while the very first folder loads.
+        assert!(n.begin("C:\\first".into(), None));
+        assert_eq!(n.history_target(Back), None);
+        n.fail();
+        n.finish("C:\\a".into());
+        assert_eq!(n.history_target(Back), None);
+        // BUG-061: Back while the first opened folder loads.
+        assert!(n.begin("C:\\b".into(), None));
+        assert_eq!(n.history_target(Back), Some(Stay));
+        assert_eq!(n.history_target(Forward), None);
+        n.finish("C:\\b".into());
+        assert_eq!(n.history_target(Back), Some(Jump(0)));
+        for p in ["C:\\c", "C:\\d"] {
+            assert!(n.begin(p.into(), None));
+            assert_eq!(n.history_target(Back), Some(Stay));
+            n.finish(p.into());
+        }
+        // Two presses in a row go back twice, and Forward undoes one of them.
+        assert!(n.jump(2));
+        assert_eq!(n.history_target(Back), Some(Jump(1)));
+        assert_eq!(n.history_target(Forward), Some(Stay));
+        assert!(n.jump(1));
+        assert_eq!(n.history_target(Forward), Some(Jump(2)));
+        assert!(n.jump(0));
+        assert_eq!(n.history_target(Back), None);
+        n.finish("C:\\a".into());
+        assert!(n.jump(1));
+        assert_eq!(n.history_target(Back), Some(Stay));
+        assert_eq!(n.history_target(Forward), Some(Jump(2)));
+        // A refresh changes nothing.
+        n.fail();
+        assert!(n.request("C:\\a".into(), NavigationKind::Refresh, None));
+        assert_eq!(n.history_target(Back), None);
+        assert_eq!(n.history_target(Forward), Some(Jump(1)));
+        // Up counts as a new folder.
+        n.finish("C:\\a".into());
+        assert!(n.begin("C:\\".into(), Some(vec![97])));
+        assert_eq!(n.history_target(Back), Some(Stay));
     }
     #[test]
     fn jump_preserves_forward_entries_and_commits_only_on_success() {

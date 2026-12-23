@@ -112,6 +112,52 @@ fn home_back_returns_to_current_folder_before_older_history() {
     run.close();
 }
 
+/// BUG-061: the side button, right after opening something that still loads.
+#[test]
+fn side_button_back_while_loading_keeps_the_shown_folder() {
+    use windows::Win32::{
+        Foundation::{LPARAM, WPARAM},
+        UI::WindowsAndMessaging::{PostMessageW, WM_XBUTTONDOWN, WM_XBUTTONUP},
+    };
+    let _focus = ADDRESS_FOCUS.write().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new();
+    let folder = local(&f.folder);
+    let child = folder.join("child");
+    fs::create_dir(&child).unwrap();
+    let mut run = start(&f, &folder);
+    wait_path(&mut run, &folder);
+    let back = |run: &Run| {
+        // SAFETY: the side button's own messages, posted to the test's child window.
+        unsafe {
+            for (msg, down) in [(WM_XBUTTONDOWN, 0x40), (WM_XBUTTONUP, 0)] {
+                PostMessageW(run.hwnd(), msg, WPARAM(1 << 16 | down), LPARAM(0)).unwrap();
+            }
+        }
+    };
+    let locations = |run: &Run| count(&run.events(), "nav_location");
+    // A server that does not exist: the request is still open when Back arrives.
+    for (round, shown) in [&folder, &child].into_iter().enumerate() {
+        if round == 1 {
+            run.hook(&format!("addr:submit:{}", child.display()));
+            wait_path(&mut run, &child);
+        }
+        let before = locations(&run);
+        run.hook(&format!(
+            r"addr:submit:\\oriel-nonexistent-061-{round}.invalid\share\x"
+        ));
+        back(&run);
+        run.wait(|e| count(e, "nav_load_cancelled") == round + 1);
+        // The late answer of the server must not open its error page either.
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert_eq!(locations(&run), before);
+        wait_path(&mut run, shown);
+    }
+    // Once nothing loads, the same button goes back in the history.
+    back(&run);
+    wait_path(&mut run, &folder);
+    run.close();
+}
+
 #[test]
 fn main_close_to_tray_reopens_on_home_with_optional_background_tabs() {
     let _focus = ADDRESS_FOCUS.read().unwrap_or_else(|e| e.into_inner());

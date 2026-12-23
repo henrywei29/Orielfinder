@@ -1,6 +1,6 @@
 //! Nonblocking folder commands and deferred native path display updates.
 use super::*;
-use crate::pane::navigation::{address_input, NavigationKind};
+use crate::pane::navigation::{address_input, HistoryStep, NavigationKind};
 use oriel_fs::{FolderListing, LoadOptions};
 use std::path::PathBuf;
 pub(crate) const WM_PATH_DISPLAY: u32 = WM_APP + 10;
@@ -321,14 +321,42 @@ impl Pane<'_> {
             }
             return;
         }
-        let target = match kind {
-            NavigationKind::Back => self.s.navigation.index().checked_sub(1),
-            NavigationKind::Forward => self.s.navigation.index().checked_add(1),
-            _ => None,
-        };
-        if let Some(target) = target {
-            self.history_jump(ctx, target);
+        match self.s.navigation.history_target(kind) {
+            Some(HistoryStep::Stay) if self.s.model.listing.is_some() => self.stay_here(ctx),
+            // Nothing usable is shown (an error or password page): leave it.
+            Some(HistoryStep::Stay) => {
+                let index = self.s.navigation.index();
+                let target = match kind {
+                    NavigationKind::Back => index.checked_sub(1),
+                    _ => Some(index + 1),
+                };
+                if let Some(target) = target {
+                    self.history_jump(ctx, target);
+                }
+            }
+            Some(HistoryStep::Jump(target)) => self.history_jump(ctx, target),
+            None => {}
         }
+    }
+    /// Back before the opened folder or archive has loaded: keep the shown one.
+    fn stay_here(&mut self, ctx: &mut PaneContext<'_>) {
+        let closed = ctx.nav_popup.close();
+        ctx.changed(closed);
+        self.finish_rename(ctx, false, false);
+        self.clear_rename_error(ctx);
+        self.cancel_miller_open(ctx);
+        self.s.load.loader.cancel();
+        self.s.load.generation = 0;
+        self.s.load.fallback = None;
+        self.s.navigation.fail();
+        self.s.miller.open = None;
+        self.s.address.pending_path = None;
+        self.finish_loading(ctx);
+        self.sync_navigation_buttons(ctx);
+        self.post_path_display(ctx);
+        self.schedule_watch(ctx);
+        record(ctx.diag, "nav_load_cancelled", &[]);
+        ctx.changed(true);
     }
     pub(crate) fn history_jump(&mut self, ctx: &mut PaneContext<'_>, target: usize) {
         let closed = ctx.nav_popup.close();
