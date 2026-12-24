@@ -282,6 +282,64 @@ fn diff_threshold_and_inserts_removals() {
 }
 
 #[test]
+fn watcher_policy_delivers_during_ten_seconds_of_changes() {
+    let mut policy = WatchPolicy::default();
+    let mut last = 0;
+    for now in (0..10_000).step_by(100) {
+        // A deadline on this tick fires before the next notification.
+        if let Some(action) = policy.poll(now) {
+            assert_eq!(action, WatchAction::Changes);
+            assert_eq!(now - last, 1500);
+            last = now;
+        }
+        assert!(now - last < 1500, "no changes by {now} ms");
+        policy.notify(now);
+    }
+    assert_eq!(policy.poll(10_199), None);
+    assert_eq!(policy.poll(10_200), Some(WatchAction::Changes));
+}
+
+#[test]
+fn watcher_quiet_only_waits_for_the_last_change() {
+    let mut policy = WatchPolicy::quiet_only();
+    for now in (0..10_000).step_by(100) {
+        assert_eq!(policy.poll(now), None);
+        policy.notify(now);
+    }
+    assert_eq!(policy.poll(10_199), None);
+    assert_eq!(policy.poll(10_200), Some(WatchAction::Changes));
+}
+
+#[test]
+fn watcher_policy_starts_fresh_after_delivery_or_interruption() {
+    let mut policy = WatchPolicy::default();
+    policy.notify(0);
+    assert_eq!(policy.poll(299), None);
+    assert_eq!(policy.poll(300), Some(WatchAction::Changes));
+
+    for now in (400..=1900).step_by(100) {
+        policy.notify(now);
+    }
+    assert_eq!(policy.poll(1900), Some(WatchAction::Changes));
+    policy.notify(2000);
+    assert_eq!(policy.deadline(), Some(2300));
+    policy.overflow(2100);
+    policy.notify(3000);
+    assert_eq!(policy.poll(3100), Some(WatchAction::Reload));
+    policy.notify(3400);
+    assert_eq!(policy.deadline(), Some(3700));
+    policy.explicit_refresh(3500);
+    policy.notify(3999);
+    assert_eq!(policy.deadline(), None);
+    policy.notify(5000);
+    assert_eq!(policy.deadline(), Some(5300));
+    assert_eq!(policy.failure(5100), WatchAction::Rebuild);
+    assert_eq!(policy.deadline(), None);
+    policy.notify(6600);
+    assert_eq!(policy.deadline(), Some(6900));
+}
+
+#[test]
 fn watcher_policy_is_deterministic_at_all_boundaries() {
     let mut a = WatchPolicy::default();
     let mut b = WatchPolicy::default();

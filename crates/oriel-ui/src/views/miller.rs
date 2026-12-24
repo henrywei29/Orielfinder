@@ -474,6 +474,7 @@ impl Miller {
             }
         }
         column.loaded = model.listing.is_some() || model.load_error;
+        column.refresh_pending = false;
         column.rows.clear();
         column.counts.clear();
         self.active = if focus_child {

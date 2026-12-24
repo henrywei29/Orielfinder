@@ -200,6 +200,48 @@ fn watcher_add_rename_delete_keeps_selection_and_navigation_stops_old_watcher() 
     f.close();
 }
 #[test]
+fn continuous_writes_update_the_list_midway_and_keep_selection() {
+    fn additions(events: &str) -> impl Iterator<Item = usize> + '_ {
+        events
+            .lines()
+            .filter(|line| line.ends_with('}') && line.contains("\"event\":\"list_synced\""))
+            .map(|line| {
+                assert!(
+                    line.contains("\"selected\":\"1\""),
+                    "selection lost: {line}"
+                );
+                line.split_once("\"added\":\"")
+                    .and_then(|(_, rest)| rest.split_once('"'))
+                    .and_then(|(count, _)| count.parse::<usize>().ok())
+                    .unwrap_or_else(|| panic!("invalid added count: {line}"))
+            })
+    }
+
+    let mut f = Fixture::new();
+    let folder = f.base.join("folder");
+    fs::write(folder.join("selected.txt"), b"x").unwrap();
+    f.launch(&[
+        folder.to_str().unwrap(),
+        "--test-hook",
+        "select=selected.txt",
+    ]);
+    f.wait(|s| s.contains("\"event\":\"watcher_ready\""));
+
+    let mut midway = 0;
+    for i in 0..40 {
+        std::thread::sleep(Duration::from_millis(100));
+        let count = additions(&f.text()).filter(|&added| added > 0).count();
+        midway = midway.max(count);
+        fs::write(folder.join(format!("added-{i}.txt")), b"x").unwrap();
+    }
+    assert!(
+        midway >= 2,
+        "expected at least two list_synced events with additions and selected=1 before the last write, got {midway}"
+    );
+    f.wait(|s| additions(s).sum::<usize>() == 40);
+    f.close();
+}
+#[test]
 fn explicit_refresh_uses_f5_path_without_a_watcher() {
     let mut f = Fixture::new();
     let folder = f.base.join("folder");

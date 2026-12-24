@@ -6,6 +6,7 @@
 use super::{error, record, Pane, PaneContext};
 use oriel_fs::{CancellationToken, FolderListing, FsError};
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -28,6 +29,8 @@ pub(crate) struct TreeLoads {
     window: crate::workspace::Wake,
     posted: Arc<AtomicBool>,
     revision: u64,
+    // One worker per path. The flag records changes since it started.
+    in_flight: HashMap<PathBuf, bool>,
     cancel: CancellationToken,
 }
 impl TreeLoads {
@@ -39,10 +42,16 @@ impl TreeLoads {
             window,
             posted: Arc::new(AtomicBool::new(false)),
             revision: 0,
+            in_flight: HashMap::new(),
             cancel: CancellationToken::default(),
         }
     }
-    fn request(&self, path: PathBuf, show_hidden: bool) -> std::io::Result<()> {
+    fn request(&mut self, path: PathBuf, show_hidden: bool) -> std::io::Result<()> {
+        if let Some(pending) = self.in_flight.get_mut(&path) {
+            *pending = true;
+            return Ok(());
+        }
+        let key = path.clone();
         let (tx, window, posted) = (self.tx.clone(), self.window.clone(), self.posted.clone());
         let (revision, cancel) = (self.revision, self.cancel.clone());
         std::thread::Builder::new()
@@ -62,14 +71,33 @@ impl TreeLoads {
                     }
                 }
             })
-            .map(|_| ())
+            .map(|_| {
+                self.in_flight.insert(key, false);
+            })
     }
     /// A new root: pending loads are cancelled and their results ignored.
     pub(crate) fn reset(&mut self) {
+        self.in_flight.clear();
         self.cancel.cancel();
         self.cancel = CancellationToken::default();
         self.revision += 1;
     }
+}
+
+#[test]
+fn watch_tree_coalesces_requests_until_the_result_is_applied() {
+    let mut loads = TreeLoads::new(crate::workspace::test_wake());
+    let path = std::env::current_dir().unwrap().join("tests");
+    loads.request(path.clone(), true).unwrap();
+    loads.request(path.clone(), true).unwrap();
+    let timeout = std::time::Duration::from_secs(10);
+    assert_eq!(loads.rx.recv_timeout(timeout).unwrap().1, path);
+    assert_eq!(loads.in_flight.remove(&path), Some(true));
+    loads.request(path.clone(), true).unwrap();
+    assert_eq!(loads.rx.recv_timeout(timeout).unwrap().1, path);
+    assert_eq!(loads.in_flight.get(&path), Some(&false));
+    loads.reset();
+    assert!(loads.in_flight.is_empty());
 }
 
 impl Pane<'_> {
@@ -154,6 +182,9 @@ impl Pane<'_> {
     }
     /// WM_TREE: apply finished child loads of the current root.
     pub(crate) fn poll_tree(&mut self, ctx: &mut PaneContext<'_>) {
+        if !self.s.model.tree.is_empty() && self.s.rename.editor.is_some() {
+            return;
+        }
         self.s.tree_loads.posted.store(false, Ordering::Release);
         let results: Vec<_> = self.s.tree_loads.rx.try_iter().collect();
         let mut changed = false;
@@ -161,6 +192,7 @@ impl Pane<'_> {
             if revision != self.s.tree_loads.revision {
                 continue;
             }
+            let pending = self.s.tree_loads.in_flight.remove(&path) == Some(true);
             let failure = listing.as_ref().err().map(|e| e.kind);
             let id = failure.and_then(|_| {
                 let k = crate::pane::tree::key(&path);
@@ -178,6 +210,9 @@ impl Pane<'_> {
                     let message = self.s.model.strings.folder_error(kind).to_string();
                     self.show_tree_error(id, message);
                 }
+            }
+            if pending && self.s.model.tree.is_expanded(&path) {
+                self.load_tree(ctx, path);
             }
             changed = true;
         }

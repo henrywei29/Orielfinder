@@ -704,6 +704,9 @@ impl Pane<'_> {
     }
 
     pub(crate) fn poll_miller(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.in_miller() && self.s.rename.editor.is_some() {
+            return;
+        }
         let changed = self
             .s
             .miller

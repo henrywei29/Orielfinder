@@ -276,6 +276,29 @@ fn two_columns(rows: usize, dpi: u32, width_dip: f32) -> (Miller, FolderModel) {
 }
 
 #[test]
+fn watch_refresh_keeps_the_slow_listing_and_schedules_one_follow_up() {
+    let (mut v, mut m) = two_columns(1, 96, 900.);
+    let root = Path::new(r"C:\");
+    let parent = v.model_at_mut(&mut m, 0).unwrap();
+    parent.selection.click(&parent.indices, 1, false, false);
+    v.refresh_column(root);
+    let generation = v.columns[0].generation;
+    v.refresh_column(root);
+    v.refresh_column(root);
+    assert_eq!(v.model_at(&m, 0).unwrap().indices.len(), 2);
+    assert!(v.set_column_listing(generation, Ok(listing(&[("second", 16)]))));
+    let parent = v.model_at(&m, 0).unwrap();
+    assert_eq!(parent.selection.focus, Some(0));
+    assert!(parent.selection.selected.contains(&0));
+    let next = v.columns[0].generation;
+    assert_ne!(generation, next);
+    assert_eq!(v.listing_jobs().count(), 1);
+    assert!(v.set_column_listing(next, Ok(listing(&[("second", 16), ("last", 0)]))));
+    assert_eq!(v.listing_jobs().count(), 0);
+    assert_eq!(v.model_at(&m, 0).unwrap().indices.len(), 2);
+}
+
+#[test]
 fn visible_parent_column_follows_the_current_tag_preference() {
     let (mut view, mut model) = two_columns(1, 96, 900.);
     let engine = TextEngine::new().unwrap();

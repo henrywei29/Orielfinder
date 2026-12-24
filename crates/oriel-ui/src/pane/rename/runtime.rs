@@ -177,6 +177,13 @@ impl Pane<'_> {
         let Some(e) = self.s.rename.take_editor() else {
             return;
         };
+        // Resume results that arrived while the editor owned its row.
+        if self.in_miller() {
+            self.s.rename.window.post(crate::pane::miller::WM_MILLER);
+        }
+        if !self.s.model.tree.is_empty() {
+            self.s.rename.window.post(crate::pane::tree_load::WM_TREE);
+        }
         self.s.rename.restore_focus = Some(e.keyboard_cues);
         ctx.ui.input.keyboard_cues = e.keyboard_cues;
         let _ = platform::post(ctx.hwnd, WM_RENAME_SYNC);
@@ -409,17 +416,18 @@ impl Pane<'_> {
             self.resume_rename_tree_loads(ctx);
         }
     }
-    /// Watcher notifications are held during an active operation and for 500 ms
+    /// Watcher notifications are held during editing, the operation and for 500 ms
     /// afterward. The one catch-up covers unrelated changes in the quiet window.
     pub(crate) fn defer_rename_watch(&mut self, ctx: &mut PaneContext<'_>) -> bool {
-        if self.s.rename.pending > 0 {
-            self.s.rename.quiet.mark_dirty();
-            return true;
-        }
         let now = self.now_ms(ctx);
-        self.s.rename.quiet.defer(now)
+        self.s.rename.defer_watch(now)
     }
     pub(crate) fn rename_quiet_tick(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.s.rename.editor.is_some() {
+            // A previous edit's timer must not consume this edit's catch-up.
+            platform::kill_timer(ctx.hwnd, TIMER_RENAME_QUIET);
+            return;
+        }
         if self.s.rename.pending > 0 {
             return;
         }

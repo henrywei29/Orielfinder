@@ -13,8 +13,7 @@ fn fixture() -> (FolderModel, RenameTarget) {
     (m, t)
 }
 
-#[test]
-fn commit_once_takes_editor_before_focus_loss_and_does_not_start_services() {
+fn editing() -> State {
     let (_, target) = fixture();
     let mut s = State::new(crate::workspace::test_wake());
     s.editor = Some(Editor {
@@ -34,6 +33,24 @@ fn commit_once_takes_editor_before_focus_loss_and_does_not_start_services() {
         select: true,
         keyboard_cues: true,
     });
+    s
+}
+
+#[test]
+fn watch_during_edit_keeps_draft_and_catches_up_once_after_close() {
+    let mut s = editing();
+    assert!(s.defer_watch(1500));
+    assert!(s.defer_watch(3000));
+    assert_eq!(s.take_editor().unwrap().text, "new.txt");
+    s.quiet.begin(3200);
+    assert!(!s.quiet.finish(3699));
+    assert!(s.quiet.finish(3700));
+    assert!(!s.quiet.finish(3701));
+}
+
+#[test]
+fn commit_once_takes_editor_before_focus_loss_and_does_not_start_services() {
+    let mut s = editing();
     assert!(s.take_editor().is_some());
     assert!(s.take_editor().is_none(), "focus loss cannot commit twice");
     assert!(

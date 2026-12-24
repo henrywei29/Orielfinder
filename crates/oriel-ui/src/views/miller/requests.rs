@@ -37,7 +37,12 @@ impl Miller {
             .iter()
             .position(|c| c.model.is_some() && c.path == path)
         {
-            self.retry(index);
+            if self.columns[index].loaded {
+                self.retry(index);
+            } else {
+                // Accept the slow listing first, then catch up once.
+                self.columns[index].refresh_pending = true;
+            }
         }
     }
 
@@ -108,7 +113,11 @@ impl Miller {
             Ok(listing) => model.set_listing(listing),
             Err(error) => model.set_folder_error(error.kind),
         }
-        c.loaded = true;
+        c.loaded = !std::mem::take(&mut c.refresh_pending);
+        if !c.loaded {
+            self.generation += 1;
+            c.generation = self.generation;
+        }
         c.counts.clear();
         c.rows.clear();
         true
@@ -174,6 +183,7 @@ impl Miller {
                 self.generation += 1;
                 c.generation = self.generation;
                 c.loaded = false;
+                c.refresh_pending = false;
             }
         }
     }
@@ -195,6 +205,7 @@ impl Miller {
             self.generation += 1;
             c.generation = self.generation;
             c.loaded = false;
+            c.refresh_pending = false;
         }
     }
 }

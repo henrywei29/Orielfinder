@@ -139,8 +139,17 @@ impl Work {
     }
 
     pub(in crate::pane) fn invalidate_counts(&mut self) {
-        self.cancel();
+        self.plan = None;
+        self.counted.clear();
         self.counts.clear();
+        // The next plan retires obsolete listings by generation.
+        self.running.retain(|target, (_, cancel)| {
+            if matches!(target, Target::Count(..)) {
+                cancel.cancel();
+                return false;
+            }
+            true
+        });
     }
 
     pub(super) fn plan(
@@ -240,6 +249,22 @@ impl Work {
         }
         changed
     }
+}
+
+#[test]
+fn watch_invalidation_keeps_running_listings_but_cancels_counts() {
+    let mut work = Work::new(crate::workspace::test_wake());
+    let listing = CancellationToken::default();
+    let count = CancellationToken::default();
+    work.running
+        .insert(Target::Listing(1), (1, listing.clone()));
+    work.running
+        .insert(Target::Count(2, 1, 0, false), (2, count.clone()));
+    work.invalidate_counts();
+    assert!(!listing.is_cancelled());
+    assert!(work.running.contains_key(&Target::Listing(1)));
+    assert!(count.is_cancelled());
+    assert_eq!(work.running.len(), 1);
 }
 
 impl Drop for Work {

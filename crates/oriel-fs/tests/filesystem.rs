@@ -311,6 +311,49 @@ fn changed(event: &WatchEvent, kind: ChangeKind, name: &str) -> bool {
 }
 
 #[test]
+fn watcher_delivers_during_continuous_writes_and_includes_the_tail() {
+    let dir = TestDir::new();
+    let (tx, rx) = mpsc::channel();
+    let watcher = Watcher::start(dir.0.clone(), move |event| {
+        let _ = tx.send(event);
+    })
+    .unwrap();
+    wait_event(&rx, |event| matches!(event, WatchEvent::Ready));
+
+    let names: Vec<_> = (0..40).map(|i| format!("file-{i}.txt")).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut record = |event: &WatchEvent| match event {
+        WatchEvent::Changes(changes) => {
+            for change in changes {
+                if change.kind == ChangeKind::Added {
+                    seen.insert(change.name.clone());
+                }
+            }
+        }
+        other => panic!("unexpected watcher event: {other:?}"),
+    };
+    let mut during_writes = false;
+    for name in &names {
+        for event in rx.try_iter() {
+            record(&event);
+            during_writes = true;
+        }
+        fs::write(dir.0.join(name), []).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(during_writes, "no Changes before the last write");
+    let last = names.last().unwrap();
+    wait_event(&rx, |event| {
+        record(event);
+        changed(event, ChangeKind::Added, last)
+    });
+    watcher.shutdown().unwrap();
+    for name in &names {
+        assert!(seen.contains(Path::new(name)), "missing {name}");
+    }
+}
+
+#[test]
 fn watcher_observes_create_rename_delete_and_joins_cleanly() {
     let dir = TestDir::new();
     let (tx, rx) = mpsc::channel();

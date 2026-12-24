@@ -371,7 +371,11 @@ fn run(
     origin: Instant,
     subtree: bool,
 ) {
-    let mut policy = WatchPolicy::default();
+    let mut policy = if subtree {
+        WatchPolicy::quiet_only()
+    } else {
+        WatchPolicy::default()
+    };
     let mut read: Option<PendingRead> = None;
     let mut changes = Vec::new();
     let mut ready = false;

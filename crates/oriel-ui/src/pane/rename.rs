@@ -75,6 +75,13 @@ impl State {
     pub fn take_editor(&mut self) -> Option<Editor> {
         self.editor.take()
     }
+    pub(super) fn defer_watch(&mut self, now: u64) -> bool {
+        if self.editor.is_some() || self.pending > 0 {
+            self.quiet.mark_dirty();
+            return true;
+        }
+        self.quiet.defer(now)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
