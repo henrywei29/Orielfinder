@@ -1018,6 +1018,16 @@ Settings_AutostartPolicyOff	Desabilitado por política; este controle não pode 
 Settings_AutostartPolicyOn	Habilitado por política; este controle não pode alterar isso.
 Settings_AutostartUnavailable	O registro de inicialização está indisponível.
 Settings_AutostartFailed	Não foi possível alterar o registro de inicialização. O estado atual é exibido.
+Settings_AutostartModeOff	Desativado
+Settings_AutostartModeRegistry	Padrão
+Settings_AutostartModeTask	Mais rápido (tarefa agendada)
+Settings_AutostartModeHelp	“Padrão” inicia depois que a área de trabalho é carregada. “Mais rápido” usa uma tarefa agendada executada assim que você entra.
+Settings_AutostartTaskOff	Desativado no Agendador de Tarefas. Ative-o lá ou escolha “Desativado” para removê-lo.
+Settings_AutostartReason	Motivo: {0}
+Settings_AutostartShow	Após a inicialização
+Settings_AutostartShowDescription	Aplica-se quando o Windows inicia o aplicativo ao entrar.
+Settings_AutostartShowTray	Permanecer na bandeja
+Settings_AutostartShowWindow	Mostrar a janela
 Settings_NextCloseStart	Aplica-se ao fechar e iniciar uma janela principal.
 Settings_BackupLater	Preferências portáteis e espaços de trabalho nomeados. Os espaços importados são mesclados.
 Backup_Ready	Pronto para exportar ou importar um arquivo de configuração.

@@ -4,19 +4,36 @@ use oriel_core::{autostart, catalogue::Key as TextKey, settings::schema};
 fn decorate_autostart(
     c: &mut Control,
     strings: &crate::strings::Strings,
-    state: autostart::State,
+    (state, mode): (autostart::State, autostart::Mode),
     loaded: bool,
     busy: bool,
-    failed: bool,
+    failed: Option<&str>,
 ) {
     let (on, enabled, _) = pages::autostart_presentation(state);
-    c.kind = Kind::Toggle(on);
+    if matches!(c.kind, Kind::Toggle(_)) {
+        c.kind = Kind::Toggle(on);
+    } else {
+        c.set_value(&mode.id().into());
+    }
     c.enabled = enabled && !busy;
     c.description = if loaded {
         pages::autostart_description(strings, state)
     } else {
         pages::autostart_base_description(strings)
     };
+    if c.id == "general.autostart" {
+        c.description.push('\n');
+        c.description
+            .push_str(strings.t(TextKey::Settings_AutostartModeHelp));
+        if let Some(reason) = failed.filter(|_| !busy) {
+            c.description.push('\n');
+            c.description
+                .push_str(strings.t(TextKey::Settings_AutostartFailed));
+            c.description.push('\n');
+            c.description
+                .push_str(&strings.fmt(TextKey::Settings_AutostartReason, &[&reason]));
+        }
+    }
     c.tooltip = if busy {
         strings
             .t(if loaded {
@@ -25,17 +42,17 @@ fn decorate_autostart(
                 TextKey::Settings_AutostartReading
             })
             .into()
-    } else if failed && state.changeable() {
+    } else if failed.is_some() && state.changeable() {
         strings.t(TextKey::Settings_AutostartFailed).into()
     } else {
         pages::autostart_base_description(strings)
     };
     if c.id == "recommended.autostart" {
         c.description = strings.t(TextKey::Settings_RecommendedAutostart).into();
-        if busy || (failed && state.changeable()) {
+        if busy || (failed.is_some() && state.changeable()) {
             c.description.push('\n');
             c.description.push_str(&c.tooltip);
-        } else if !state.changeable() {
+        } else if !state.changeable() || state == autostart::State::TaskDisabled {
             c.description.push('\n');
             c.description
                 .push_str(strings.t(pages::autostart_presentation(state).2));
@@ -79,11 +96,18 @@ impl State {
                 decorate_autostart(
                     c,
                     strings,
-                    self.autostart_state,
+                    (self.autostart_state, self.autostart_mode),
                     self.autostart_loaded,
                     self.autostart_busy,
-                    self.autostart_failed,
+                    self.autostart_failed.as_deref(),
                 );
+                if let Some(c) = page
+                    .controls
+                    .iter_mut()
+                    .find(|c| c.id == "general.startupShow")
+                {
+                    c.enabled = self.autostart_state.on();
+                }
                 page.text.clear();
             }
         }
@@ -151,26 +175,46 @@ impl State {
         }
         self.dirty = true;
     }
-    pub(super) fn start_autostart(&mut self, request: Option<bool>) {
+    pub(super) fn start_autostart(&mut self, request: Option<Value>) {
         if self.autostart_busy {
             return;
         }
         self.autostart_busy = true;
         self.decorate_pages();
         let no = self.no;
+        let store = self.store.clone();
+        let strings = language::strings();
         if let Err(e) = std::thread::Builder::new()
             .name("oriel-settings-autostart".into())
             .spawn(move || {
                 let start = Instant::now();
-                let failed = match request {
-                    Some(true) => autostart::enable().is_err(),
-                    Some(false) => autostart::disable().is_err(),
-                    None => false,
+                let mode = match &request {
+                    // The recommended switch keeps a faster start that is already on.
+                    Some(Value::Bool(true)) => {
+                        (!autostart::state().state.on()).then_some(autostart::Mode::Registry)
+                    }
+                    Some(Value::Bool(false)) => Some(autostart::Mode::Off),
+                    Some(value) => value.as_str().and_then(autostart::Mode::from_id),
+                    None => None,
                 };
-                let state = autostart::state().state;
+                let result = match mode {
+                    Some(mode) => autostart::set_mode(mode),
+                    None => autostart::repair_task().map(|_| ()),
+                };
+                // A failed repair is not a failed request; the state below still shows.
+                let failed = result.err().filter(|_| request.is_some()).map(|e| {
+                    autostart::blocked_by(&e).map_or_else(
+                        || e.to_string(),
+                        |state| strings.t(pages::autostart_presentation(state).2).into(),
+                    )
+                });
+                let status = autostart::state();
+                autostart_hook::record_task_exe(&store, &status);
+                let (state, mode) = (status.state, status.mode);
                 hub::settings_message(Message::AutostartDone {
                     no,
                     state,
+                    mode,
                     failed,
                     ms: start.elapsed().as_secs_f64() * 1000.,
                 });
@@ -178,7 +222,8 @@ impl State {
         {
             self.autostart_busy = false;
             self.autostart_state = autostart::State::Unavailable;
-            self.autostart_failed = true;
+            self.autostart_mode = autostart::Mode::Off;
+            self.autostart_failed = Some(e.to_string());
             self.decorate_pages();
             error(&self.diag, &format!("autostart worker: {e}"));
         }
@@ -243,7 +288,7 @@ impl State {
             }
         }
         if matches!(id.as_str(), "general.autostart" | "recommended.autostart") {
-            self.start_autostart(value.as_bool());
+            self.start_autostart(Some(value));
             return true;
         }
         if matches!(
@@ -464,7 +509,14 @@ mod tests {
                 TextKey::Settings_RecommendedAutostart,
             ),
         ] {
-            decorate_autostart(&mut c, s, state, loaded, busy, failed);
+            decorate_autostart(
+                &mut c,
+                s,
+                (state, autostart::Mode::Off),
+                loaded,
+                busy,
+                failed.then_some("why"),
+            );
             assert_eq!(c.enabled, state.changeable() && !busy);
             assert_eq!(c.value(), Value::Bool(state.on()));
             assert!(c.description.contains(s.t(reason)));
@@ -472,7 +524,10 @@ mod tests {
     }
     #[test]
     fn autostart_initial_loading_and_tooltip_text() {
-        use autostart::State::{Disabled, Unavailable};
+        use autostart::{
+            Mode::{Off, Registry, Task},
+            State::{Disabled, Enabled, TaskDisabled, Unavailable},
+        };
         let mut c = pages::build(Page::General, &Settings::default())
             .into_iter()
             .find(|c| c.id == "general.autostart")
@@ -484,15 +539,35 @@ mod tests {
         for lang in oriel_core::language::Lang::ALL {
             let strings = crate::strings::for_language(lang);
             let base = pages::autostart_base_description(strings);
-            decorate_autostart(&mut c, strings, Unavailable, false, true, false);
-            assert_eq!(c.description, base);
+            decorate_autostart(&mut c, strings, (Unavailable, Off), false, true, None);
+            let help = strings.t(TextKey::Settings_AutostartModeHelp);
+            assert_eq!(c.description, format!("{base}\n{help}"));
             assert_eq!(c.tooltip, strings.t(TextKey::Settings_AutostartReading));
-            decorate_autostart(&mut c, strings, Unavailable, true, false, false);
+            decorate_autostart(&mut c, strings, (Unavailable, Off), true, false, None);
             assert_eq!(c.tooltip, base);
-            decorate_autostart(&mut c, strings, Disabled, true, true, false);
+            decorate_autostart(&mut c, strings, (Disabled, Off), true, true, None);
             assert_eq!(c.tooltip, strings.t(TextKey::Settings_AutostartWorking));
-            decorate_autostart(&mut c, strings, Disabled, true, false, true);
+            decorate_autostart(
+                &mut c,
+                strings,
+                (Disabled, Off),
+                true,
+                false,
+                Some("0x80070005"),
+            );
             assert_eq!(c.tooltip, strings.t(TextKey::Settings_AutostartFailed));
+            // A refused change says why, next to the actual state.
+            assert!(c.description.contains("0x80070005"));
+            for (state, mode) in [
+                (Enabled, Registry),
+                (Enabled, Task),
+                (TaskDisabled, Task),
+                (Disabled, Off),
+            ] {
+                decorate_autostart(&mut c, strings, (state, mode), true, false, None);
+                assert!(c.enabled && !c.description.contains("0x80070005"));
+                assert_eq!(c.value(), Value::from(mode.id()));
+            }
         }
     }
     #[test]

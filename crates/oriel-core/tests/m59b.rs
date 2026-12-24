@@ -86,8 +86,8 @@ fn dev_overrides_are_validated_and_not_probed_as_targets() {
 }
 
 #[test]
-fn dev_autostart_cli_only_accepts_the_three_dev_actions() {
-    for value in ["on", "off", "state"] {
+fn dev_autostart_cli_only_accepts_the_dev_actions() {
+    for value in ["on", "task", "off", "state"] {
         assert_eq!(
             parse(&format!("app.exe --dev-autostart {value}")).is_ok(),
             !cfg!(feature = "release")

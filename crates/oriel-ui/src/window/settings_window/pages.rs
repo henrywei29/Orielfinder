@@ -290,14 +290,35 @@ fn general() -> Vec<Control> {
         ),
         {
             let strings = language::strings();
+            let modes = [
+                (autostart::Mode::Off, TextKey::Settings_AutostartModeOff),
+                (
+                    autostart::Mode::Registry,
+                    TextKey::Settings_AutostartModeRegistry,
+                ),
+                (autostart::Mode::Task, TextKey::Settings_AutostartModeTask),
+            ];
             let mut control = Control::new(
                 "general.autostart",
                 strings.t(TextKey::Settings_Autostart),
-                Kind::Toggle(false),
+                Kind::Combo(Combo::with_values(
+                    modes.iter().map(|(_, t)| strings.t(*t).into()).collect(),
+                    modes.iter().map(|(m, _)| m.id().into()).collect(),
+                )),
             );
             control.description = autostart_base_description(strings);
             control
         },
+        combo(
+            "general.startupShow",
+            "StartupShowWindow",
+            TextKey::Settings_AutostartShow,
+            TextKey::Settings_AutostartShowDescription,
+            &[
+                (TextKey::Settings_AutostartShowTray, false.into()),
+                (TextKey::Settings_AutostartShowWindow, true.into()),
+            ],
+        ),
         toggle(
             "general.tray",
             "MinimizeToTray",
@@ -564,6 +585,7 @@ pub(super) fn autostart_presentation(state: autostart::State) -> (bool, bool, Te
             Enabled => TextKey::Settings_AutostartOn,
             Disabled => TextKey::Settings_AutostartOff,
             DisabledByUser => TextKey::Settings_AutostartUser,
+            TaskDisabled => TextKey::Settings_AutostartTaskOff,
             DisabledByPolicy => TextKey::Settings_AutostartPolicyOff,
             EnabledByPolicy => TextKey::Settings_AutostartPolicyOn,
             Unavailable => TextKey::Settings_AutostartUnavailable,
@@ -581,7 +603,7 @@ pub(super) fn autostart_description(
     state: autostart::State,
 ) -> String {
     let mut description = autostart_base_description(strings);
-    if !state.changeable() {
+    if !state.changeable() || state == autostart::State::TaskDisabled {
         description.push('\n');
         description.push_str(strings.t(autostart_presentation(state).2));
     }
@@ -696,6 +718,10 @@ mod tests {
                 assert_eq!(lines[0], autostart_base_description(strings));
                 assert!(!description.contains("{0}"));
                 assert_eq!(lines.len(), if state.changeable() { 1 } else { 2 });
+                assert_eq!(
+                    autostart_description(strings, TaskDisabled).lines().count(),
+                    2
+                );
                 if !state.changeable() {
                     assert_eq!(lines[1], strings.t(autostart_presentation(state).2));
                 }

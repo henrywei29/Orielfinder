@@ -475,6 +475,33 @@ fn exit_after_ms_waits_and_first_frame_option_is_accepted() {
 }
 
 #[test]
+fn sign_in_start_waits_in_the_tray_unless_the_window_is_wanted() {
+    use oriel_core::{identity::CURRENT, json::json};
+    for show in [None, Some(false), Some(true)] {
+        let (output, base, _) = run_prepared(&["--startup", "--exit-after-ms", "600"], |base| {
+            let data = base.join(CURRENT.data_dir_name);
+            fs::create_dir(&data).unwrap();
+            let mut settings = json!({"version": 1, "MinimizeToTray": false,
+                "PersistentIndexEnabled": false, "ShowGitIntegration": false,
+                "DefaultPreviewEnabled": false});
+            if let Some(show) = show {
+                settings["StartupShowWindow"] = show.into();
+            }
+            fs::write(data.join("settings.json"), settings.to_string()).unwrap();
+        });
+        assert_eq!(output.status.code(), Some(0));
+        let perf = fs::read_to_string(base.join("startup.jsonl")).unwrap();
+        assert!(perf.contains(r#""event":"window_shown""#), "{perf}");
+        // Only a start that stays hidden composes its first window cloaked.
+        assert_eq!(
+            perf.contains(r#""event":"window_uncloaked""#),
+            show != Some(true),
+            "{perf}"
+        );
+    }
+}
+
+#[test]
 fn malformed_cli_exits_two_and_writes_file_diagnostics() {
     let (output, base, _) = run(&["--unknown"]);
     assert_eq!(output.status.code(), Some(2));

@@ -1019,6 +1019,16 @@ Settings_AutostartPolicyOff	Durch Richtlinie deaktiviert; dieses Steuerelement k
 Settings_AutostartPolicyOn	Durch Richtlinie aktiviert; dieses Steuerelement kann das nicht ändern.
 Settings_AutostartUnavailable	Autostartregistrierung ist nicht verfügbar.
 Settings_AutostartFailed	Autostartregistrierung konnte nicht geändert werden. Der aktuelle Status wird angezeigt.
+Settings_AutostartModeOff	Aus
+Settings_AutostartModeRegistry	Standard
+Settings_AutostartModeTask	Schneller (geplante Aufgabe)
+Settings_AutostartModeHelp	„Standard“ startet nach dem Laden des Desktops. „Schneller“ verwendet eine geplante Aufgabe, die direkt nach der Anmeldung startet.
+Settings_AutostartTaskOff	In der Aufgabenplanung deaktiviert. Aktivieren Sie die Aufgabe dort oder wählen Sie „Aus“, um sie zu entfernen.
+Settings_AutostartReason	Grund: {0}
+Settings_AutostartShow	Nach dem Start
+Settings_AutostartShowDescription	Gilt, wenn Windows die App bei der Anmeldung startet.
+Settings_AutostartShowTray	Im Infobereich bleiben
+Settings_AutostartShowWindow	Fenster anzeigen
 Settings_NextCloseStart	Gilt beim Schließen und Starten eines Hauptfensters.
 Settings_BackupLater	Übertragbare Einstellungen und benannte Arbeitsbereiche. Importierte Arbeitsbereiche werden zusammengeführt.
 Backup_Ready	Bereit zum Exportieren oder Importieren einer Konfigurationsdatei.

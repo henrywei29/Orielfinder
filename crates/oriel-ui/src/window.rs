@@ -20,7 +20,6 @@ mod address_commands;
 mod anim_clock;
 mod appearance;
 pub(crate) mod appearance_assets;
-#[cfg(not(feature = "release"))]
 mod autostart_hook;
 mod batch;
 pub(crate) mod cloud;

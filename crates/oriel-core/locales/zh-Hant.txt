@@ -986,6 +986,16 @@ Settings_AutostartPolicyOff	已由原則停用，此控制項無法變更。
 Settings_AutostartPolicyOn	已由原則啟用，此控制項無法變更。
 Settings_AutostartUnavailable	啟動登錄無法使用。
 Settings_AutostartFailed	無法變更啟動登錄。目前顯示實際狀態。
+Settings_AutostartModeOff	關閉
+Settings_AutostartModeRegistry	一般
+Settings_AutostartModeTask	更快（排定的工作）
+Settings_AutostartModeHelp	「一般」會等桌面載入後再啟動；「更快」使用排定的工作，登入後立即啟動。
+Settings_AutostartTaskOff	已在「工作排程器」中停用。請在該處重新啟用，或選擇「關閉」將其刪除。
+Settings_AutostartReason	原因：{0}
+Settings_AutostartShow	開機後
+Settings_AutostartShowDescription	登入 Windows 自動啟動時套用。
+Settings_AutostartShowTray	只在系統匣待命
+Settings_AutostartShowWindow	顯示視窗
 Settings_NextCloseStart	關閉及啟動主視窗時套用。
 Settings_BackupLater	可攜式偏好設定與具名工作區。匯入的工作區會合併。
 Backup_Ready	已準備好匯出或匯入設定檔。

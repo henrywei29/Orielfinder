@@ -27,6 +27,7 @@ struct Run {
     output: PathBuf,
     registry_root: String,
     registry_created: bool,
+    task_created: bool,
 }
 impl Run {
     fn start(ops: &str) -> Self {
@@ -93,6 +94,7 @@ impl Run {
             output,
             registry_root,
             registry_created: false,
+            task_created: false,
         }
     }
     fn events(&self) -> Vec<Value> {
@@ -251,6 +253,15 @@ impl Drop for Run {
             let _ = self.child.kill();
         }
         let _ = self.child.wait();
+        if self.task_created {
+            // Deletes only the task named after this run's private registry root.
+            let _ = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
+                .args(["--dev-autostart", "off"])
+                .env("LOCALAPPDATA", &self.root)
+                .env("ORIEL_AUTOSTART_TEST_ROOT", &self.registry_root)
+                .stdout(Stdio::null())
+                .status();
+        }
         if self.registry_created
             && self
                 .registry_root
@@ -830,18 +841,48 @@ fn general_autostart_writes_only_the_isolated_registry_root() {
     while r.state()["autostart_busy"] != "false" {
         assert!(Instant::now() < until);
     }
-    for (on, expected) in [(true, "Enabled"), (false, "Disabled")] {
+    r.task_created = true;
+    assert_eq!(control(&r.state(), "general.startupShow")[4], "false");
+    for (mode, expected) in [
+        ("registry", "Enabled"),
+        ("task", "Enabled"),
+        ("registry", "Enabled"),
+        ("task", "Enabled"),
+        ("off", "Disabled"),
+    ] {
         let before = count(&r.events(), "settings_autostart");
-        r.hook("1", &format!("settings:set-control:general.autostart={on}"));
+        r.hook(
+            "1",
+            &format!("settings:set-control:general.autostart={mode}"),
+        );
         r.wait(|e| {
             count(e, "settings_autostart") > before
                 && e.iter()
                     .rev()
                     .find(|e| e["event"] == "settings_autostart")
-                    .is_some_and(|e| e["state"] == expected && e["failed"] == "false")
+                    .is_some_and(|e| {
+                        assert_eq!(e["failed"], "false", "{}", e["reason"]);
+                        e["state"] == expected && e["mode"] == mode
+                    })
         });
-        assert_eq!(registry_value(&run_key).is_some(), on);
-        assert_eq!(r.state()["autostart"], expected);
+        // Only one method is ever left behind.
+        assert_eq!(registry_value(&run_key).is_some(), mode == "registry");
+        let state = r.state();
+        assert_eq!(state["autostart"], expected);
+        assert_eq!(state["autostart_mode"], mode);
+        assert_eq!(
+            control(&state, "general.startupShow")[4],
+            (mode != "off").to_string()
+        );
+        let recorded = r.saved()["AutostartTaskExe"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
+        assert_eq!(!recorded.is_empty(), mode == "task", "{recorded}");
+        if mode == "task" {
+            r.set("general.startupShow", true.into(), "StartupShowWindow");
+            r.set("general.startupShow", false.into(), "StartupShowWindow");
+        }
     }
     r.close();
     assert_eq!(

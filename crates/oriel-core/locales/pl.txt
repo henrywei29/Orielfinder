@@ -1011,6 +1011,16 @@ Settings_AutostartPolicyOff	Wyłączone przez zasady; ta kontrolka nie może teg
 Settings_AutostartPolicyOn	Włączone przez zasady; ta kontrolka nie może tego zmienić.
 Settings_AutostartUnavailable	Rejestracja autostartu jest niedostępna.
 Settings_AutostartFailed	Nie można zmienić rejestracji autostartu. Wyświetlono bieżący stan.
+Settings_AutostartModeOff	Wyłączone
+Settings_AutostartModeRegistry	Standardowo
+Settings_AutostartModeTask	Szybciej (zaplanowane zadanie)
+Settings_AutostartModeHelp	„Standardowo” uruchamia po wczytaniu pulpitu. „Szybciej” używa zaplanowanego zadania uruchamianego zaraz po zalogowaniu.
+Settings_AutostartTaskOff	Wyłączone w Harmonogramie zadań. Włącz je tam albo wybierz „Wyłączone”, aby je usunąć.
+Settings_AutostartReason	Powód: {0}
+Settings_AutostartShow	Po uruchomieniu
+Settings_AutostartShowDescription	Dotyczy uruchamiania aplikacji przez system Windows przy logowaniu.
+Settings_AutostartShowTray	Pozostań w zasobniku
+Settings_AutostartShowWindow	Pokaż okno
 Settings_NextCloseStart	Obowiązuje przy zamykaniu i uruchamianiu okna głównego.
 Settings_Backup	Kopia zapasowa konfiguracji
 Settings_BackupLater	Przenośne preferencje i nazwane obszary robocze. Importowane obszary są scalane.

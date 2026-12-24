@@ -394,6 +394,9 @@ pub static SETTINGS: &[SettingSpec] = &[
     b!("ShelfSaveEnabled", true, NextUse, true),
     b!("SkipOfficeTemporaryFilesDuringCopy", true, NextUse, true),
     b!("MinimizeToTray", CURRENT.closes_to_tray, Instant, true),
+    b!("StartupShowWindow", false, NextUse, true),
+    // The program the logon task was created for; only this PC's registration.
+    t!("AutostartTaskExe", "", [], NextUse, false),
     // Closing external windows requires a local opt-in, even after importing preferences.
     b!("ExplorerTakeover", false, Instant, false),
     b!("RememberWindowPosition", true, NextUse, true),

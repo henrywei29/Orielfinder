@@ -1018,6 +1018,16 @@ Settings_AutostartPolicyOff	Deshabilitado por una directiva; este control no pue
 Settings_AutostartPolicyOn	Habilitado por una directiva; este control no puede cambiarlo.
 Settings_AutostartUnavailable	El registro de inicio automático no está disponible.
 Settings_AutostartFailed	No se pudo cambiar el registro de inicio automático. Se muestra el estado actual.
+Settings_AutostartModeOff	Desactivado
+Settings_AutostartModeRegistry	Normal
+Settings_AutostartModeTask	Más rápido (tarea programada)
+Settings_AutostartModeHelp	«Normal» se inicia después de cargar el escritorio. «Más rápido» usa una tarea programada que se ejecuta en cuanto inicias sesión.
+Settings_AutostartTaskOff	Desactivado en el Programador de tareas. Actívalo allí o elige «Desactivado» para eliminarlo.
+Settings_AutostartReason	Motivo: {0}
+Settings_AutostartShow	Después del inicio
+Settings_AutostartShowDescription	Se aplica cuando Windows inicia la aplicación al iniciar sesión.
+Settings_AutostartShowTray	Permanecer en la bandeja
+Settings_AutostartShowWindow	Mostrar la ventana
 Settings_NextCloseStart	Se aplica al cerrar e iniciar una ventana principal.
 Settings_BackupLater	Preferencias portátiles y espacios de trabajo con nombre. Los espacios importados se combinan.
 Backup_Ready	Listo para exportar o importar un archivo de configuración.

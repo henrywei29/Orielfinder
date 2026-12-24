@@ -1292,6 +1292,37 @@ begin
     Log('R1: StartupApproved missing or deletion failed.');
 end;
 
+procedure RemoveStartupTask;
+var
+  Service, Folder, Task, Actions: Variant;
+  Count: Integer;
+  Path: String;
+begin
+  { autostart::current_task names the task after the Run value. }
+  Service := CreateOleObject('Schedule.Service');
+  Service.Connect;
+  Folder := Service.GetFolder('\');
+  try
+    Task := Folder.GetTask(RunName + ' Startup');
+  except
+    Log('R1: no startup task.');
+    Exit;
+  end;
+  Actions := Task.Definition.Actions;
+  Count := Actions.Count;
+  if Count <> 1 then begin
+    Log('R1: startup task is not ours. Retained.');
+    Exit;
+  end;
+  Path := Actions.Item(1).Path;
+  if not IsInstalledExe(Path) then begin
+    Log('R1: startup task points elsewhere. Retained.');
+    Exit;
+  end;
+  Folder.DeleteTask(RunName + ' Startup', 0);
+  Log('R1: removed startup task.');
+end;
+
 function OwnedCommand(Key: String; IsWinE: Boolean): Boolean;
 var
   Names: TArrayOfString;
@@ -1508,6 +1539,11 @@ begin
       RemoveStartup;
     except
       Log('R1: ' + GetExceptionMessage);
+    end;
+    try
+      RemoveStartupTask;
+    except
+      Log('R1: startup task: ' + GetExceptionMessage);
     end;
     try
       RestoreClasses;

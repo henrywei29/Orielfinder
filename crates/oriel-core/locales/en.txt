@@ -895,6 +895,16 @@ Settings_AutostartPolicyOff	Disabled by policy; this control cannot change it.
 Settings_AutostartPolicyOn	Enabled by policy; this control cannot change it.
 Settings_AutostartUnavailable	Startup registration is unavailable.
 Settings_AutostartFailed	Startup registration could not be changed. The current state is shown.
+Settings_AutostartModeOff	Off
+Settings_AutostartModeRegistry	Standard
+Settings_AutostartModeTask	Faster (scheduled task)
+Settings_AutostartModeHelp	Standard starts after the desktop loads. Faster uses a scheduled task that runs as soon as you sign in.
+Settings_AutostartTaskOff	Turned off in Task Scheduler. Enable it there, or choose Off to remove it.
+Settings_AutostartReason	Reason: {0}
+Settings_AutostartShow	After startup
+Settings_AutostartShowDescription	Applies when Windows starts the app at sign-in.
+Settings_AutostartShowTray	Stay in the tray
+Settings_AutostartShowWindow	Show the window
 Settings_NextCloseStart	Applies when closing and starting a main window.
 Settings_Backup	Configuration backup
 Settings_BackupLater	Portable preferences and named workspaces. Imported workspaces are merged.

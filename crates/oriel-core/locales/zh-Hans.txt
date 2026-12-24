@@ -895,6 +895,16 @@ Settings_AutostartPolicyOff	策略已禁用，无法在此更改。
 Settings_AutostartPolicyOn	策略已启用，无法在此更改。
 Settings_AutostartUnavailable	开机启动不可用。
 Settings_AutostartFailed	无法更改启动项，当前显示实际状态。
+Settings_AutostartModeOff	关闭
+Settings_AutostartModeRegistry	普通
+Settings_AutostartModeTask	更快（计划任务）
+Settings_AutostartModeHelp	“普通”等桌面加载完再启动；“更快”用计划任务，登录后立即启动。
+Settings_AutostartTaskOff	已在“任务计划程序”中停用。请在那里重新启用，或选“关闭”将其删除。
+Settings_AutostartReason	原因：{0}
+Settings_AutostartShow	开机后
+Settings_AutostartShowDescription	登录 Windows 自动启动时生效。
+Settings_AutostartShowTray	只在托盘待命
+Settings_AutostartShowWindow	显示窗口
 Settings_NextCloseStart	关闭和启动主窗口时生效。
 Settings_Backup	配置备份
 Settings_BackupLater	备份可移植偏好与命名工作区；导入时合并工作区。

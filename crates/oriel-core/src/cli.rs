@@ -369,7 +369,7 @@ impl Cli {
                     let action = args
                         .next()
                         .and_then(|v| crate::autostart::Action::parse(v.to_str()?))
-                        .ok_or("--dev-autostart requires on, off or state")?;
+                        .ok_or("--dev-autostart requires on, task, off or state")?;
                     cli.dev_autostart = Some(action);
                 }
                 #[cfg(not(feature = "release"))]

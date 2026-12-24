@@ -988,6 +988,16 @@ Settings_AutostartPolicyOff	ポリシーにより無効になっているため�
 Settings_AutostartPolicyOn	ポリシーにより有効になっているため、このコントロールでは変更できません。
 Settings_AutostartUnavailable	スタートアップの登録を利用できません。
 Settings_AutostartFailed	スタートアップの登録を変更できませんでした。現在の状態を表示しています。
+Settings_AutostartModeOff	オフ
+Settings_AutostartModeRegistry	標準
+Settings_AutostartModeTask	高速（スケジュールされたタスク）
+Settings_AutostartModeHelp	「標準」はデスクトップの読み込み後に起動します。「高速」はスケジュールされたタスクを使い、サインイン直後に起動します。
+Settings_AutostartTaskOff	タスク スケジューラで無効にされています。そこで有効にするか、「オフ」を選んで削除してください。
+Settings_AutostartReason	理由: {0}
+Settings_AutostartShow	起動後
+Settings_AutostartShowDescription	Windows サインイン時の自動起動に適用されます。
+Settings_AutostartShowTray	通知領域で待機
+Settings_AutostartShowWindow	ウィンドウを表示
 Settings_NextCloseStart	メイン ウィンドウを閉じるときと起動するときに適用します。
 Settings_BackupLater	持ち運び可能な設定と名前付きワークスペースです。インポートしたワークスペースは統合します。
 Backup_Ready	設定ファイルをエクスポートまたはインポートできます。

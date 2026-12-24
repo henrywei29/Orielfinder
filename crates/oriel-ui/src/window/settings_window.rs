@@ -200,7 +200,8 @@ pub(super) enum Message {
     AutostartDone {
         no: registry::WindowNo,
         state: oriel_core::autostart::State,
-        failed: bool,
+        mode: oriel_core::autostart::Mode,
+        failed: Option<String>,
         ms: f64,
     },
     PickFolder {
@@ -332,7 +333,9 @@ pub(super) struct State {
     autostart_state: oriel_core::autostart::State,
     autostart_busy: bool,
     autostart_loaded: bool,
-    autostart_failed: bool,
+    autostart_mode: oriel_core::autostart::Mode,
+    /// Why the last change failed, in the user's language.
+    autostart_failed: Option<String>,
     path_error: Option<String>,
     picker_error: Option<String>,
     appearance_assets: appearance_page::Assets,
@@ -493,7 +496,8 @@ pub(super) fn run(
             autostart_state: oriel_core::autostart::State::Unavailable,
             autostart_busy: false,
             autostart_loaded: false,
-            autostart_failed: false,
+            autostart_mode: oriel_core::autostart::Mode::Off,
+            autostart_failed: None,
             path_error: None,
             picker_error: None,
             appearance_assets: Default::default(),
@@ -2509,14 +2513,18 @@ fn drain(hwnd: HWND) {
             Message::AutostartDone {
                 no,
                 state,
+                mode,
                 failed,
                 ms,
             } => {
                 with(|s| {
                     if s.no == no {
                         s.autostart_state = state;
+                        s.autostart_mode = mode;
                         s.autostart_busy = false;
                         s.autostart_loaded = true;
+                        let refused = failed.is_some();
+                        let reason = failed.clone().unwrap_or_default();
                         s.autostart_failed = failed;
                         s.decorate_pages();
                         record(
@@ -2525,7 +2533,9 @@ fn drain(hwnd: HWND) {
                             &[
                                 ("state", &format!("{state:?}")),
                                 ("ms", &format!("{ms:.3}")),
-                                ("failed", &failed.to_string()),
+                                ("failed", &refused.to_string()),
+                                ("mode", mode.id()),
+                                ("reason", &reason),
                             ],
                         );
                     }
@@ -3285,6 +3295,7 @@ impl State {
                             .to_string(),
                     ),
                     ("autostart", &format!("{:?}", self.autostart_state)),
+                    ("autostart_mode", self.autostart_mode.id()),
                     ("autostart_busy", &self.autostart_busy.to_string()),
                     ("backup_busy", &config_backup::state()["busy"].to_string()),
                     ("backup", &config_backup::state().to_string()),

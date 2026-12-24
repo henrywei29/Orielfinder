@@ -985,6 +985,16 @@ Settings_AutostartPolicyOff	정책에 의해 비활성화되어 이 컨트롤로
 Settings_AutostartPolicyOn	정책에 의해 활성화되어 이 컨트롤로 변경할 수 없습니다.
 Settings_AutostartUnavailable	시작 등록을 사용할 수 없습니다.
 Settings_AutostartFailed	시작 등록을 변경하지 못했습니다. 현재 상태를 표시합니다.
+Settings_AutostartModeOff	끔
+Settings_AutostartModeRegistry	일반
+Settings_AutostartModeTask	더 빠르게(예약된 작업)
+Settings_AutostartModeHelp	'일반'은 바탕 화면이 로드된 후 시작합니다. '더 빠르게'는 예약된 작업을 사용하여 로그인 직후 시작합니다.
+Settings_AutostartTaskOff	작업 스케줄러에서 사용 중지되었습니다. 그곳에서 다시 사용하도록 설정하거나 '끔'을 선택하여 삭제하세요.
+Settings_AutostartReason	이유: {0}
+Settings_AutostartShow	시작 후
+Settings_AutostartShowDescription	Windows 로그인 시 자동으로 시작될 때 적용됩니다.
+Settings_AutostartShowTray	트레이에서 대기
+Settings_AutostartShowWindow	창 표시
 Settings_NextCloseStart	기본 창을 닫거나 시작할 때 적용됩니다.
 Settings_BackupLater	이동 가능한 환경 설정과 이름이 있는 작업 영역입니다. 가져온 작업 영역은 병합됩니다.
 Backup_Ready	구성 파일을 내보내거나 가져올 준비가 되었습니다.

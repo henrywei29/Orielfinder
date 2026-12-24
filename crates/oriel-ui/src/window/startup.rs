@@ -611,7 +611,9 @@ fn run_window(
         )
     });
     let restored = spec.rect;
-    let startup = spec.primary && cli.startup;
+    // A login start waits in the tray unless the user asked for the window.
+    let startup =
+        spec.primary && cli.startup && settings.get_bool("StartupShowWindow") != Some(true);
     let (window_style, initial_show) =
         initial_window_style_and_show(startup, restored.is_some_and(|p| p.1));
     let (default_width, default_height) = if spec.tool.is_some() {
@@ -1036,6 +1038,7 @@ fn run_window(
                 error(&diag, &format!("crash dump worker: {e}"));
             }
             hub::start_updater();
+            autostart_hook::follow_moved_program(&shared.store, &shared.log);
         }
         #[cfg(not(feature = "release"))]
         if let Some(kind) = &cli.crash_test {

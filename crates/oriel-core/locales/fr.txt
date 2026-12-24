@@ -1017,6 +1017,16 @@ Settings_AutostartPolicyOff	Désactivé par une stratégie ; ce contrôle ne peu
 Settings_AutostartPolicyOn	Activé par une stratégie ; ce contrôle ne peut pas le modifier.
 Settings_AutostartUnavailable	L’inscription au démarrage est indisponible.
 Settings_AutostartFailed	L’inscription au démarrage n’a pas pu être modifiée. L’état actuel est affiché.
+Settings_AutostartModeOff	Désactivé
+Settings_AutostartModeRegistry	Standard
+Settings_AutostartModeTask	Plus rapide (tâche planifiée)
+Settings_AutostartModeHelp	« Standard » démarre après le chargement du bureau. « Plus rapide » utilise une tâche planifiée exécutée dès l’ouverture de session.
+Settings_AutostartTaskOff	Désactivé dans le Planificateur de tâches. Réactivez la tâche à cet endroit ou choisissez « Désactivé » pour la supprimer.
+Settings_AutostartReason	Raison : {0}
+Settings_AutostartShow	Après le démarrage
+Settings_AutostartShowDescription	S’applique lorsque Windows lance l’application à l’ouverture de session.
+Settings_AutostartShowTray	Rester dans la zone de notification
+Settings_AutostartShowWindow	Afficher la fenêtre
 Settings_NextCloseStart	S’applique à la fermeture et au démarrage d’une fenêtre principale.
 Settings_BackupLater	Préférences portables et espaces de travail nommés. Les espaces importés sont fusionnés.
 Backup_Ready	Prêt à exporter ou importer un fichier de configuration.
