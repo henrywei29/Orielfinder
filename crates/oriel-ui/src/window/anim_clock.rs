@@ -261,7 +261,7 @@ impl App {
     }
 
     /// Dev triggers for the perf runs: `toast`, `open-home`, `home:<i|none>`,
-    /// `button:<i|none>` (command-bar button), `tab:<new|none>`.
+    /// `button:<i|none>` (command-bar button), `disk:<x,y>` (DIP), `tab:<new|none>`.
     #[cfg(not(feature = "release"))]
     fn test_anim_demo(&mut self, arg: &str) {
         let (what, value) = arg.split_once(':').unwrap_or((arg, ""));
@@ -278,6 +278,7 @@ impl App {
             "open-home" => self.tab_request(super::tabs::TabRequest::NewHome),
             "home" => self.with_pane(|p, ctx| p.test_home_hover(ctx, index)),
             "button" => self.test_bar_hover(index),
+            "disk" => self.with_pane(|p, ctx| p.test_disk_hover(ctx, value)),
             "tab" => {
                 self.strip_hover((value == "new").then_some(crate::workspace::tabs::StripHit::New))
             }

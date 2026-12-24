@@ -10,6 +10,7 @@ pub enum Location {
     Folder,
     Home,
     RecycleBin,
+    DiskUsage,
 }
 impl From<SpecialLocation> for Location {
     fn from(value: SpecialLocation) -> Self {
@@ -22,14 +23,14 @@ impl From<SpecialLocation> for Location {
 impl Location {
     pub fn mode(self) -> Option<ViewMode> {
         match self {
-            Self::Folder => None,
+            Self::Folder | Self::DiskUsage => None,
             Self::Home => Some(ViewMode::Home),
             Self::RecycleBin => Some(ViewMode::RecycleBin),
         }
     }
     pub fn address(self) -> Option<&'static str> {
         match self {
-            Self::Folder => None,
+            Self::Folder | Self::DiskUsage => None,
             Self::Home => Some(oriel_core::location::HOME_ADDRESS),
             Self::RecycleBin => Some(oriel_core::location::RECYCLE_BIN_ADDRESS),
         }
@@ -44,6 +45,7 @@ pub enum Action {
     Enter(Location),
     Refresh,
     CardKey(u16),
+    DiskParent,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
@@ -60,6 +62,18 @@ pub fn route_command(location: Location, command: &Command) -> Route {
         // The bin's own filter uses the filter bar (04 § 选择、键盘与过滤).
         Command::ToggleFilterBar if location == Location::RecycleBin => Route::Pass,
         Command::Back if location == Location::Home => Route::Pass,
+        Command::Back | Command::Up if location == Location::DiskUsage => {
+            Route::Special(Action::DiskParent)
+        }
+        Command::QuickLook
+        | Command::FocusSearch
+        | Command::NewMenu
+        | Command::SortMenu
+        | Command::PaneSortMenu
+            if location == Location::DiskUsage =>
+        {
+            Route::Inert
+        }
         Command::Back
         | Command::Forward
         | Command::Up

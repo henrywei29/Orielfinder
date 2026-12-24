@@ -44,6 +44,7 @@ fn apply(p: &mut Fake, task: PaneTask) {
                 p.refreshed += 1;
             }
         }
+        PaneTask::Changed(_) => {}
     }
 }
 fn workspaces(panes: Vec<Fake>) -> Workspaces<Fake> {

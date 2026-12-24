@@ -86,6 +86,20 @@ Help_Selection	Seleção
 Help_Settings	Configurações
 Help_ToggleHidden	Alternar arquivos ocultos
 Home	Início
+Disk_Title	Uso do disco
+Disk_Show	Mostrar uso do disco
+Disk_Allocated	Tamanho em disco
+Disk_Parent	Subir um nível
+Disk_Rescan	Verificar novamente
+Disk_Start	Iniciar verificação
+Disk_Other	Outros ({0})
+Disk_Errors	Pastas inacessíveis: {0}
+Disk_Scanning	Verificando
+Disk_Cancelled	Verificação cancelada · Resultados parciais
+Disk_Failed	Falha na verificação (erro {0})
+Disk_Files	Arquivos: {0}
+Disk_Link	Link
+Disk_Map	Mapa de uso do disco
 HomeSearch	Pesquisar Início
 Host	Host
 Icons	Ícones

@@ -148,6 +148,9 @@ impl Pane<'_> {
         if self.s.location == location {
             return;
         }
+        if location != Location::DiskUsage {
+            self.s.disk = None;
+        }
         self.s.home.from_bin =
             location == Location::Home && self.s.location == Location::RecycleBin;
         self.s.home.message = None;
@@ -176,7 +179,7 @@ impl Pane<'_> {
             if ctx.first_frame {
                 self.reload_home();
             }
-        } else {
+        } else if location == Location::RecycleBin {
             self.enter_bin(ctx);
         }
         let cues = ctx.ui.input.keyboard_cues;
@@ -211,6 +214,8 @@ impl Pane<'_> {
             self.leave_bin(ctx);
         }
         self.s.location = Location::Folder;
+        // Leaving the page stops its scan and frees the results.
+        self.s.disk = None;
         if let Some(mode) = fallback {
             self.s.prefs.mode = mode;
             self.s.views.set_mode(mode);
@@ -389,6 +394,9 @@ impl Pane<'_> {
         }
     }
     pub(crate) fn prepare_special(&mut self, ctx: &mut PaneContext<'_>) -> bool {
+        if self.s.location != Location::RecycleBin {
+            crate::window::uia::disk_changed();
+        }
         if self.s.location == Location::Home {
             let initial = self.s.home_page.recent_generation.is_none() && ctx.store.is_some();
             let local = initial && ctx.store.is_some_and(|s| self.s.home_page.sync_recent(s));
@@ -433,7 +441,7 @@ impl Pane<'_> {
             }
         }
         self.poll_home(ctx);
-        if self.s.location == Location::Home && ctx.first_frame {
+        if self.s.location != Location::RecycleBin && ctx.first_frame {
             self.prepare_shell(ctx);
         }
         if ctx.text.is_none() {
@@ -457,6 +465,10 @@ impl Pane<'_> {
                         Ok(())
                     }
                 })
+                .and_then(|_| match &mut self.s.disk {
+                    Some(disk) => disk.prepare(text, self.s.model.strings),
+                    None => Ok(()),
+                })
                 .and_then(|_| self.s.menu.prepare(text, self.s.model.strings));
             if self.s.location == Location::RecycleBin {
                 self.prepare_filter_bar(text);
@@ -479,7 +491,12 @@ impl Pane<'_> {
                 } else {
                     mode
                 };
+                // The page's root folder was never listed underneath it.
+                let root = self.s.disk.as_ref().map(|d| d.root.clone());
                 self.leave_special_view(ctx, mode, "key");
+                if let Some(root) = root {
+                    self.open_disk_root(ctx, root);
+                }
                 true
             }
             Route::Special(action) => {
@@ -491,8 +508,11 @@ impl Pane<'_> {
     fn special_action(&mut self, ctx: &mut PaneContext<'_>, action: Action) {
         match action {
             Action::Enter(location) => self.enter_special(ctx, location),
+            Action::DiskParent => self.disk_parent(ctx),
             Action::Refresh => {
-                if self.s.location == Location::Home {
+                if self.s.location == Location::DiskUsage {
+                    self.start_disk(ctx);
+                } else if self.s.location == Location::Home {
                     crate::window::favorites::refresh();
                     crate::window::network::refresh(ctx.hwnd);
                     self.reload_home();
@@ -529,6 +549,9 @@ impl Pane<'_> {
         if self.s.location == Location::RecycleBin {
             return self.bin_key(ctx, chord).unwrap_or(false);
         }
+        if self.s.location == Location::DiskUsage {
+            return self.disk_key(ctx, chord);
+        }
         if !chord.ctrl && !chord.alt && matches!(chord.vk, 13 | 32 | 33..=40) {
             self.special_action(ctx, Action::CardKey(chord.vk));
             return true;
@@ -550,8 +573,10 @@ impl Pane<'_> {
     pub(crate) fn home_move(&mut self, ctx: &mut PaneContext<'_>, x: f32, y: f32) {
         let card = self.s.home_page.hit(x, y);
         let now = crate::anim::now_ms();
-        let dirty = self.s.home_page.hover.point(card, now);
-        if dirty && self.s.home_page.recent_hover().is_some() {
+        let button = self.s.home_page.hit_disk(x, y);
+        let dirty =
+            self.s.home_page.hover.point(card, now) | self.s.home_page.hover.point_disk(button);
+        if dirty && (self.s.home_page.recent_hover().is_some() || button.is_some()) {
             self.s.home_page.hover.tip_pending = true;
             platform::set_timer(ctx.hwnd, super::TIMER_TOOLTIP, 500);
         }
@@ -565,6 +590,7 @@ impl Pane<'_> {
         }
         let now = crate::anim::now_ms();
         self.s.home_page.hover.press(card, now);
+        self.s.home_page.hover.disk_pressed = self.s.home_page.hit_disk(x, y);
         self.s.home_page.focus = card;
         self.sync_home_timer(ctx);
         ctx.changed(true);
@@ -580,11 +606,23 @@ impl Pane<'_> {
         }
         let card = self.s.home_page.hit(x, y);
         let now = crate::anim::now_ms();
-        if let Some(i) = self.s.home_page.hover.release(card, now) {
+        let button = self.s.home_page.hover.disk_pressed.take();
+        let released = self.s.home_page.hover.release(card, now);
+        if button.is_some() {
+            // A press on the button never opens the drive, even when released elsewhere.
+            if button == self.s.home_page.hit_disk(x, y) {
+                self.open_home_disk(button);
+            }
+        } else if let Some(i) = released {
             self.open_home_card(ctx, i);
         }
         self.sync_home_timer(ctx);
         ctx.changed(true);
+    }
+    pub(crate) fn open_home_disk(&mut self, card: Option<usize>) {
+        if let Some(card) = card.and_then(|i| self.s.home_page.cards.get(i)) {
+            self.open_disk_tab(card.path.clone());
+        }
     }
     /// Dev (M9.13 perf): hover card `index` (or none) as a pointer move would.
     #[cfg(not(feature = "release"))]

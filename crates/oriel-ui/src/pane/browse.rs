@@ -576,6 +576,8 @@ impl Pane<'_> {
                 let step = bench.step_dip();
                 if self.s.location == special::Location::RecycleBin {
                     self.s.recycle.bench_scroll(step);
+                } else if let Some(disk) = &mut self.s.disk {
+                    disk.bench_scroll(step);
                 } else {
                     let model = &self.s.model;
                     self.s.views.active_mut().bench_scroll(model, step);
@@ -618,6 +620,9 @@ impl Pane<'_> {
                 ctx.changed(dirty);
             } else if self.s.location == special::Location::RecycleBin && !horizontal {
                 self.bin_wheel(ctx, delta);
+            } else if let Some(disk) = self.s.disk.as_mut().filter(|_| !horizontal) {
+                disk.wheel(delta, platform::wheel_lines());
+                ctx.changed(true);
             }
             return;
         }

@@ -151,6 +151,9 @@ fn selection(p: &PaneState, column: u32) -> &Selection {
     if let Some(m) = model::folder_model(p, column) {
         return &m.selection;
     }
+    if let Some(d) = &p.disk {
+        return &d.selection;
+    }
     match model::kind(p) {
         ViewKind::Home => &p.home_page.selection,
         ViewKind::Recycle => &p.recycle.selection,
@@ -200,6 +203,7 @@ fn cheap_key(p: &PaneState, column: u32) -> (Key, &Path) {
     let special = match view {
         ViewKind::Home => p.home_page.uia_generation,
         ViewKind::Recycle => p.recycle.uia_generation,
+        ViewKind::Disk => p.disk.as_ref().map_or(0, |d| d.revision),
         ViewKind::Log => p.log_page.uia_generation,
         _ => p.model.uia_generation,
     };
@@ -212,6 +216,10 @@ fn cheap_key(p: &PaneState, column: u32) -> (Key, &Path) {
         ViewKind::Home => page(p.home_page.rect, p.home_page.scroll),
         ViewKind::Recycle => {
             let range = p.recycle.visible_rows();
+            Realized::Rows(range.start, range.end)
+        }
+        ViewKind::Disk => {
+            let range = p.disk.as_ref().map(|d| d.visible()).unwrap_or_default();
             Realized::Rows(range.start, range.end)
         }
         ViewKind::Log => page(p.log_page.rect, p.log_page.scroll),

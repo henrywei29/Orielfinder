@@ -1215,6 +1215,10 @@ unsafe extern "system" fn dispatch_window_message(
             with_app(|a| a.with_wake(wp, |p, ctx| p.poll_home(ctx)));
             return LRESULT(0);
         }
+        crate::pane::disk_view::WM_DISK_USAGE => {
+            with_app(|a| a.with_wake(wp, |p, ctx| p.poll_disk(ctx)));
+            return LRESULT(0);
+        }
         crate::pane::recycle_view::WM_RECYCLE => {
             with_app(|a| a.with_wake(wp, |p, ctx| p.poll_recycle(ctx)));
             return LRESULT(0);

@@ -173,6 +173,21 @@ pub(crate) fn scan(
     cancel: &CancellationToken,
     mut visit: impl FnMut(&[u16], &WIN32_FIND_DATAW),
 ) -> Result<bool, FsError> {
+    scan_all(path, cancel, |name, data| {
+        if !should_hide(data.dwFileAttributes, show_hidden)
+            && (data.dwFileAttributes & 0x10 != 0 || !crate::remote::is_part(name))
+        {
+            visit(name, data);
+        }
+    })
+}
+
+/// Unfiltered directory entries, including hidden and in-progress downloads.
+pub(crate) fn scan_all(
+    path: &Path,
+    cancel: &CancellationToken,
+    mut visit: impl FnMut(&[u16], &WIN32_FIND_DATAW),
+) -> Result<bool, FsError> {
     if cancel.is_cancelled() {
         return Ok(false);
     }
@@ -209,11 +224,7 @@ pub(crate) fn scan(
                     .position(|&c| c == 0)
                     .unwrap_or(data.cFileName.len());
                 let name = &data.cFileName[..length];
-                if name != [46]
-                    && name != [46, 46]
-                    && !should_hide(data.dwFileAttributes, show_hidden)
-                    && (data.dwFileAttributes & 0x10 != 0 || !crate::remote::is_part(name))
-                {
+                if name != [46] && name != [46, 46] {
                     visit(name, &data);
                 }
                 // SAFETY: live find handle and writable output retained for the entire loop.

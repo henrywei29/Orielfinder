@@ -213,7 +213,12 @@ impl AddressBar {
         };
         let packed = crate::window::appearance_assets::has_icon_pack();
         if path_changed {
-            self.segments = if let Some(mode) = location.mode() {
+            self.segments = if location == Location::DiskUsage {
+                vec![Segment {
+                    label: strings.t(oriel_core::catalogue::Key::Disk_Title).into(),
+                    path: PathBuf::new(),
+                }]
+            } else if let Some(mode) = location.mode() {
                 vec![Segment {
                     label: strings.view_name(mode).into(),
                     path: PathBuf::new(),
@@ -229,6 +234,7 @@ impl AddressBar {
                 let glyph = match location {
                     Location::Home => Some(0xe80f),
                     Location::RecycleBin => Some(0xe74d),
+                    Location::DiskUsage => Some(0xeb05),
                     Location::Folder if crate::window::cloud::is_root(&segment.path) => {
                         Some(0xe753)
                     }

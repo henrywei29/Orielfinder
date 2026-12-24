@@ -705,6 +705,9 @@ impl Pane<'_> {
             }
             return;
         }
+        if self.s.location != special::Location::Folder {
+            return;
+        }
         let Some(listing) = self.s.model.listing.clone() else {
             // An error or password page has no rows of its own, but the parent
             // columns stay on screen and gave their icons to the new column.
@@ -851,6 +854,15 @@ impl Pane<'_> {
     pub(crate) fn status_info(&self) -> Info {
         if self.s.location == special::Location::RecycleBin {
             return self.bin_status();
+        }
+        if let Some(disk) = &self.s.disk {
+            let strings = self.s.model.strings;
+            return Info {
+                message: Some(disk.status(strings)),
+                notice: true,
+                view: Some(strings.t(oriel_core::catalogue::Key::Disk_Title)),
+                ..Default::default()
+            };
         }
         if let Some(mode) = self.s.location.mode() {
             return Info {

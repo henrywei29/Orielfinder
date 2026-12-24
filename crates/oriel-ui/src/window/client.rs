@@ -170,7 +170,9 @@ pub(super) fn miller_cursor(hwnd: HWND, lp: LPARAM) -> bool {
             crate::pane::special::Location::RecycleBin => {
                 pane.recycle.over_divider(x / scale, y / scale)
             }
-            crate::pane::special::Location::Home => false,
+            crate::pane::special::Location::Home | crate::pane::special::Location::DiskUsage => {
+                false
+            }
             crate::pane::special::Location::Folder => match pane.views.mode {
                 Details => pane.views.details.resize_cursor(x, y),
                 MillerColumns => pane.views.miller.grip_at([x, y]).is_some(),

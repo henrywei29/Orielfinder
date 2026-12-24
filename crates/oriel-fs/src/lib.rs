@@ -6,6 +6,7 @@ pub mod archive;
 mod cache;
 pub mod cloud;
 mod diff;
+pub mod disk_usage;
 mod entry;
 mod enumerate;
 mod error;

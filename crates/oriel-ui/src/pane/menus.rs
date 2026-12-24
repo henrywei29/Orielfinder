@@ -51,6 +51,11 @@ pub(crate) enum Origin {
         folder: Option<PathBuf>,
     },
     Bin,
+    /// One item of the disk usage page: its folder and the captured row.
+    Disk {
+        folder: PathBuf,
+        row: Box<oriel_fs::disk_usage::Row>,
+    },
 }
 /// An app menu for the window layer to show (client px anchor).
 pub(crate) struct Popup {
@@ -220,7 +225,7 @@ impl Pane<'_> {
     fn menu_icon_px(ctx: &PaneContext<'_>) -> u32 {
         (16.0 * Self::scale(ctx)).round() as u32
     }
-    fn popup(
+    pub(crate) fn popup(
         &self,
         nodes: Vec<Node>,
         point: [i32; 2],
@@ -411,6 +416,11 @@ impl Pane<'_> {
             special::Location::RecycleBin => self
                 .bin_menu_at(ctx, Some((x, y)), at, false)
                 .map_or(RightUp::Handled, RightUp::Menu),
+            special::Location::DiskUsage => {
+                let scale = Self::scale(ctx);
+                self.disk_menu(ctx, Some([x / scale, y / scale]), at)
+                    .map_or(RightUp::Handled, RightUp::Menu)
+            }
             special::Location::Folder => {
                 let Some(origin) = self.folder_origin(ctx, Some((x, y))) else {
                     return RightUp::Handled;
@@ -479,6 +489,7 @@ impl Pane<'_> {
                 self.home_card_popup(card, at, true)
             }
             special::Location::RecycleBin => self.bin_menu_at(ctx, None, centre, true),
+            special::Location::DiskUsage => self.disk_menu(ctx, None, centre),
             special::Location::Folder => {
                 let origin = self.folder_origin(ctx, None)?;
                 let at = self.keyboard_point(&origin).unwrap_or(centre);
@@ -639,7 +650,15 @@ impl Pane<'_> {
                     None => cm::ShellNewState::Loading,
                 },
             };
-            (cm::blank_menu(strings, &info), "blank")
+            let nodes = cm::blank_menu(strings, &info);
+            let here = matches!(&origin, Origin::Folder { folder, .. }
+                if !self.s.search.active() && super::disk_view::local(folder));
+            let nodes = if here {
+                cm::with_disk_usage(nodes, strings)
+            } else {
+                nodes
+            };
+            (nodes, "blank")
         } else {
             let (_, path, dir) = clicked.clone()?;
             let info = cm::ItemInfo {
@@ -655,6 +674,7 @@ impl Pane<'_> {
                 paste,
                 tag: None,
             };
+            let disk = dir && items.len() == 1 && super::disk_view::local(&path);
             let pinned =
                 (dir && path.is_absolute()).then(|| crate::window::favorites::contains(&path));
             let nodes = if ctx.first_frame
@@ -662,8 +682,10 @@ impl Pane<'_> {
                 && oriel_core::tags::path_key(&path).is_some()
                 && crate::window::tags::running()
             {
-                probe = Some((info, path, pinned));
+                probe = Some((info, path, pinned, disk));
                 Vec::new()
+            } else if disk {
+                cm::with_disk_usage(info.menu(strings, pinned), strings)
             } else {
                 info.menu(strings, pinned)
             };
@@ -687,14 +709,19 @@ impl Pane<'_> {
         let copilot = ctx.settings.get_bool("ShowCopilotMenu").unwrap_or(false);
         let nodes = cm::with_copilot(nodes, copilot, strings);
         let mut popup = self.popup(nodes, at, origin, kind, keyboard);
-        if let Some((mut info, path, pinned)) = probe {
+        if let Some((mut info, path, pinned, disk)) = probe {
             crate::window::tags::request_menu(
                 ctx.hwnd,
                 self.s.id,
                 self.s.model.listing_generation,
                 move |s| {
                     info.tag = oriel_core::tags::is_taggable(&path).then(|| s.get_tag(&path));
-                    popup.nodes.extend(info.menu(strings, pinned));
+                    let nodes = info.menu(strings, pinned);
+                    popup.nodes.extend(if disk {
+                        cm::with_disk_usage(nodes, strings)
+                    } else {
+                        nodes
+                    });
                     popup
                 },
             );
@@ -751,11 +778,12 @@ impl Pane<'_> {
             ),
             None if card.section() == home_page::SectionKind::Recent => self.popup(
                 if card.is_dir() {
-                    cm::recent_menu(
+                    let nodes = cm::recent_menu(
                         self.s.model.strings,
                         crate::window::favorites::contains(&path),
                         keyboard,
-                    )
+                    );
+                    self.disk_nodes(nodes, &path)
                 } else {
                     cm::recent_file_menu(self.s.model.strings, keyboard)
                 },
@@ -774,12 +802,13 @@ impl Pane<'_> {
         keyboard: bool,
         child: bool,
     ) -> Popup {
+        let nodes = cm::favorite_menu(
+            self.s.model.strings,
+            !child || crate::window::favorites::contains(&path),
+            child,
+        );
         self.popup(
-            cm::favorite_menu(
-                self.s.model.strings,
-                !child || crate::window::favorites::contains(&path),
-                child,
-            ),
+            self.disk_nodes(nodes, &path),
             at,
             Origin::Favorite { path },
             "favorite",
@@ -795,6 +824,13 @@ impl Pane<'_> {
     ) -> Popup {
         self.drive_popup_for(drive, drive.root.clone(), at, cloud, false)
     }
+    fn disk_nodes(&self, nodes: Vec<Node>, path: &Path) -> Vec<Node> {
+        if super::disk_view::local(path) {
+            cm::with_disk_usage(nodes, self.s.model.strings)
+        } else {
+            nodes
+        }
+    }
     fn drive_popup_for(
         &self,
         drive: &DriveInfo,
@@ -807,8 +843,13 @@ impl Pane<'_> {
         let capacity = (drive.kind != DriveKind::Other && drive.total.unwrap_or(0) > 0)
             .then(|| home_page::size_text(drive, strings))
             .flatten();
+        let nodes = cm::drive_menu(strings, drive.kind, cloud, capacity);
         self.popup(
-            cm::drive_menu(strings, drive.kind, cloud, capacity),
+            if drive.kind == DriveKind::Network {
+                nodes
+            } else {
+                self.disk_nodes(nodes, &path)
+            },
             at,
             Origin::Drive {
                 path,
@@ -864,7 +905,25 @@ impl Pane<'_> {
             "context_menu_command",
             &[("cmd", &format!("{cmd:?}"))],
         );
+        if cmd == Cmd::DiskUsage {
+            let path = match origin {
+                Origin::Folder {
+                    blank: true,
+                    folder,
+                    ..
+                } => Some(folder),
+                Origin::Folder { clicked, .. } => clicked.map(|(_, path, _)| path),
+                Origin::Drive { path, .. } | Origin::Favorite { path } => Some(path),
+                Origin::Recent(path) => path,
+                Origin::Toolbar { .. } | Origin::Bin | Origin::Disk { .. } => None,
+            };
+            if let Some(path) = path {
+                self.open_disk_tab(path);
+            }
+            return;
+        }
         match origin {
+            Origin::Disk { folder, row } => self.disk_run(ctx, folder, *row, cmd, false),
             Origin::Bin => {
                 if let Cmd::Bin(action) = cmd {
                     self.bin_action(ctx, action);
@@ -1046,7 +1105,7 @@ impl Pane<'_> {
         }
     }
     /// Commands on a single place (favorite cards; shared with drives).
-    fn place_command(&mut self, ctx: &mut PaneContext<'_>, path: &Path, cmd: Cmd) {
+    pub(crate) fn place_command(&mut self, ctx: &mut PaneContext<'_>, path: &Path, cmd: Cmd) {
         match cmd {
             Cmd::Favorite(pin) => crate::window::favorites::edit(path.to_path_buf(), pin),
             Cmd::OpenInNewTab => self.open_path_tab(path.to_path_buf()),

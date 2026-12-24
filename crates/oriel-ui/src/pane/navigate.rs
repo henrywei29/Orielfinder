@@ -984,7 +984,12 @@ impl Pane<'_> {
         if self.s.location != special::Location::Folder {
             let back = self.s.location == special::Location::Home
                 && (self.s.home.from_bin || !self.s.navigation.entries().is_empty());
-            ctx.ui.set_navigation(back, false, false, true);
+            let up = self
+                .s
+                .disk
+                .as_ref()
+                .is_some_and(|d| d.view.as_ref().is_some_and(|v| v.parent.is_some()));
+            ctx.ui.set_navigation(back || up, false, up, true);
             return;
         }
         ctx.ui.set_navigation(

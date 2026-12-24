@@ -79,6 +79,8 @@ fn recent_columns(width: f32, m: Metrics) -> [f32; 3] {
 struct Texts {
     sections: Vec<TextLayout>,
     cards: Vec<CardText>,
+    /// Glyph of the drive cards' "show disk usage" button.
+    disk: Option<TextLayout>,
 }
 pub struct HomePage {
     pub(crate) uia_generation: u64,
@@ -520,6 +522,23 @@ impl HomePage {
             .iter()
             .position(|c| contains(c.rect, x, y + self.scroll))
     }
+    /// The "show disk usage" button of a local drive card (screen DIPs).
+    pub(crate) fn disk_rect(&self, index: usize) -> Option<[f32; 4]> {
+        let card = self.cards.get(index)?;
+        let drive = card.drive.as_ref()?;
+        if card.section != SectionKind::Devices
+            || !matches!(drive.kind, DriveKind::Fixed | DriveKind::Removable)
+            || !super::disk_view::local(&card.path)
+        {
+            return None;
+        }
+        let [_, t, r, _] = self.screen_rect(index);
+        Some([r - 34., t + 6., r - 8., t + 32.])
+    }
+    pub(crate) fn hit_disk(&self, x: f32, y: f32) -> Option<usize> {
+        self.hit(x, y)
+            .filter(|&i| self.disk_rect(i).is_some_and(|r| contains(r, x, y)))
+    }
     pub fn wheel(&mut self, delta: i16, lines: u32) -> bool {
         let before = self.scroll;
         let distance = if lines == u32::MAX {
@@ -761,7 +780,15 @@ impl HomePage {
                 )?,
             });
         }
-        self.texts = Some(Texts { sections, cards });
+        let disk = (0..self.cards.len())
+            .any(|i| self.disk_rect(i).is_some())
+            .then(|| make("\u{eb05}", 26., 26., TextStyle::Icon, 14.))
+            .transpose()?;
+        self.texts = Some(Texts {
+            sections,
+            cards,
+            disk,
+        });
         Ok(())
     }
     pub(super) fn recent_hover(&self) -> Option<&Card> {
@@ -770,6 +797,13 @@ impl HomePage {
             .filter(|c| c.section == SectionKind::Recent && self.hover.pressed.is_none())
     }
     pub(super) fn draw_recent_tip(&self, frame: &Frame<'_>, client: [f32; 2]) {
+        if let (Some(r), Some(text)) = (
+            self.hover.disk.and_then(|i| self.disk_rect(i)),
+            &self.hover.path_tip,
+        ) {
+            crate::window::tooltip::draw(frame, text, r, client, false);
+            return;
+        }
         if let (Some(card), Some(text)) = (self.recent_hover(), &self.hover.path_tip) {
             crate::window::tooltip::draw(
                 frame,
@@ -953,6 +987,18 @@ impl HomePage {
                 theme::palette().text_primary.rgb,
                 1.,
             );
+            if let (Some(button), Some(glyph)) = (self.disk_rect(i), &texts.disk) {
+                let hot = self.hover.disk == Some(i);
+                if hot {
+                    frame.rounded_fill(button, 5., theme::palette().bg_active);
+                }
+                let ink = if hot {
+                    theme::palette().text_primary.rgb
+                } else {
+                    theme::palette().text_secondary.rgb
+                };
+                frame.text_layout(glyph, button, ink, 1.);
+            }
             if let Some(percent) = usage(d, c.section) {
                 frame.rounded_fill(
                     [x + 56., y + 36., r[2] - 16., y + 40.],
@@ -1017,6 +1063,9 @@ pub struct Hover {
     pub pressed: Option<usize>,
     pub(super) path_tip: Option<TextLayout>,
     pub(super) tip_pending: bool,
+    /// The drive card whose "disk usage" button is under the pointer / pressed.
+    pub(super) disk: Option<usize>,
+    pub(super) disk_pressed: Option<usize>,
     /// Cards with a visible or fading shadow, opacity 0..=1 (pressed 0.55).
     shadows: Vec<(usize, crate::anim::Scalar)>,
     /// Time of the last `tick`: what `draw` shows.
@@ -1105,6 +1154,15 @@ impl Hover {
             self.toward(i, value, now);
         }
         true
+    }
+    pub(super) fn point_disk(&mut self, card: Option<usize>) -> bool {
+        let changed = self.disk != card;
+        if changed {
+            self.disk = card;
+            self.path_tip = None;
+            self.tip_pending = false;
+        }
+        changed
     }
     pub fn press(&mut self, card: Option<usize>, now: f64) {
         self.tick(now);

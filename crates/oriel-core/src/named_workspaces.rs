@@ -91,6 +91,7 @@ fn parse_stored_tab(value: &Value) -> Option<TabRecord> {
         Some(Value::String(s)) if s == "folder" => TabKind::Folder,
         Some(Value::String(s)) if s == "home" => TabKind::Home,
         Some(Value::String(s)) if s == "bin" => TabKind::Bin,
+        Some(Value::String(s)) if s == "disk" => TabKind::Disk,
         None | Some(Value::Null) if path.is_some_and(|s| !s.trim().is_empty()) => TabKind::Folder,
         None | Some(Value::Null) => TabKind::Home,
         _ => return None,
@@ -108,7 +109,7 @@ fn parse_stored_tab(value: &Value) -> Option<TabRecord> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .into(),
-        path: if kind == TabKind::Folder {
+        path: if matches!(kind, TabKind::Folder | TabKind::Disk) {
             Some(path?.into())
         } else {
             None

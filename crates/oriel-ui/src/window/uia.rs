@@ -293,6 +293,9 @@ pub(crate) fn progress_changed() {
 pub(crate) fn dialogs_changed() {
     chrome::invalidate_surface(chrome::Surface::Dialog);
 }
+pub(crate) fn disk_changed() {
+    chrome::invalidate_surface(chrome::Surface::DiskUsage);
+}
 pub(crate) fn search_changed() {
     chrome::invalidate_surface(chrome::Surface::Search);
 }

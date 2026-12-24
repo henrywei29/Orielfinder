@@ -372,6 +372,7 @@ impl App {
             let inert = match self.preview_surface(id) {
                 Surface::Home => "home",
                 Surface::Bin => "recycle_bin",
+                Surface::Disk => "disk",
                 Surface::Log => "log",
                 Surface::Settings => "settings",
                 Surface::Multi => "multi",

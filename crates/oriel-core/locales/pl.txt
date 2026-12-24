@@ -86,6 +86,20 @@ Help_Selection	Zaznaczanie
 Help_Settings	Ustawienia
 Help_ToggleHidden	Przełącz widoczność ukrytych plików
 Home	Strona główna
+Disk_Title	Użycie dysku
+Disk_Show	Pokaż użycie dysku
+Disk_Allocated	Rozmiar na dysku
+Disk_Parent	Poziom wyżej
+Disk_Rescan	Skanuj ponownie
+Disk_Start	Rozpocznij skanowanie
+Disk_Other	Pozostałe ({0})
+Disk_Errors	Niedostępne foldery: {0}
+Disk_Scanning	Skanowanie
+Disk_Cancelled	Anulowano · Wyniki częściowe
+Disk_Failed	Skanowanie nie powiodło się (błąd {0})
+Disk_Files	Pliki: {0}
+Disk_Link	Łącze
+Disk_Map	Mapa użycia dysku
 HomeSearch	Przeszukaj stronę główną
 Host	Host
 Icons	Ikony

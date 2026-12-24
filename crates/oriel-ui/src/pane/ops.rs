@@ -1024,6 +1024,13 @@ impl Pane<'_> {
                 .iter()
                 .filter_map(|p| oriel_ops::remote::parent(p)),
         );
+        if !outcome.affected_paths.is_empty() {
+            self.w
+                .outbox
+                .push(crate::workspace::route::PaneTask::Changed(
+                    outcome.affected_paths.clone(),
+                ));
+        }
         // Every pane of the window showing a touched folder refreshes (routed).
         self.w
             .outbox

@@ -86,6 +86,20 @@ Help_Selection	Selection
 Help_Settings	Settings
 Help_ToggleHidden	Toggle hidden files
 Home	Home
+Disk_Title	Disk usage
+Disk_Show	Show disk usage
+Disk_Allocated	Size on disk
+Disk_Parent	Up one level
+Disk_Rescan	Rescan
+Disk_Start	Start scan
+Disk_Other	Other ({0})
+Disk_Errors	Inaccessible folders: {0}
+Disk_Scanning	Scanning
+Disk_Cancelled	Cancelled · Partial results
+Disk_Failed	Scan failed (error {0})
+Disk_Files	Files: {0}
+Disk_Link	Link
+Disk_Map	Disk usage treemap
 HomeSearch	Search Home
 Host	Host
 Icons	Icons

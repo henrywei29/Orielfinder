@@ -322,6 +322,7 @@ pub(super) fn parse_workspaces(values: &[Value]) -> Result<Vec<NamedWorkspace>, 
                         Some("folder") => TabKind::Folder,
                         Some("home") => TabKind::Home,
                         Some("bin") => TabKind::Bin,
+                        Some("disk") => TabKind::Disk,
                         None if !tab.as_object().is_some_and(|o| o.contains_key("kind")) => {
                             match view {
                                 ViewMode::Home => TabKind::Home,
@@ -334,7 +335,7 @@ pub(super) fn parse_workspaces(values: &[Value]) -> Result<Vec<NamedWorkspace>, 
                     Ok(TabRecord {
                         id: id.into(),
                         header: header.into(),
-                        path: (kind == TabKind::Folder).then(|| path.into()),
+                        path: matches!(kind, TabKind::Folder | TabKind::Disk).then(|| path.into()),
                         view,
                         icon_size,
                         kind,

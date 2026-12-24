@@ -12,6 +12,7 @@ pub(super) enum ViewKind {
     Miller,
     Home,
     Recycle,
+    Disk,
     Log,
 }
 
@@ -60,9 +61,10 @@ pub(in crate::window) enum Surface {
     Onboarding,
     QuickLook,
     ArchivePassword,
+    DiskUsage,
 }
 impl Surface {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Tabs,
         Self::CommandBar,
         Self::AddressBar,
@@ -82,6 +84,7 @@ impl Surface {
         Self::Onboarding,
         Self::QuickLook,
         Self::ArchivePassword,
+        Self::DiskUsage,
     ];
 }
 

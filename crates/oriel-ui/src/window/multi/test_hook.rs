@@ -523,7 +523,7 @@ fn blank_content_point(index: &str) -> Option<POINT> {
                         .home_page
                         .hit(x as f32 / scale, y as f32 / scale)
                         .is_none(),
-                    Location::RecycleBin => false,
+                    Location::RecycleBin | Location::DiskUsage => false,
                 }
         };
         [r.bottom - 18, c.y, r.top + 38].into_iter().find_map(|y| {

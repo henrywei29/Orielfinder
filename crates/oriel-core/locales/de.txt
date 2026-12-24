@@ -86,6 +86,20 @@ Help_Selection	Auswahl
 Help_Settings	Einstellungen
 Help_ToggleHidden	Versteckte Dateien umschalten
 Home	Start
+Disk_Title	Speicherbelegung
+Disk_Show	Speicherbelegung anzeigen
+Disk_Allocated	Größe auf Datenträger
+Disk_Parent	Eine Ebene höher
+Disk_Rescan	Erneut scannen
+Disk_Start	Scan starten
+Disk_Other	Sonstige ({0})
+Disk_Errors	Nicht zugängliche Ordner: {0}
+Disk_Scanning	Scan läuft
+Disk_Cancelled	Abgebrochen · Unvollständige Ergebnisse
+Disk_Failed	Scan fehlgeschlagen (Fehler {0})
+Disk_Files	Dateien: {0}
+Disk_Link	Verknüpfung
+Disk_Map	Flächendiagramm der Speicherbelegung
 HomeSearch	Start durchsuchen
 Host	Host
 Icons	Symbole

@@ -198,6 +198,7 @@ pub enum Surface {
     List,
     Icon,
     Bin,
+    Disk,
     Home,
     Log,
     Settings,
@@ -228,7 +229,12 @@ pub fn visibility(
 ) -> Visibility {
     use Visibility::*;
     match surface {
-        Surface::Bin | Surface::Home | Surface::Log | Surface::Settings | Surface::Multi => Inert,
+        Surface::Disk
+        | Surface::Bin
+        | Surface::Home
+        | Surface::Log
+        | Surface::Settings
+        | Surface::Multi => Inert,
         _ if !enabled => Collapsed,
         Surface::Miller if selected != Selection::File => Collapsed,
         _ => match selected {

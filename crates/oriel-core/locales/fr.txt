@@ -86,6 +86,20 @@ Help_Selection	Sélection
 Help_Settings	Paramètres
 Help_ToggleHidden	Basculer les fichiers cachés
 Home	Accueil
+Disk_Title	Utilisation du disque
+Disk_Show	Afficher l’utilisation du disque
+Disk_Allocated	Taille sur le disque
+Disk_Parent	Niveau supérieur
+Disk_Rescan	Relancer l’analyse
+Disk_Start	Démarrer l’analyse
+Disk_Other	Autres ({0})
+Disk_Errors	Dossiers inaccessibles : {0}
+Disk_Scanning	Analyse en cours
+Disk_Cancelled	Analyse annulée · Résultats partiels
+Disk_Failed	Échec de l’analyse (erreur {0})
+Disk_Files	Fichiers : {0}
+Disk_Link	Lien
+Disk_Map	Carte de l’utilisation du disque
 HomeSearch	Rechercher dans Accueil
 Host	Hôte
 Icons	Icônes

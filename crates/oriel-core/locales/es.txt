@@ -86,6 +86,20 @@ Help_Selection	Selección
 Help_Settings	Configuración
 Help_ToggleHidden	Alternar archivos ocultos
 Home	Inicio
+Disk_Title	Uso del disco
+Disk_Show	Mostrar uso del disco
+Disk_Allocated	Tamaño en disco
+Disk_Parent	Subir un nivel
+Disk_Rescan	Volver a analizar
+Disk_Start	Iniciar análisis
+Disk_Other	Otros ({0})
+Disk_Errors	Carpetas inaccesibles: {0}
+Disk_Scanning	Analizando
+Disk_Cancelled	Análisis cancelado · Resultados parciales
+Disk_Failed	Error de análisis ({0})
+Disk_Files	Archivos: {0}
+Disk_Link	Enlace
+Disk_Map	Mapa de uso del disco
 HomeSearch	Buscar en Inicio
 Host	Host
 Icons	Iconos

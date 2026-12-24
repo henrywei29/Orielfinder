@@ -52,6 +52,7 @@ pub(super) fn kind(pane: &PaneState) -> ViewKind {
     match pane.location {
         Location::Home => ViewKind::Home,
         Location::RecycleBin => ViewKind::Recycle,
+        Location::DiskUsage => ViewKind::Disk,
         Location::Folder => match pane.views.mode {
             ViewMode::Details => ViewKind::Details,
             ViewMode::MillerColumns => ViewKind::Miller,
@@ -73,6 +74,7 @@ pub(super) fn container(pane: &PaneState, column: u32) -> Node {
     let revision = match view {
         ViewKind::Home => pane.home_page.uia_generation,
         ViewKind::Recycle => pane.recycle.uia_generation,
+        ViewKind::Disk => disk(pane).map_or(0, |d| d.revision),
         ViewKind::Log => pane.log_page.uia_generation,
         _ => pane.model.uia_generation,
     };
@@ -141,6 +143,9 @@ pub(super) fn folder_model(pane: &PaneState, column: u32) -> Option<&FolderModel
     } else {
         None
     }
+}
+fn disk(p: &PaneState) -> Option<&crate::pane::disk_view::DiskView> {
+    p.disk.as_deref()
 }
 fn scope(app: &App, id: Node) -> Result<&PaneState> {
     let pane = app
@@ -215,6 +220,7 @@ fn pane_name(p: &PaneState) -> String {
     let key = match kind(p) {
         ViewKind::Home => Some(Key::Home),
         ViewKind::Recycle => Some(Key::Settings_RecycleBin),
+        ViewKind::Disk => Some(Key::Disk_Title),
         ViewKind::Log => Some(Key::Tooltip_Log),
         _ => None,
     };
@@ -232,6 +238,7 @@ fn body(p: &PaneState, column: u32) -> ([f32; 4], f32) {
     match kind(p) {
         ViewKind::Home => (p.home_page.rect, 1.0),
         ViewKind::Recycle => (p.recycle.rect, 1.0),
+        ViewKind::Disk => (disk(p).map(|d| d.page.layout.list).unwrap_or_default(), 1.0),
         ViewKind::Log => (p.log_page.list_rect(), 1.0),
         ViewKind::Miller => (
             p.views
@@ -244,7 +251,10 @@ fn body(p: &PaneState, column: u32) -> ([f32; 4], f32) {
     }
 }
 fn is_special(view: ViewKind) -> bool {
-    matches!(view, ViewKind::Home | ViewKind::Recycle | ViewKind::Log)
+    matches!(
+        view,
+        ViewKind::Home | ViewKind::Recycle | ViewKind::Disk | ViewKind::Log
+    )
 }
 
 pub(super) fn data(app: &mut App, id: Node) -> Result<Data> {
@@ -576,6 +586,23 @@ fn special_data(
                 position as i32,
             )
         }
+        ViewKind::Disk => {
+            let d = disk(p).ok_or_else(|| Error::from_hresult(UNAVAILABLE))?;
+            let position = d
+                .position(key)
+                .ok_or_else(|| Error::from_hresult(UNAVAILABLE))?;
+            (
+                crate::pane::disk_page::description(
+                    &d.rows()[position],
+                    p.model.strings,
+                    d.request.metric,
+                ),
+                d.page.layout.row_rect(position, d.offset),
+                d.selected == Some(position),
+                d.selected == Some(position),
+                position as i32,
+            )
+        }
         ViewKind::Log => {
             let position = p
                 .log_page
@@ -627,6 +654,9 @@ pub(super) fn all_keys(p: &PaneState, column: u32) -> Vec<u32> {
     match kind(p) {
         ViewKind::Home => (0..p.home_page.cards.len() as u32).collect(),
         ViewKind::Recycle => p.recycle.view.clone(),
+        ViewKind::Disk => disk(p)
+            .map(|d| d.rows().iter().map(|r| r.id.raw()).collect())
+            .unwrap_or_default(),
         ViewKind::Log => p.log_page.rows.iter().map(|r| r.entry as u32).collect(),
         _ => folder_model(p, column)
             .map(|m| m.indices.clone())
@@ -640,6 +670,7 @@ pub(super) fn realized(p: &PaneState, column: u32) -> Vec<u32> {
             p.views.active().visible_range(&p.model)
         }
         ViewKind::Recycle => p.recycle.visible_rows(),
+        ViewKind::Disk => disk(p).map(|d| d.visible()).unwrap_or_default(),
         ViewKind::Home => {
             return p
                 .home_page
@@ -680,6 +711,12 @@ pub(super) fn realized(p: &PaneState, column: u32) -> Vec<u32> {
             .get(start..end.min(p.recycle.view.len()))
             .unwrap_or_default()
             .to_vec(),
+        ViewKind::Disk => disk(p)
+            .and_then(|d| d.rows().get(start..end.min(d.rows().len())))
+            .unwrap_or_default()
+            .iter()
+            .map(|r| r.id.raw())
+            .collect(),
         _ => folder_model(p, column)
             .and_then(|m| m.indices.get(start..end.min(m.indices.len())))
             .unwrap_or_default()
@@ -802,6 +839,7 @@ pub(super) fn focus(app: &mut App) -> Result<Option<Node>> {
     let key = match kind(p) {
         ViewKind::Home => p.home_page.focus.map(|i| i as u32),
         ViewKind::Recycle => p.recycle.selection.focus,
+        ViewKind::Disk => disk(p).and_then(|d| d.selection.focus),
         ViewKind::Log => match p.log_page.focus {
             Some(crate::pane::log_page::Focus::Entry(i)) => {
                 p.log_page.rows.get(i).map(|r| r.entry as u32)
@@ -859,6 +897,9 @@ pub(super) fn selection(app: &mut App, id: Node) -> Result<Vec<Node>> {
     let keys: Vec<u32> = match kind(p) {
         ViewKind::Home => p.home_page.selection.selected.iter().copied().collect(),
         ViewKind::Recycle => p.recycle.selection.selected.iter().copied().collect(),
+        ViewKind::Disk => disk(p)
+            .map(|d| d.selection.selected.iter().copied().collect())
+            .unwrap_or_default(),
         ViewKind::Log => p.log_page.selection.selected.iter().copied().collect(),
         _ => folder_model(p, id.column)
             .map(|m| m.selection.selected.iter().copied().collect())
@@ -972,6 +1013,20 @@ pub(super) fn act(app: &mut App, id: Node, action: Action) -> Result<()> {
             pane.recycle.ensure_focus_visible();
             if realize {
                 pane.recycle.selection.focus = previous;
+            }
+        }
+        ViewKind::Disk => {
+            let d = pane
+                .disk
+                .as_mut()
+                .ok_or_else(|| Error::from_hresult(UNAVAILABLE))?;
+            let position = d
+                .position(key)
+                .ok_or_else(|| Error::from_hresult(UNAVAILABLE))?;
+            if realize {
+                d.show_row(position);
+            } else if !matches!(action, Action::Remove) {
+                d.select(position);
             }
         }
         ViewKind::Log => {

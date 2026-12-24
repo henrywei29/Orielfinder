@@ -191,7 +191,7 @@ pub(super) fn snapshot(app: &App) -> Vec<Arc<ElementInfo>> {
     if app.tool.is_some() {
         return Vec::new();
     }
-    debug_assert_eq!(Surface::ALL.len(), 19);
+    debug_assert_eq!(Surface::ALL.len(), 20);
     let surfaces = [
         Surface::Tabs,
         Surface::AddressBar,
@@ -209,6 +209,7 @@ pub(super) fn snapshot(app: &App) -> Vec<Arc<ElementInfo>> {
         Surface::Help,
         Surface::Dialog,
         Surface::ArchivePassword,
+        Surface::DiskUsage,
     ];
     let dirty = if active() {
         CACHE.with(|s| s.borrow().dirty)
@@ -232,6 +233,7 @@ pub(super) fn snapshot(app: &App) -> Vec<Arc<ElementInfo>> {
             Surface::NavPopup => app.nav_popup_elements(),
             Surface::Shelf => app.shelf_elements(),
             Surface::ArchivePassword => password_elements(app),
+            Surface::DiskUsage => disk_elements(app),
             Surface::Toast => toast_elements(app),
             Surface::Progress => progress_elements(app),
             Surface::Dialog => super::dialogs::elements(app),
@@ -437,6 +439,69 @@ fn status_elements(app: &App) -> Vec<ElementInfo> {
             )
             .parent(Surface::StatusBar, 0, 0),
         );
+    }
+    out
+}
+/// The disk usage page's buttons and treemap, and the drive cards' buttons on Home.
+fn disk_elements(app: &App) -> Vec<ElementInfo> {
+    use crate::pane::{disk_page, special::Location};
+    use oriel_core::catalogue::Key;
+    let mut out = Vec::new();
+    for id in app.win.panes.visible() {
+        let Some(p) = app.win.panes.get(id) else {
+            continue;
+        };
+        let strings = p.model.strings;
+        let button = |sub: usize, name: String, rect| {
+            let mut e = ElementInfo::new(
+                Surface::DiskUsage,
+                id.0,
+                sub as u32,
+                UIA_ButtonControlTypeId,
+                name,
+                rect,
+            )
+            .scoped(id, 0);
+            e.focusable = true;
+            e.invoke = true;
+            e
+        };
+        if p.log_page.open {
+            continue;
+        }
+        if p.location == Location::Home {
+            for (i, card) in p.home_page.cards.iter().enumerate() {
+                let Some(rect) = p.home_page.disk_rect(i) else {
+                    continue;
+                };
+                let shown = p.home_page.rect;
+                if rect[1] >= shown[1] && rect[3] <= shown[3] {
+                    let name = format!("{} – {}", strings.t(Key::Disk_Show), card.path.display());
+                    out.push(button(i, name, rect));
+                }
+            }
+        } else if let Some(d) = &p.disk {
+            for (i, b) in d.page.buttons.iter().enumerate() {
+                let mut e = button(i, b.name.clone(), b.rect);
+                if let disk_page::Hit::Measure(metric) = b.hit {
+                    e.toggle = Some(metric == d.request.metric);
+                }
+                out.push(e);
+            }
+            if let Some(name) = d.map_name(strings) {
+                out.push(
+                    ElementInfo::new(
+                        Surface::DiskUsage,
+                        id.0,
+                        1000,
+                        UIA_ImageControlTypeId,
+                        name,
+                        d.page.layout.map,
+                    )
+                    .scoped(id, 0),
+                );
+            }
+        }
     }
     out
 }
@@ -1116,6 +1181,21 @@ pub(super) fn run_deferred(node: Node, action: Deferred) -> bool {
                     crate::pane::progress::Hit::Cancel(node.generation)
                 };
                 a.with_pane(|p, ctx| p.progress_action(ctx, hit));
+            });
+        }
+        Surface::DiskUsage => {
+            super::super::with_app(|a| {
+                a.with_pane_id(node.pane, |p, ctx| {
+                    let hit =
+                        p.s.disk
+                            .as_ref()
+                            .map(|d| d.page.buttons.get(sub as usize).map(|b| b.hit));
+                    match hit {
+                        Some(Some(hit)) => p.disk_activate(ctx, hit),
+                        Some(None) => {}
+                        None => p.open_home_disk(Some(sub as usize)),
+                    }
+                });
             });
         }
         Surface::ArchivePassword => {

@@ -13,6 +13,8 @@ pub mod context_menu;
 #[cfg(test)]
 mod current_folder_tests;
 pub(crate) mod dialog;
+pub(crate) mod disk_page;
+pub(crate) mod disk_view;
 pub mod double_click;
 pub(crate) mod drag;
 pub(crate) mod edit_ops;
@@ -163,6 +165,8 @@ impl Pane<'_> {
                 let rect = self.filter_layout(ctx.hwnd, rect, scale);
                 let metrics = self.s.metrics;
                 self.s.recycle.layout(rect.map(|v| v / scale), metrics);
+            } else if let Some(disk) = &mut self.s.disk {
+                disk.layout(rect.map(|v| v / scale), self.s.metrics.row);
             } else {
                 self.s
                     .home_page
@@ -221,6 +225,14 @@ impl Pane<'_> {
                 self.s
                     .home_page
                     .draw(frame, list_focus, &self.s.model.icons);
+            } else if let Some(disk) = &self.s.disk {
+                disk.draw(
+                    frame,
+                    &self.s.model.icons,
+                    list_focus,
+                    ui.input.active,
+                    client,
+                );
             } else {
                 self.s.recycle.draw(frame, list_focus, ui.input.active);
                 self.draw_filter_bar(frame);
@@ -297,6 +309,8 @@ impl Pane<'_> {
         if self.s.location != special::Location::Folder {
             if self.s.location == special::Location::Home {
                 self.s.home_page.draw(frame, false, &self.s.model.icons);
+            } else if let Some(disk) = &self.s.disk {
+                disk.draw(frame, &self.s.model.icons, false, active, [0.; 2]);
             } else {
                 self.s.recycle.draw(frame, false, active);
             }
@@ -471,6 +485,7 @@ impl Pane<'_> {
         self.clear_home_hover(ctx);
         self.s.home.shutdown();
         self.shutdown_bin(ctx.hwnd);
+        self.s.disk = None;
         self.shutdown_rename();
         #[cfg(not(feature = "release"))]
         step("pane_workers");
@@ -509,6 +524,11 @@ impl Pane<'_> {
                 self.begin_rename(ctx);
             }
             PaneTask::Refresh(folders) => self.refresh_folders(ctx, &folders),
+            PaneTask::Changed(paths) => {
+                if let Some(disk) = &self.s.disk {
+                    disk.changed(paths);
+                }
+            }
         }
     }
 }

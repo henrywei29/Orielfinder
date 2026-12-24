@@ -141,6 +141,7 @@ impl Pane<'_> {
             let builtin = match self.s.location {
                 special::Location::Home => "home",
                 special::Location::RecycleBin => "recycle_bin",
+                special::Location::DiskUsage => "disk",
                 special::Location::Folder => "local",
             };
             let provider = location.as_ref().map_or(builtin, |l| match l.kind() {

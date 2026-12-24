@@ -64,6 +64,7 @@ impl App {
         let mode = match s.mode {
             BarMode::FolderOrHome => "folder",
             BarMode::RecycleBin => "bin",
+            BarMode::DiskUsage => "disk",
         };
         let view = match s.active_view {
             Some(ViewHighlight::Miller) => "miller",

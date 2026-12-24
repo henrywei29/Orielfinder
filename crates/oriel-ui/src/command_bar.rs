@@ -30,6 +30,7 @@ const PANEL_OFFSET: f32 = 4.0;
 pub enum BarMode {
     FolderOrHome,
     RecycleBin,
+    DiskUsage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,11 +200,12 @@ impl ToolbarState {
 pub fn toolbar_state(input: ToolbarInput) -> ToolbarState {
     let mode = match input.tab_kind {
         TabKind::Bin => BarMode::RecycleBin,
+        TabKind::Disk => BarMode::DiskUsage,
         TabKind::Folder | TabKind::Home => BarMode::FolderOrHome,
     };
     let checked_view = (input.tab_kind == TabKind::Folder).then_some(input.view_mode);
-    let view_enabled = mode == BarMode::FolderOrHome;
-    let target = view_enabled && input.has_target;
+    let view_enabled = mode != BarMode::RecycleBin;
+    let target = mode == BarMode::FolderOrHome && input.has_target;
     let selected = input.selected_count > 0;
     let file_actions = target && selected;
     let bin = mode == BarMode::RecycleBin;
@@ -314,7 +316,11 @@ impl BarLayout {
                 (BarMode::RecycleBin, BinRestore) | (BarMode::FolderOrHome, Cut) => (0., BTN_SIZE),
                 (BarMode::RecycleBin, BinDeletePermanent) => (GAP, BTN_SIZE),
                 (BarMode::RecycleBin, BinEmpty | BinRefresh) => (GROUP_GAP, BTN_SIZE),
-                (BarMode::RecycleBin, _) => return None,
+                (
+                    BarMode::DiskUsage,
+                    DirectMiller | DirectDetails | DirectList | DirectIcons | Split,
+                ) => (GAP, BTN_SIZE),
+                (BarMode::RecycleBin | BarMode::DiskUsage, _) => return None,
                 (
                     _,
                     Copy | Paste | Rename | Delete | Extract | NewFolder | DirectDetails

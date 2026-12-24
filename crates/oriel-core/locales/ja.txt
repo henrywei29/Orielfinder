@@ -86,6 +86,20 @@ Help_Selection	選択
 Help_Settings	設定
 Help_ToggleHidden	隠しファイル切替
 Home	ホーム
+Disk_Title	ディスク使用状況
+Disk_Show	ディスク使用状況を表示
+Disk_Allocated	ディスク上のサイズ
+Disk_Parent	1 つ上の階層へ
+Disk_Rescan	再スキャン
+Disk_Start	スキャンを開始
+Disk_Other	その他（{0} 項目）
+Disk_Errors	アクセスできないフォルダー数：{0}
+Disk_Scanning	スキャン中
+Disk_Cancelled	キャンセルしました。一部の結果のみ表示しています
+Disk_Failed	スキャンに失敗しました（エラー {0}）
+Disk_Files	ファイル数：{0}
+Disk_Link	リンク
+Disk_Map	ディスク使用状況のツリーマップ
 HomeSearch	ホーム検索
 Host	ホスト
 Icons	アイコン

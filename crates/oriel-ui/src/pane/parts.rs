@@ -69,6 +69,7 @@ pub(crate) struct PaneState {
     pub(crate) id: PaneId,
     pub(crate) visible: bool,
     pub(crate) location: special::Location,
+    pub(crate) disk: Option<Box<super::disk_view::DiskView>>,
     pub(crate) home_page: home_page::HomePage,
     pub(crate) home: home_view::Home,
     /// Recycle Bin page state (pure) and its service / dialogs.
@@ -185,6 +186,9 @@ impl Services {
 
 impl PaneState {
     pub(crate) fn edit_path(&self) -> Vec<u16> {
+        if let Some(disk) = &self.disk {
+            return disk.root.as_os_str().encode_wide().chain(Some(0)).collect();
+        }
         if let Some(address) = self.location.address() {
             return address.encode_utf16().chain(Some(0)).collect();
         }
@@ -259,6 +263,7 @@ impl PaneState {
             id,
             visible: true,
             location: special::Location::Folder,
+            disk: None,
             home_page: Default::default(),
             cloud_tip: None,
             home: home_view::Home::new(wake.clone()),

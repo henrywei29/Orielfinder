@@ -357,8 +357,9 @@ pub(crate) fn run_secondary(no: registry::WindowNo, spec: WindowSpec, shared: hu
             cli.start_location = Some(oriel_core::location::SpecialLocation::RecycleBin)
         }
         TabKind::Folder if folder.is_some() => cli.folder = folder.clone(),
-        // Home stays Home.
-        _ => cli.start_location = Some(oriel_core::location::SpecialLocation::Home),
+        TabKind::Home | TabKind::Disk | TabKind::Folder => {
+            cli.start_location = Some(oriel_core::location::SpecialLocation::Home)
+        }
     }
     cli.view = tab.view.is_folder_view().then_some(tab.view);
     let icon_size = Some(crate::workspace::transfer::icon_mode(tab.icon_size));
@@ -849,13 +850,36 @@ fn run_window(
                 .clone()
                 .map(super::preview::MediaScroll::Select),
         };
+        let disk_root = spec
+            .session
+            .as_ref()
+            .and_then(|s| s.tabs.get(s.active))
+            .filter(|t| t.kind == TabKind::Disk)
+            .and_then(|t| t.path.as_deref())
+            .or_else(|| {
+                spec.transfer
+                    .as_ref()
+                    .filter(|t| t.kind == TabKind::Disk)
+                    .and_then(|t| t.path.as_deref())
+            })
+            .map(PathBuf::from);
         if let Some(session) = spec.session.take() {
             app.win.panes.install_session(session);
         } else {
             app.win.panes.tabs[0].session_id = spec.session_id.take();
         }
         app.relayout_shell(size);
-        if let Some(location) = cli.start_location {
+        #[cfg(not(feature = "release"))]
+        let dev_disk = spec
+            .primary
+            .then(|| std::env::var_os("ORIEL_DEV_DISK_USAGE").map(PathBuf::from))
+            .flatten();
+        #[cfg(feature = "release")]
+        let dev_disk: Option<PathBuf> = None;
+        let scan = dev_disk.is_some();
+        if let Some(root) = dev_disk.or(disk_root) {
+            app.with_pane(|p, ctx| p.enter_disk(ctx, root, scan));
+        } else if let Some(location) = cli.start_location {
             app.with_pane(|p, ctx| p.enter_special(ctx, location.into()));
         }
         if let Some(size) = spec.icon_size {

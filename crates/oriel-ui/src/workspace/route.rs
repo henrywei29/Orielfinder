@@ -14,6 +14,8 @@ pub(crate) enum PaneTask {
     Rename(PaneId),
     /// An operation touched these folders: every pane showing one refreshes.
     Refresh(Vec<PathBuf>),
+    /// These items appeared or went away: open disk usage pages update their totals.
+    Changed(Vec<PathBuf>),
 }
 /// Who a task is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,7 +28,7 @@ impl PaneTask {
         match self {
             Self::Select(p) => Recipient::Pane(p.pane),
             Self::Rename(pane) => Recipient::Pane(*pane),
-            Self::Refresh(_) => Recipient::AllPanes,
+            Self::Refresh(_) | Self::Changed(_) => Recipient::AllPanes,
         }
     }
 }

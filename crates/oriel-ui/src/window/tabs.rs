@@ -17,6 +17,7 @@ pub(super) const TIMER_TAB_HOVER: usize = 24;
 
 pub(crate) enum TabRequest {
     NewHome,
+    DiskUsage(PathBuf),
     OpenFolder {
         path: PathBuf,
         view: ViewMode,
@@ -84,6 +85,7 @@ impl PaneState {
             Location::Folder => TabKind::Folder,
             Location::Home => TabKind::Home,
             Location::RecycleBin => TabKind::Bin,
+            Location::DiskUsage => TabKind::Disk,
         }
     }
     pub(crate) fn tab_snapshot(&self) -> TabSnapshot {
@@ -91,8 +93,12 @@ impl PaneState {
             return TabSnapshot::from_record(record);
         }
         let kind = self.tab_kind();
-        let path = (kind == TabKind::Folder)
-            .then(|| self.navigation.current.to_string_lossy().into_owned());
+        let path = if let Some(disk) = &self.disk {
+            Some(disk.root.to_string_lossy().into_owned())
+        } else {
+            (kind == TabKind::Folder)
+                .then(|| self.navigation.current.to_string_lossy().into_owned())
+        };
         let header = match kind {
             TabKind::Folder => self
                 .navigation
@@ -102,6 +108,11 @@ impl PaneState {
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_else(|| crate::pane::navigation::path_label(&self.navigation.current)),
             TabKind::Home => self.model.strings.view_name(ViewMode::Home).into(),
+            TabKind::Disk => self
+                .disk
+                .as_ref()
+                .map(|d| d.title(self.model.strings))
+                .unwrap_or_default(),
             TabKind::Bin => self.model.strings.view_name(ViewMode::RecycleBin).into(),
         };
         let view = self.views.mode;
@@ -155,6 +166,7 @@ impl Pane<'_> {
         self.s.plan.icons = None;
         self.layout(ctx);
         self.sync_navigation_buttons(ctx);
+        self.poll_disk(ctx);
         if self.s.navigation.loading.is_some() {
             platform::set_timer(ctx.hwnd, TIMER_LOADING, 150);
         }
@@ -452,7 +464,11 @@ impl App {
     /// First navigation of a pane that was just placed in the active tab.
     pub(super) fn start_pane(&mut self, id: PaneId, location: Location, path: Option<PathBuf>) {
         self.on_pane(id, |p, ctx| {
-            if let Some(path) = path {
+            if location == Location::DiskUsage {
+                if let Some(root) = path {
+                    p.enter_disk(ctx, root, false);
+                }
+            } else if let Some(path) = path {
                 // StartupLoad already names this folder; begin() deliberately
                 // ignores same-folder navigation. Request its initial listing.
                 p.s.navigation.request(
@@ -485,7 +501,13 @@ impl App {
         if let Some(index) = self.win.panes.tab_index(tab) {
             self.win.panes.activate_tab(index);
         }
-        self.start_pane(id, location, path);
+        if location == Location::DiskUsage {
+            if let Some(root) = path {
+                self.on_pane(id, |p, ctx| p.enter_disk(ctx, root, true));
+            }
+        } else {
+            self.start_pane(id, location, path);
+        }
         self.finish_tab_activation(true);
         self.tabs.paint_events.push((
             if location == Location::Folder {
@@ -557,6 +579,7 @@ impl App {
                     Some(path) => (Location::Folder, Some(PathBuf::from(path))),
                     None => (Location::Home, None),
                 },
+                TabKind::Disk => (Location::DiskUsage, p.path.as_deref().map(PathBuf::from)),
                 TabKind::Bin => (Location::RecycleBin, None),
                 TabKind::Home => (Location::Home, None),
             };
@@ -627,6 +650,7 @@ impl App {
                     Some(path) => (Location::Folder, Some(PathBuf::from(path))),
                     None => (Location::Home, None),
                 },
+                TabKind::Disk => (Location::DiskUsage, p.path.as_deref().map(PathBuf::from)),
                 TabKind::Bin => (Location::RecycleBin, None),
                 TabKind::Home => (Location::Home, None),
             };
@@ -762,6 +786,12 @@ impl App {
             return;
         }
         match request {
+            TabRequest::DiskUsage(path) => self.new_tab(
+                Location::DiskUsage,
+                Some(path),
+                None,
+                self.win.panes.tabs.len(),
+            ),
             TabRequest::NewHome => {
                 self.new_tab(Location::Home, None, None, self.win.panes.tabs.len())
             }
@@ -1100,6 +1130,7 @@ fn location_of(kind: TabKind) -> Location {
     match kind {
         TabKind::Home => Location::Home,
         TabKind::Bin => Location::RecycleBin,
+        TabKind::Disk => Location::DiskUsage,
         TabKind::Folder => Location::Folder,
     }
 }

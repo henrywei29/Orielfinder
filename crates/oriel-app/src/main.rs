@@ -265,12 +265,12 @@ fn run() -> io::Result<ExitCode> {
             cli.view = tab.view.is_folder_view().then_some(tab.view);
             cli.start_location = match tab.kind {
                 TabKind::Folder => None,
-                TabKind::Home => Some(oriel_core::location::SpecialLocation::Home),
+                TabKind::Home | TabKind::Disk => Some(oriel_core::location::SpecialLocation::Home),
                 TabKind::Bin => Some(oriel_core::location::SpecialLocation::RecycleBin),
             };
             restore_folder = tab.kind == TabKind::Folder;
             special_start = !restore_folder;
-            let result = tab.path.as_deref().map_or_else(
+            let result = tab.path.as_deref().filter(|_| restore_folder).map_or_else(
                 || Ok(PathBuf::new()),
                 |path| resolve(std::path::Path::new(path)),
             );

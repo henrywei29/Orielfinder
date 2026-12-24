@@ -16,6 +16,7 @@ pub enum Cmd {
     ColorTag(oriel_core::tags::FolderTagColor),
     OpenContainingFolder,
     OpenInNewTab,
+    DiskUsage,
     Open,
     OpenWith,
     Copilot,
@@ -340,6 +341,44 @@ pub fn file_menu(labels: &dyn Labels, info: &ItemInfo) -> Vec<Node> {
         ),
         Node::Separator,
         item(labels, Cmd::ShellMenu, None, Some(MORE)),
+    ]);
+    tidy(nodes)
+}
+
+/// Adds "disk usage" to a menu of one local folder or drive.
+pub fn with_disk_usage(mut nodes: Vec<Node>, labels: &dyn Labels) -> Vec<Node> {
+    let at = |cmd: Cmd| {
+        nodes
+            .iter()
+            .position(|n| matches!(n, Node::Item { cmd: c, .. } if *c == cmd))
+    };
+    let index = at(Cmd::OpenInNewTab)
+        .map(|i| i + 1)
+        .or_else(|| at(Cmd::OpenTerminal))
+        .unwrap_or(0);
+    nodes.insert(index, item(labels, Cmd::DiskUsage, None, Some(0xEB05)));
+    nodes
+}
+/// One item of the disk usage page.
+pub fn disk_item_menu(labels: &dyn Labels, dir: bool) -> Vec<Node> {
+    use glyph::*;
+    let mut nodes = vec![item(labels, Cmd::Open, Some('O'), Some(OPEN))];
+    if dir {
+        nodes.push(item(labels, Cmd::OpenInNewTab, None, Some(OPEN)));
+    }
+    nodes.extend([
+        item(labels, Cmd::OpenContainingFolder, None, Some(0xED53)),
+        Node::Separator,
+        item(labels, Cmd::CopyPath, Some('H'), Some(LINK)),
+        shortcut(
+            item(labels, Cmd::Delete, Some('D'), Some(DELETE)),
+            "span.edit.delete",
+        ),
+        Node::Separator,
+        shortcut(
+            item(labels, Cmd::Properties, Some('R'), Some(INFO)),
+            "span.window.properties",
+        ),
     ]);
     tidy(nodes)
 }

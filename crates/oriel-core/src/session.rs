@@ -16,6 +16,7 @@ pub enum TabKind {
     Folder,
     Home,
     Bin,
+    Disk,
 }
 
 impl TabKind {
@@ -24,12 +25,13 @@ impl TabKind {
             Self::Folder => "folder",
             Self::Home => "home",
             Self::Bin => "bin",
+            Self::Disk => "disk",
         }
     }
 
     pub const fn default_view(self) -> ViewMode {
         match self {
-            Self::Folder => STARTUP_DEFAULT,
+            Self::Folder | Self::Disk => STARTUP_DEFAULT,
             Self::Home => ViewMode::Home,
             Self::Bin => ViewMode::RecycleBin,
         }
@@ -68,6 +70,7 @@ impl TabRecord {
             Some(Value::String(kind)) if kind == "folder" => TabKind::Folder,
             Some(Value::String(kind)) if kind == "home" => TabKind::Home,
             Some(Value::String(kind)) if kind == "bin" => TabKind::Bin,
+            Some(Value::String(kind)) if kind == "disk" => TabKind::Disk,
             None | Some(Value::Null) if path.is_some() => TabKind::Folder,
             None | Some(Value::Null) => TabKind::Home,
             _ => return None,
@@ -99,7 +102,7 @@ impl TabRecord {
         let view = view
             .filter(|v| kind == TabKind::Folder && v.is_folder_view())
             .unwrap_or(kind.default_view());
-        let path = if kind == TabKind::Folder {
+        let path = if matches!(kind, TabKind::Folder | TabKind::Disk) {
             Some(path?.to_owned())
         } else {
             None
@@ -171,6 +174,17 @@ mod virtual_restore_tests {
         }
     }
 }
+#[test]
+fn disk_session_roundtrip_and_unknown_kind_isolation() {
+    let tabs = json!([{"kind":"home"},{"kind":"disk","path":"D:\\Media"},{"kind":"unknown"},{"kind":"disk"}]);
+    let s = Session::parse(&tabs, Some(&json!(1))).unwrap();
+    assert_eq!(s.tabs.len(), 2);
+    assert_eq!(s.tabs[1].kind, TabKind::Disk);
+    assert_eq!(s.tabs[1].path.as_deref(), Some(r"D:\Media"));
+    assert_eq!(Session::parse(&s.tabs_json(), Some(&json!(1))).unwrap(), s);
+    assert_eq!(s.tabs_json()[1]["kind"], "disk");
+}
+
 impl Session {
     pub(crate) fn parse(tabs: &Value, active: Option<&Value>) -> Result<Self, EmptyReason> {
         let tabs = tabs.as_array().ok_or(EmptyReason::Corrupt)?;

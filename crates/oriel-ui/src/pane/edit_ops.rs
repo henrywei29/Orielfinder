@@ -954,7 +954,12 @@ impl Pane<'_> {
                 .any(|i| oriel_ops::remote::is_remote(&i.path));
         self.confirm_delete_target(ctx, t, permanent);
     }
-    fn confirm_delete_target(&mut self, ctx: &mut PaneContext<'_>, t: Target, permanent: bool) {
+    pub(crate) fn confirm_delete_target(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        t: Target,
+        permanent: bool,
+    ) {
         let confirm = permanent || ctx.settings.bool_value("ConfirmDelete").unwrap_or(true);
         if !confirm {
             self.start_delete(ctx, t, permanent);
@@ -1033,9 +1038,12 @@ impl Pane<'_> {
             return;
         }
         // The pane / column must still be the captured one (06 §删除 后处理).
-        let still = self
-            .file_target(ctx)
-            .is_some_and(|now| now.folder == c.target.folder && now.column == c.target.column);
+        let still = if let Some(disk) = &self.s.disk {
+            c.target.folder.starts_with(&disk.root)
+        } else {
+            self.file_target(ctx)
+                .is_some_and(|now| now.folder == c.target.folder && now.column == c.target.column)
+        };
         if still {
             self.start_delete(ctx, c.target, c.permanent);
         }

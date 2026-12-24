@@ -86,6 +86,20 @@ Help_Selection	선택
 Help_Settings	설정
 Help_ToggleHidden	숨김 파일 표시 전환
 Home	홈
+Disk_Title	디스크 사용량
+Disk_Show	디스크 사용량 표시
+Disk_Allocated	디스크 할당 크기
+Disk_Parent	한 수준 위로
+Disk_Rescan	다시 검사
+Disk_Start	검사 시작
+Disk_Other	기타({0}개)
+Disk_Errors	액세스할 수 없는 폴더: {0}개
+Disk_Scanning	검사 중
+Disk_Cancelled	검사 취소됨 · 일부 결과만 표시
+Disk_Failed	검사 실패(오류 {0})
+Disk_Files	파일 수: {0}
+Disk_Link	링크
+Disk_Map	디스크 사용량 트리맵
 HomeSearch	홈 검색
 Host	호스트
 Icons	아이콘

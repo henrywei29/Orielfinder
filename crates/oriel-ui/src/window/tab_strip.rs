@@ -120,7 +120,7 @@ enum TabMarker {
     Multi,
 }
 pub(super) struct Glyphs {
-    kinds: [TextLayout; 3],
+    kinds: [TextLayout; 4],
     split: TextLayout,
     multi: Option<TextLayout>,
     close: TextLayout,
@@ -231,6 +231,7 @@ impl App {
                         layout(0xE8B7, 14.0, 20.0)?,
                         layout(0xE80F, 14.0, 20.0)?,
                         layout(0xE74D, 14.0, 20.0)?,
+                        layout(0xEB05, 14.0, 20.0)?,
                     ],
                     split: layout(0xE8A9, 12.0, 16.0)?,
                     multi: None,
@@ -391,6 +392,7 @@ pub(super) fn draw_tab_strip(
                 TabKind::Folder => 0,
                 TabKind::Home => 1,
                 TabKind::Bin => 2,
+                TabKind::Disk => 3,
             };
             if kind != TabKind::Folder
                 || !appearance_assets::folder_icon(

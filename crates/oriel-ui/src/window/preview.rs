@@ -965,6 +965,7 @@ impl App {
             return Surface::Multi;
         }
         match pane.location {
+            Location::DiskUsage => Surface::Disk,
             Location::RecycleBin => Surface::Bin,
             Location::Home => Surface::Home,
             Location::Folder => match pane.views.mode {
@@ -1637,7 +1638,12 @@ impl App {
         if !self.preview_slots().contains(&Some(id))
             || matches!(
                 self.preview_surface(id),
-                Surface::Home | Surface::Bin | Surface::Log | Surface::Settings | Surface::Multi
+                Surface::Disk
+                    | Surface::Home
+                    | Surface::Bin
+                    | Surface::Log
+                    | Surface::Settings
+                    | Surface::Multi
             )
         {
             return;

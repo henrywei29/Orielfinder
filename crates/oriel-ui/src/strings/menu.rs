@@ -17,6 +17,7 @@ impl Labels for Strings {
             Cmd::Favorite(false) => self.t(Key::Ui_menu_cmd_1),
             Cmd::OpenContainingFolder => return self.open_containing_folder().into(),
             Cmd::OpenInNewTab => self.t(Key::Ui_menu_cmd_2),
+            Cmd::DiskUsage => self.t(Key::Disk_Title),
             Cmd::Open => self.t(Key::Open),
             Cmd::OpenWith => self.t(Key::Ui_menu_cmd_3),
             Cmd::Copilot => self.t(Key::Settings_AskCopilot),

@@ -44,6 +44,9 @@ impl Pane<'_> {
             let dirty = ctx.ui.input.hover(hit);
             if self.s.location == special::Location::Home {
                 self.home_move(ctx, point.x as f32 / scale, point.y as f32 / scale);
+            } else if let Some(disk) = &mut self.s.disk {
+                let moved = disk.move_to(point.x as f32 / scale, point.y as f32 / scale);
+                ctx.changed(moved);
             } else {
                 self.bin_move(ctx, point.x as f32 / scale, point.y as f32 / scale);
             }
@@ -67,6 +70,9 @@ impl Pane<'_> {
     pub(crate) fn mouse_leave(&mut self, ctx: &mut PaneContext<'_>) {
         self.clear_home_hover(ctx);
         if self.s.recycle.hover.take().is_some() {
+            ctx.changed(true);
+        }
+        if self.s.disk.as_mut().is_some_and(|d| d.leave()) {
             ctx.changed(true);
         }
         self.w.tracking_client = false;
@@ -208,6 +214,10 @@ impl Pane<'_> {
                 let (x, y) = (point.x as f32 / scale, point.y as f32 / scale);
                 return if self.s.location == special::Location::Home {
                     self.home_press(ctx, x, y)
+                } else if let Some(disk) = &mut self.s.disk {
+                    let pressed = disk.press(x, y, double);
+                    ctx.changed(true);
+                    pressed
                 } else {
                     self.bin_press(ctx, x, y, keys, double)
                 };
@@ -370,6 +380,9 @@ impl Pane<'_> {
                 self.home_release(ctx, point.x as f32 / scale, point.y as f32 / scale);
             } else if self.s.location == special::Location::RecycleBin {
                 self.bin_release(ctx);
+            } else {
+                let scale = ctx.g.dpi().max(96.0) / 96.0;
+                self.disk_release(ctx, point.x as f32 / scale, point.y as f32 / scale);
             }
             let activated = ctx.ui.input.release(hit);
             ctx.changed(dirty);
@@ -427,6 +440,9 @@ impl Pane<'_> {
             if self.s.location == special::Location::RecycleBin {
                 self.bin_cancel_drag(ctx);
             }
+            if let Some(disk) = &mut self.s.disk {
+                disk.cancel_press();
+            }
             ctx.changed(dirty || crumb);
             return;
         }
@@ -478,7 +494,16 @@ impl Pane<'_> {
         platform::kill_timer(ctx.hwnd, crate::window::nav_popup::TIMER_TOOLTIP);
         if std::mem::take(&mut self.s.home_page.hover.tip_pending) {
             let page = &mut self.s.home_page;
-            if let (Some(card), Some(engine)) = (page.recent_hover(), ctx.text.as_ref()) {
+            if let (Some(_), Some(engine)) = (page.hover.disk, ctx.text.as_ref()) {
+                let text = self
+                    .s
+                    .model
+                    .strings
+                    .t(oriel_core::catalogue::Key::Disk_Show)
+                    .encode_utf16()
+                    .collect::<Vec<_>>();
+                page.hover.path_tip = engine.preview_layout(&text, 320., false, true).ok();
+            } else if let (Some(card), Some(engine)) = (page.recent_hover(), ctx.text.as_ref()) {
                 let path = card
                     .path
                     .to_string_lossy()
@@ -508,7 +533,10 @@ impl Pane<'_> {
                     d.error(&format!("command log: {e}"));
                 }
             }
-            if self.bin_shortcut(ctx, command) || self.special_command(ctx, command) {
+            if self.bin_shortcut(ctx, command)
+                || self.disk_shortcut(ctx, command)
+                || self.special_command(ctx, command)
+            {
                 return;
             }
             match command {

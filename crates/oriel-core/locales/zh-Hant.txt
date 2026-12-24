@@ -86,6 +86,20 @@ Help_Selection	選取
 Help_Settings	設定
 Help_ToggleHidden	切換隱藏檔案
 Home	首頁
+Disk_Title	磁碟使用情況
+Disk_Show	顯示磁碟使用情況
+Disk_Allocated	磁碟使用量
+Disk_Parent	回到上一層
+Disk_Rescan	重新掃描
+Disk_Start	開始掃描
+Disk_Other	其他（{0} 項）
+Disk_Errors	無法存取的資料夾數量：{0}
+Disk_Scanning	正在掃描
+Disk_Cancelled	已取消，結果不完整
+Disk_Failed	掃描失敗（錯誤 {0}）
+Disk_Files	檔案數 {0}
+Disk_Link	連結
+Disk_Map	磁碟使用情況樹狀圖
 HomeSearch	搜尋首頁
 Host	主機
 Icons	圖示
