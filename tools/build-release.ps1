@@ -51,9 +51,17 @@ function Copy-CheckedFile([string]$Source, [string]$Destination, [string]$Expect
     }
 }
 
+# A DLL loaded by other apps must not need the VC++ redistributable.
+function Assert-StaticCrt([string]$Path) {
+    $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Path))
+    if ($text -match '(?i)(vcruntime|msvcp)140[^\x00]*\.dll') { throw "$([IO.Path]::GetFileName($Path)) depends on $($Matches[0])" }
+}
+
 Push-Location $root
 $oldTemp = $env:TEMP
 $oldTmp = $env:TMP
+$oldFlagsX64 = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS
+$oldFlagsX86 = $env:CARGO_TARGET_I686_PC_WINDOWS_MSVC_RUSTFLAGS
 try {
     $toml = Get-Content -LiteralPath "$root\Cargo.toml" -Raw -Encoding UTF8
     if ($toml -cnotmatch '(?m)^\[workspace\.package\]\s*$([^\[]*)' -or
@@ -98,11 +106,20 @@ try {
     $log = Join-Path $outDir 'iscc.log'
     foreach ($path in @($setupPath, "$setupPath.sha256", $log)) { Assert-NoReparsePoint $path }
 
+    # These variables replace the flags in .cargo/config.toml, so crt-static is repeated here.
+    # The remap keeps the user's profile path out of panic messages.
+    $flags = "-C target-feature=+crt-static --remap-path-prefix=$env:USERPROFILE\.cargo=cargo"
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = $flags
+    # The x86 standard library is unpacked next to the repository; without it, use the toolchain's own.
+    $x86Sysroot = 'D:/project/Orielfolder/work/s2-1219/rust-std-1.99.1-i686-pc-windows-msvc/rust-std-i686-pc-windows-msvc'
+    $env:CARGO_TARGET_I686_PC_WINDOWS_MSVC_RUSTFLAGS = if (Test-Path -LiteralPath $x86Sysroot) { "$flags --sysroot=$x86Sysroot" } else { $flags }
+
     # Dedicated Cargo directory: Release and Dev have identical Cargo filenames.
     & cargo build --release --locked --offline -j 6 -p oriel-app -p oriel-thumbhost -p oriel-pdfhost -p oriel-officehost -p oriel-filedlg-proxy --features release --target-dir $target
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
     & cargo build --release --locked --offline -p oriel-filedlg-proxy --features release --target i686-pc-windows-msvc --target-dir $target
     if ($LASTEXITCODE -ne 0) { throw 'Release x86 file dialog proxy build failed.' }
+    Assert-StaticCrt "$target\i686-pc-windows-msvc\release\oriel_filedlg_proxy.dll"
 
     $payload = [IO.Path]::GetFullPath("$root\build\installer\release\payload")
     if ($payload -ne "$root\build\installer\release\payload") { throw "Unexpected staging path: $payload" }
@@ -204,6 +221,8 @@ try {
 finally {
     $env:TEMP = $oldTemp
     $env:TMP = $oldTmp
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = $oldFlagsX64
+    $env:CARGO_TARGET_I686_PC_WINDOWS_MSVC_RUSTFLAGS = $oldFlagsX86
     Pop-Location
     if ($Rehearsal) { Write-Warning '*** 演练包，不可发布 ***' }
 }
