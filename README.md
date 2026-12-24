@@ -189,11 +189,9 @@ Get-FileHash .\OrielFolder-*-x64-Setup.exe -Algorithm SHA256
 
 **已经装了 2.x？** 在「设置 → 关于 → 检查更新」里更新，或者直接运行新安装包覆盖。不要先卸载，卸载默认会删除设置和数据。
 
-**还在用 1.x？** 1.x 不会自动升级到 2.x，两者可以同时安装。先在 1.x 里导出配置，再到 2.x 的「设置 → 常规 → 配置备份」导入。
-
 ## 性能数据
 
-2.x 用 Rust 重新编写，界面直接由 Win32、Direct2D 和 DirectWrite 绘制。
+程序用 Rust 编写，界面直接由 Win32、Direct2D 和 DirectWrite 绘制。
 
 | 项目 | OrielFolder | Windows 系统复制 |
 |---|---|---|
@@ -230,11 +228,11 @@ Get-FileHash .\OrielFolder-*-x64-Setup.exe -Algorithm SHA256
 
 | 分支 | 内容 |
 |---|---|
-| [`rewrite/v2`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2) | 2.x 的 Rust 源码，目前在这里开发 |
-| `main`（当前页面） | 1.x 的 WinUI 3 / .NET 8 源码，已停止开发 |
+| `main`（当前页面） | 已发布版本的源码 |
+| [`rewrite/v2`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2) | 正在开发的下一个版本 |
 
 ## 许可证和来源
 
-OrielFolder 以 [GPL-3.0](LICENSE) 发布，UnRAR 例外条款见 [LICENSE.md](LICENSE.md)。第三方组件的许可证，1.x 见 [OpenSourceLicenses.md](OpenSourceLicenses.md)，2.x 见 [`assets/licenses`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2/assets/licenses)。
+OrielFolder 以 [GPL-3.0](LICENSE) 发布，UnRAR 例外条款见 [LICENSE.md](LICENSE.md)。第三方组件的许可证见 [`assets/licenses`](assets/licenses)。
 
-1.x 修改自 LumiBear Studio 的 GPL-3.0 项目 [SPAN Finder](https://github.com/LumiBearStudio/SpanFinder)，压缩功能使用同一作者的 [OtterZip](https://github.com/LumiBearStudio/OtterZip)。OrielFolder 是独立维护的项目，与 LumiBear Studio 没有隶属关系。
+少量资源和逻辑沿用自 LumiBear Studio 的 GPL-3.0 项目 [SPAN Finder](https://github.com/LumiBearStudio/SpanFinder)，压缩功能使用同一作者的 [OtterZip](https://github.com/LumiBearStudio/OtterZip)。OrielFolder 是独立维护的项目，与 LumiBear Studio 没有隶属关系。

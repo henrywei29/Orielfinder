@@ -1,0 +1,1262 @@
+# Key<TAB>text; empty translations use English.
+AuthMethodLabel	认证方式
+AuthPassword	密码
+BatchRename_Digits	位数
+BatchRename_Find	查找
+BatchRename_Numbering	编号
+BatchRename_Pattern	模式
+BatchRename_Prefix	前缀
+BatchRename_Preview	预览
+BatchRename_Replace	替换
+BatchRename_ReplacePlaceholder	替换为
+BatchRename_Suffix	后缀
+BatchRename_UseRegex	使用正则表达式
+Cancel	取消
+CloudStatus_Local	已下载，可在本机使用
+CloudStatus_Online	仅联机可用
+CloudStorage	云存储
+Cmd_Group_GoToSettings	转到设置
+Cmd_StateOff	关
+Cmd_StateOn	开
+ColumnCloudStatus	状态
+CommandPalette_Actions	操作
+CommandPalette_Placeholder	输入命令或搜索...
+CommandPalette_Tabs	标签页
+CompressToZip	压缩为 ZIP
+Connect	连接
+ConnectToServer	连接到服务器
+Copy	复制
+CopyPath	复制路径
+Cut	剪切
+DateModified	修改日期
+Delete	删除
+Details	详细信息
+DevicesAndDrives	设备和驱动器
+DisconnectDrive	断开连接
+DiskCleanup	磁盘清理
+DragAddToFavorites	添加到收藏夹
+Drive_LocalDisk	本地磁盘
+Drive_Network	网络驱动器
+DuplicateSuffix	 - 副本
+Eject	弹出
+Error_AccessDenied	访问被拒绝
+Error_Disconnected	服务器连接已断开
+Error_NetworkPath	无法访问网络路径: {0}
+ExtraLargeIcons	超大图标
+ExtractHere	解压到此处
+Favorites	收藏夹
+FileType_File	文件
+FileType_Folder	文件夹
+FilterAll	全部
+FilterError	错误
+FolderItemCount	{0} 个项目
+FolderItemCount_Few	{0} 个项目
+GitStatus_Untracked	未跟踪
+Git_Deleted	已删除
+Git_Modified	已修改
+GroupBy	分组依据
+Group_Empty	空 (0 B)
+Group_Folders	文件夹
+Group_Huge	超大 (> 1 GB)
+Group_Large	大 (< 1 GB)
+Group_LastMonth	上个月
+Group_LastWeek	上周
+Group_Medium	中等 (< 128 MB)
+Group_Older	很久以前
+Group_Small	小 (< 1 MB)
+Group_ThisMonth	本月早些时候
+Group_ThisWeek	本周早些时候
+Group_Tiny	极小 (< 16 KB)
+Group_Today	今天
+Group_Unknown	未知
+Group_Yesterday	昨天
+Help_AddressBar	聚焦地址栏
+Help_BackForward	后退 / 前进
+Help_CloseTab	关闭标签页
+Help_ColumnNav	在列之间移动
+Help_Edit	编辑
+Help_Help	帮助
+Help_Navigation	导航
+Help_NewTab	新建标签页
+Help_NewWindow	新建窗口
+Help_NextTab	下一个标签页
+Help_PasteShortcut	粘贴为快捷方式
+Help_PermanentDelete	永久删除
+Help_Selection	选择
+Help_Settings	设置
+Help_ToggleHidden	切换隐藏文件
+Home	主页
+HomeSearch	搜索主页
+Host	主机
+Icons	图标
+InvertSelection	反向选择
+KnownFolder_Desktop	桌面
+KnownFolder_Documents	文档
+KnownFolder_Downloads	下载
+KnownFolder_Music	音乐
+KnownFolder_Pictures	图片
+KnownFolder_Videos	视频
+Label_OpenContainingFolder	打开所在文件夹
+Language_Polish	Polski
+LargeIcons	大图标
+LogMore	... 及其他{0}个
+LogRedo	重做
+Log_Clear	清除
+Log_Empty	尚无操作记录。
+Log_Yesterday	昨天 {0}
+Move	移动
+Name	名称
+Network	网络
+NetworkBrowse	浏览网络
+NetworkLocations	网络位置
+New	新建
+NewFolder	新建文件夹
+NewTextDocument	文本文档
+None	无
+OK	确定
+Op_ArchiveCorrupted	压缩包已损坏
+Op_ArchiveDiskFull	磁盘已满
+Op_ArchiveEntryNotFound	压缩包中没有该项目
+Op_ArchiveMissingVolume	分卷压缩包缺少部分文件
+Op_ArchiveNotFound	找不到该压缩包
+Op_ArchivePasswordRequired	此压缩包需要密码
+Op_ArchivePermissionDenied	没有写入该文件夹的权限
+Op_ArchiveTooLarge	空间不足，无法解压该压缩包
+Op_ArchiveUnsafePath	压缩包中包含不安全的文件路径
+Op_ArchiveUnsupported	不支持此压缩格式
+Op_ExtractFailed	无法解压该压缩包
+Op_PathNotFoundShort	找不到路径
+Op_Rename	将“{0}”重命名为“{1}”
+Open	打开
+OpenTerminal	打开终端
+OperationCancelled	操作已取消
+Overwrite	覆盖
+Paste	粘贴
+Port	端口
+Preview_Album	专辑
+Preview_ArchiveError	无法读取压缩文件
+Preview_ArchiveFiles	{0}个文件、{1}个文件夹
+Preview_Artist	艺术家
+Preview_BytesShowing	显示{1}字节中的前{0}字节
+Preview_CannotReadArchive	无法读取归档文件
+Preview_Compressed	压缩大小
+Preview_Duration	时长
+Preview_EmptyFile	[空文件]
+Preview_ErrorReadingArchive	读取归档文件错误
+Preview_Git	Git
+Preview_HashCalculating	计算中...
+Preview_Original	原始大小
+Preview_Resolution	分辨率
+Preview_Truncated	[预览已截断...]
+Progress_Pause	暂停
+Properties	属性
+Protocol	协议
+QuickLook_CopyText	复制文本
+QuickLook_Rotate	旋转
+QuickLook_RotationSaved	已保存
+QuickLook_SaveRotation	保存旋转
+QuickLook_Title	快速预览
+RecycleBin_Emptied	回收站已清空
+RecycleBin_Empty	清空回收站
+RecycleBin_EmptyState	回收站为空
+Refresh	刷新
+Register	注册
+RemotePath	远程路径
+RemoveConnection	删除连接
+Rename	重命名
+Retry	重试
+RunAsAdmin	以管理员身份运行
+Save	保存
+Search_NoResults	未找到结果
+Select	选择
+SelectAll	全选
+Settings_CopilotMenu	Copilot 菜单
+Settings_DefaultFMExportRestore	还原
+Settings_Font	字体
+Settings_RecycleBin	回收站
+Settings_ShowExtensions	显示文件扩展名
+Settings_ShowHiddenFiles	显示隐藏文件
+Settings_ShowThumbnails	显示缩略图
+Settings_SidebarNav	侧边栏
+Settings_ViewIcon	图标
+Settings_WindowPosition	记住窗口位置
+ShelfCopyHere	复制到这里
+ShelfGoToSource	转到源文件夹
+ShelfMoveHere	移动到这里
+ShelfPinnedKept	已保留固定项目
+ShelfRemove	移除
+Shortcut_EqualizeColumns	均分列宽
+Shortcut_Fullscreen	全屏
+Shortcut_NavigateBack	后退
+Shortcut_NavigateForward	前进
+Shortcut_NewWindow	新窗口
+Shortcut_PrevTab	上一个标签页
+Shortcut_SaveWorkspace	保存工作区
+Shortcut_Search	搜索
+Shortcut_SwitchPane	下一个键盘区域
+Shortcut_ToggleExtensions	切换文件扩展名
+Shortcuts_CommandPalette	命令面板
+Shortcuts_IconPack	图标包
+Shortcuts_Language	语言
+Shortcuts_QuickLook	快速查看
+Shortcuts_Tab	标签页
+Shortcuts_Theme	主题
+Shortcuts_Window	窗口
+Shortcuts_Workspace	工作区
+ShowColumns	显示列
+Size	大小
+SmallIcons	小图标
+SshKeyBrowse	浏览…
+Tag_Blue	蓝色
+Tag_Gray	灰色
+Tag_Green	绿色
+Tag_Orange	橙色
+Tag_Purple	紫色
+Tag_Red	红色
+Tag_Yellow	黄色
+Text_archive_1	文件类型已更改
+Text_archive_2	文件已修改
+Text_archive_3	没有选择文件
+Text_archive_4	没有可压缩的项目
+Text_archive_5	压缩包读取失败 ({0})
+Text_archive_6	无效的目录条目
+Text_archive_7	解压失败 ({0})
+Text_archive_8	没有可解压的项目
+Text_chord_1	无效按键：{0}
+Text_chord_2	无效修饰键：{0}
+Text_chord_3	重复的修饰键：{0}
+Text_edit_ops_1	没有可读取的压缩包项目
+Text_error_1	SFTP 传输尚未构建
+Text_error_10	无法连接到服务器，请检查主机和端口
+Text_error_11	无法解析服务器主机名
+Text_error_12	TLS 连接失败
+Text_error_13	服务器指纹已改变
+Text_error_14	连接已取消
+Text_error_15	连接信息无效
+Text_error_16	无法保存连接或凭据
+Text_error_2	认证失败，请检查用户名和密码
+Text_error_3	请指定 SSH 密钥文件
+Text_error_4	SSH 密钥文件不存在
+Text_error_5	SSH 密钥口令缺失或错误
+Text_error_6	不支持此 SSH 密钥类型或格式
+Text_error_7	SSH 密钥文件无效
+Text_error_8	SSH 密钥认证失败，请检查用户名和密钥
+Text_error_9	远程文件夹不存在
+Text_model_1	重新信任
+Text_model_10	SSH 密钥
+Text_model_11	密钥口令（可选）
+Text_model_12	显示名称（可选）
+Text_model_13	保存连接
+Text_model_14	编辑连接
+Text_model_2	原 SHA-256
+Text_model_3	新 SHA-256
+Text_model_4	删除连接“{0}”？保存的凭据也将删除。
+Text_model_5	连接到 {0}
+Text_model_6	密钥口令
+Text_model_7	记住密码
+Text_model_8	FTPS 显式
+Text_model_9	FTPS 隐式
+Text_naming_1	_标记
+Text_network_1	已断开网络位置
+Text_network_10	请输入有效的 UNC 路径
+Text_network_11	UNC 路径
+Text_network_12	网络计算机 / 共享
+Text_network_13	选择网络计算机；双击查看共享。也可以直接输入 UNC 路径。
+Text_network_2	无法断开网络位置
+Text_network_3	正在搜索网络计算机…
+Text_network_4	正在搜索共享…
+Text_network_5	未找到共享
+Text_network_6	找到 {0} 个共享
+Text_network_7	找不到此网络路径。
+Text_network_8	未找到网络计算机
+Text_network_9	找到 {0} 台计算机
+Text_ops_1	压缩包项目不可用
+Text_remote_1	{0}（远程操作，不可撤销 / Remote operation, cannot undo）
+Text_remote_2	删除连接…
+Text_remote_3	断开
+Text_remote_4	正在保存…
+Text_remote_5	正在删除…
+Text_remote_6	正在连接…
+Toast_ArchiveReadOnly	归档文件为只读
+Toast_Connected	已连接到 {0}
+Toast_NetworkRootReadOnly	请先打开共享文件夹 — 无法保存到此处
+Toast_NothingToRedo	没有可重做的操作
+Toast_NothingToUndo	没有可撤销的操作
+Tooltip_Log	操作日志
+Type	类型
+Ui_batch_ops_open_batch_rename_1	远程项目请逐项重命名
+Ui_help_new_1	快捷键
+Ui_help_new_2	按任意键或点击关闭
+Ui_help_new_3	打开文件或文件夹
+Ui_help_new_4	返回上一级
+Ui_help_new_5	跳到列表开头 / 末尾
+Ui_help_new_6	撤销 / 重做
+Ui_help_new_7	窗口与标签页
+Ui_help_new_8	下一个 / 上一个标签页
+Ui_ink_ink_exported_1	已导出：{0}
+Ui_ink_ink_group_1	导航
+Ui_ink_ink_group_2	画笔
+Ui_ink_ink_group_3	矩形
+Ui_ink_ink_group_4	颜色
+Ui_ink_ink_group_5	粗细
+Ui_ink_ink_group_6	不透明度
+Ui_ink_ink_group_7	标签
+Ui_ink_ink_reveal_1	打开所在文件夹
+Ui_menu_cmd_1	从收藏夹移除
+Ui_menu_cmd_10	全不选
+Ui_menu_cmd_11	撤销
+Ui_menu_cmd_12	连接到服务器…
+Ui_menu_cmd_13	浏览网络…
+Ui_menu_cmd_14	编辑连接…
+Ui_menu_cmd_15	删除连接…
+Ui_menu_cmd_16	格式化…
+Ui_menu_cmd_2	在新标签中打开
+Ui_menu_cmd_3	打开方式
+Ui_menu_cmd_4	在资源管理器中打开
+Ui_menu_cmd_5	显示更多选项
+Ui_menu_cmd_6	在终端中打开
+Ui_menu_cmd_7	解压到文件夹…
+Ui_menu_cmd_8	递增
+Ui_menu_cmd_9	递减
+Ui_menu_color_labels_1	颜色分类
+Ui_menu_plain_path_copied_1	已复制路径
+Ui_menu_shell_action_failed_1	操作失败：{0}
+Ui_menu_shell_menu_busy_1	无法打开 Windows 菜单
+Ui_menu_shell_menu_failed_1	Windows 菜单出错
+Ui_menu_sub_1	排序方式
+Ui_menu_sub_2	颜色标签
+Ui_menu_terminal_failed_1	无法打开终端（{0}）
+Ui_mod_flyout_1	全仓库
+Ui_mod_flyout_2	还有 {0} 个
+Ui_mod_flyout_4	\n… +{0}个
+Ui_mod_text_1	干净
+Ui_mod_text_2	{0} 个更改
+Ui_mod_text_3	已暂存新增
+Ui_ocr_ocr_notice_1	未安装可用的 OCR 识别语言。
+Ui_ocr_ocr_notice_2	当前页面的文字识别未能完成。
+Ui_ocr_ocr_running_1	正在识别文字…
+Ui_office_office_failure_1	Word 正在运行，请关闭后重试。
+Ui_office_office_failure_2	Excel 正在运行，请关闭后重试。
+Ui_office_office_failure_3	PowerPoint 正在运行，请关闭后重试。
+Ui_office_office_failure_4	Office 版式预览暂不可用。请确认已安装对应 Office 应用，或将文档副本另存为 PDF 后预览。
+Ui_office_office_failure_5	此旧版 Office 文档暂时无法安全转换。请关闭对应 Office 应用后重试，或将副本另存为 DOCX/XLSX/PPTX。
+Ui_office_office_failure_6	文档包含外部资源或无法安全处理的链接，版式预览暂不可用。请将文档副本另存为 PDF 后预览。
+Ui_office_office_failure_7	无法预览此文档。文件可能无法访问、受密码保护或已损坏。
+Ui_office_office_progress_1	正在复制文档…
+Ui_office_office_progress_10	文档准备：已完成 {0}/5 步 · {1}
+Ui_office_office_progress_2	正在复制文档 {0}/{1} 字节
+Ui_office_office_progress_3	正在检查文档链接…
+Ui_office_office_progress_4	正在等待上一项 Office 预览完成…
+Ui_office_office_progress_5	正在启动 Office…
+Ui_office_office_progress_6	正在用 Office 打开文档…
+Ui_office_office_progress_7	文档已打开，正在生成 PDF…
+Ui_office_office_progress_8	正在生成 PDF，已写出 {0} 字节
+Ui_office_office_progress_9	预览文件已准备好，正在显示页面…
+Ui_ops_batch_case_1	区分大小写
+Ui_ops_batch_checking_1	正在检查文件夹…
+Ui_ops_batch_conflict_1	有重名或无效名称
+Ui_ops_batch_duplicate_1	与本批其他新名称重复
+Ui_ops_batch_exists_1	文件夹中已有同名项目
+Ui_ops_batch_fields_1	起始
+Ui_ops_batch_fields_2	增量
+Ui_ops_batch_hints_1	作用于含扩展名的完整名称；正则替换中可用 $1、${name} 引用分组
+Ui_ops_batch_hints_2	文件：前缀 + 名称 + 后缀 + 扩展名；文件夹：前缀 + 名称 + 后缀
+Ui_ops_batch_hints_3	{name} 原名称（不含扩展名）  {n} 编号  {ext} 扩展名
+Ui_ops_batch_invalid_pattern_1	正则表达式无效
+Ui_ops_batch_mixed_parents_1	只能批量重命名同一文件夹中的项目
+Ui_ops_batch_nothing_1	没有需要更改的名称
+Ui_ops_batch_ready_1	将重命名 {0} 个项目
+Ui_ops_batch_tabs_1	查找替换
+Ui_ops_batch_tabs_2	前缀后缀
+Ui_ops_cancel_all_1	全部取消
+Ui_ops_cancelling_1	正在取消…
+Ui_ops_clipboard_done_1	已复制：{0}
+Ui_ops_clipboard_done_2	已复制 {0} 个项目
+Ui_ops_clipboard_done_3	已剪切：{0}
+Ui_ops_clipboard_done_4	已剪切 {0} 个项目
+Ui_ops_clipboard_failed_1	剪贴板操作失败
+Ui_ops_columns_autofit_1	列宽已自适应
+Ui_ops_columns_equalized_1	列宽已均分
+Ui_ops_conflict_apply_all_1	对所有冲突应用此操作
+Ui_ops_conflict_counter_1	第 {0} 个冲突，共 {1} 个
+Ui_ops_conflict_existing_1	现有项目
+Ui_ops_conflict_message_1	此位置已有同名项目：
+Ui_ops_conflict_options_1	合并
+Ui_ops_conflict_options_2	把两个文件夹的内容合并，同名文件再逐个询问
+Ui_ops_conflict_options_3	覆盖现有项目（原项目放入回收站）
+Ui_ops_conflict_options_4	保留两者
+Ui_ops_conflict_options_5	新项目将自动改名
+Ui_ops_conflict_options_6	跳过
+Ui_ops_conflict_options_7	不做更改
+Ui_ops_conflict_permanent_1	注意：该位置没有回收站，替换的项目将被永久删除。
+Ui_ops_conflict_source_1	源项目
+Ui_ops_conflict_title_1	目标位置已存在同名项
+Ui_ops_delete_confirm_1	此操作无法撤销。
+Ui_ops_delete_confirm_2	“{0}”
+Ui_ops_delete_confirm_3	这 {0} 项
+Ui_ops_delete_confirm_4	要永久删除{0}吗？
+Ui_ops_delete_confirm_5	要将{0}移到回收站吗？
+Ui_ops_delete_confirm_6	无法将{0}移到回收站。要永久删除吗？
+Ui_ops_describe_1	压缩为
+Ui_ops_describe_2	解压
+Ui_ops_drop_copy_1	复制到 %1
+Ui_ops_drop_into_selected_1	无法将项目放入所选的项目中
+Ui_ops_drop_invalid_1	无法放置到此处
+Ui_ops_drop_link_1	在 %1 创建链接
+Ui_ops_drop_move_1	移动到 %1
+Ui_ops_op_description_1	创建副本
+Ui_ops_op_description_2	创建快捷方式
+Ui_ops_op_description_3	批量重命名
+Ui_ops_op_description_4	{0} {1}
+Ui_ops_op_description_5	{0} {1} 个项目
+Ui_ops_op_texts_1	部分项目未完成
+Ui_ops_op_texts_2	无法将文件夹复制到其自身中
+Ui_ops_op_texts_3	项目在操作后已被修改，未撤销
+Ui_ops_op_texts_4	文件夹不是空的，未撤销
+Ui_ops_panel_resume_1	继续
+Ui_ops_panel_title_1	文件操作
+Ui_ops_paste_failed_1	粘贴失败
+Ui_ops_path_copied_1	已复制路径
+Ui_ops_redoing_1	正在重做：{0}
+Ui_ops_remaining_1	剩余 {0} 秒
+Ui_ops_remaining_2	剩余 {0} 分钟
+Ui_ops_remaining_3	剩余 {0} 小时
+Ui_ops_shortcut_suffix_1	 - 快捷方式
+Ui_ops_toast_completed_1	已完成：{0} — 按 Ctrl+Z 撤销
+Ui_ops_toast_completed_2	已完成：{0}
+Ui_ops_toast_failed_1	{0} 失败\n{1}
+Ui_ops_toast_partial_1	{0}：部分项目未完成\n{1}
+Ui_ops_toast_redone_1	已重做：{0}
+Ui_ops_toast_undone_1	已撤销：{0}
+Ui_ops_undoing_1	正在撤销：{0}
+Ui_ops_waiting_answer_1	等待确认冲突…
+Ui_paint_tooltip_label_1	拆分视图
+Ui_palette_palette_category_1	视图
+Ui_palette_palette_category_2	暂存架
+Ui_palette_palette_not_available_1	当前命令在当前上下文不可用
+Ui_preview_preview_archive_encrypted_1	压缩包已加密，请先打开并输入密码
+Ui_preview_preview_empty_1	选择文件后显示预览
+Ui_preview_preview_font_fallback_1	无法加载此字体文件，以下用系统字体显示。
+Ui_preview_preview_media_loading_1	正在打开媒体…
+Ui_preview_preview_rows_1	创建
+Ui_preview_preview_rows_2	修改
+Ui_preview_preview_rows_3	码率
+Ui_preview_preview_rows_4	最后提交
+Ui_preview_preview_toggle_1	预览面板
+Ui_preview_preview_zoom_fit_1	适应
+Ui_preview_quick_look_tips_1	用默认程序打开
+Ui_preview_quick_look_tips_2	在新标签页打开
+Ui_preview_quick_look_toasts_1	旋转已保存
+Ui_preview_quick_look_toasts_2	保存旋转失败
+Ui_preview_quick_look_toasts_3	已复制文本
+Ui_preview_quick_look_toasts_4	复制失败
+Ui_search_search_corpus_cap_1	 · 已达扫描上限: 1000000项
+Ui_search_search_limited_1	搜索完成: 找到{0}个 (限制: 最多10000个)
+Ui_search_search_placeholder_1	此页面不支持搜索
+Ui_search_search_placeholder_2	搜索 (kind: size: ext: date: content:)
+Ui_search_search_status_1	搜索中... 找到{0}个 ({1}个文件夹)
+Ui_search_search_status_2	搜索完成: 找到{0}个
+Ui_search_search_title_1	搜索结果
+Ui_search_search_tooltip_1	输入即搜索当前文件夹及子文件夹\nEnter / ↓ 聚焦结果 · Ctrl+Enter 从第一列根搜索\nEsc / 空 Enter 取消并恢复\n示例: kind:doc size:>1mb ext:pdf date:thisyear content:预算
+Ui_shortcuts_setting_shortcut_1	已开启
+Ui_shortcuts_setting_shortcut_2	已关闭
+Ui_strings_archive_entry_error_1	找不到归档条目
+Ui_strings_archive_properties_1	归档条目属性
+Ui_strings_archive_properties_2	大小（字节）
+Ui_strings_archive_properties_3	压缩大小（字节）
+Ui_strings_archive_properties_4	修改时间
+Ui_strings_archive_properties_5	路径
+Ui_strings_archive_staging_1	正在提取归档条目…
+Ui_strings_arrangement_tooltip_1	窗格排列
+Ui_strings_bin_delete_dialog_1	永久删除此项？
+Ui_strings_bin_delete_dialog_2	“{0}”将被永久删除，此操作无法撤销。
+Ui_strings_bin_delete_dialog_3	永久删除这 {0} 项？
+Ui_strings_bin_delete_dialog_4	这些项目将被永久删除，此操作无法撤销。
+Ui_strings_bin_deleted_1	{0}；{1} 项无法删除：{2}
+Ui_strings_bin_emptied_1	无法清空回收站（错误 0x{0}）
+Ui_strings_bin_empty_dialog_1	清空回收站？
+Ui_strings_bin_empty_dialog_2	回收站中的所有项目都将被永久删除，此操作无法撤销。
+Ui_strings_bin_failed_1	无法访问回收站
+Ui_strings_bin_headers_2	原位置
+Ui_strings_bin_headers_3	删除日期
+Ui_strings_bin_items_1	{0} / {1} 个项目
+Ui_strings_bin_location_missing_1	找不到原位置：{0}
+Ui_strings_bin_menu_1	永久删除
+Ui_strings_bin_menu_2	打开原位置
+Ui_strings_bin_names_1	、
+Ui_strings_bin_no_match_1	没有匹配的项目
+Ui_strings_bin_properties_failed_1	无法显示属性
+Ui_strings_bin_restored_1	{0}；{1} 项无法还原：{2}
+Ui_strings_bin_unavailable_1	回收站不可用
+Ui_strings_close_pane_1	关闭窗格
+Ui_strings_disk_1	{0} 可用，共 {1}
+Ui_strings_drive_kind_1	U 盘
+Ui_strings_drive_kind_2	CD 驱动器
+Ui_strings_filter_unavailable_1	过滤栏在 Miller 列视图中不可用
+Ui_strings_folder_error_1	未连接到服务器，请先连接
+Ui_strings_folder_error_10	连接超时，请检查服务器
+Ui_strings_folder_error_11	TLS 连接失败
+Ui_strings_folder_error_12	服务器指纹已改变
+Ui_strings_folder_error_13	连接失败，请检查服务器
+Ui_strings_folder_error_14	压缩包已损坏，或使用了不支持的格式。
+Ui_strings_folder_error_15	压缩包已加密，请输入密码
+Ui_strings_folder_error_16	压缩包里的项目超过浏览上限。
+Ui_strings_folder_error_17	压缩包正被占用。
+Ui_strings_folder_error_18	暂不支持此位置。
+Ui_strings_folder_error_19	你没有访问此文件夹的权限。
+Ui_strings_folder_error_2	SFTP 传输尚未构建
+Ui_strings_folder_error_20	此文件夹的路径过长。
+Ui_strings_folder_error_21	找不到此文件夹。
+Ui_strings_folder_error_22	找不到此网络路径。
+Ui_strings_folder_error_23	网络连接不可用。
+Ui_strings_folder_error_24	服务器没有响应
+Ui_strings_folder_error_25	无法加载此文件夹。
+Ui_strings_folder_error_3	认证失败，请检查用户名和密码
+Ui_strings_folder_error_4	SSH 密钥文件不存在或尚未指定
+Ui_strings_folder_error_5	SSH 密钥口令缺失或错误
+Ui_strings_folder_error_6	不支持此 SSH 密钥类型或格式
+Ui_strings_folder_error_7	SSH 密钥文件无效
+Ui_strings_folder_error_8	SSH 密钥认证失败，请检查用户名和密钥
+Ui_strings_folder_error_9	无法连接到服务器，请检查网络、主机和端口
+Ui_strings_folder_failed_1	无法打开文件夹“{0}”：{1}
+Ui_strings_home_sections_1	收藏
+Home_Recent	近期访问
+Home_RemoveRecent	从近期访问中移除
+Home_ClearRecent	清除近期访问
+Ui_strings_home_size_1	可用 {0}，共 {1}
+Ui_strings_log_failed_1	无法读取操作日志
+Ui_strings_menu_1	布局密度
+Ui_strings_menu_2	紧凑
+Ui_strings_menu_3	舒适
+Ui_strings_menu_4	宽松
+Ui_strings_menu_5	字号
+Ui_strings_menu_6	缩小
+Ui_strings_menu_7	放大
+Ui_strings_move_to_recycle_bin_1	移动到回收站
+Ui_strings_new_tab_1	新建标签
+Ui_strings_open_failed_1	无法打开“{0}”：{1}
+Ui_strings_pane_arrangement_1	水平
+Ui_strings_pane_arrangement_2	垂直
+Ui_strings_pane_arrangement_3	网格
+Ui_strings_pane_grip_1	移动窗格
+Ui_strings_pane_path_error_1	找不到文件夹：{0}
+Ui_strings_pane_view_1	窗格视图
+Ui_strings_pdf_corrupt_1	无法显示此 PDF，文件可能受密码保护或已损坏。
+Ui_strings_pdf_drawing_1	正在绘制第 {0} 页
+Ui_strings_pdf_loading_1	正在读取文档…
+Ui_strings_pdf_pages_1	页面
+Ui_strings_pdf_reloading_1	重新加载…
+Ui_strings_pdf_too_large_1	文档超过 100 MB 预览大小限制。
+Ui_strings_pdf_unavailable_1	PDF 预览组件不可用。
+Ui_strings_quick_look_csv_footer_1	… {0}+ 行（仅显示前 {1} 行）
+Ui_strings_quick_look_csv_footer_2	{0}+ 行 · {1}
+Ui_strings_quick_look_csv_footer_3	{0} 行
+Ui_strings_quick_look_more_items_1	… 还有 {0} 项
+Ui_strings_quick_look_title_with_name_1	快速查看 — {0}
+Ui_strings_recent_folders_category_1	最近的文件夹
+Ui_strings_rename_error_1	请输入文件或文件夹名称
+Ui_strings_rename_error_10	无法恢复原名称，项目已保留在 {0}
+Ui_strings_rename_error_11	无法重命名：错误 {0}
+Ui_strings_rename_error_2	名称不能包含以下字符：\\ / : * ? " < > |
+Ui_strings_rename_error_3	“{0}”是保留的设备名称
+Ui_strings_rename_error_4	名称不能以句点结尾
+Ui_strings_rename_error_5	名称过长
+Ui_strings_rename_error_6	已存在名为“{0}”的文件或文件夹
+Ui_strings_rename_error_7	访问被拒绝
+Ui_strings_rename_error_8	文件正在使用中
+Ui_strings_rename_error_9	该项目已不存在
+Ui_strings_selected_1	已选择 {0} 项
+Ui_strings_sidebar_local_disks_1	本地磁盘
+Ui_strings_tab_menu_1	关闭标签
+Ui_strings_tab_menu_2	关闭其他标签
+Ui_strings_tab_menu_3	关闭右侧标签
+Ui_strings_tab_menu_4	移到新窗口
+Ui_strings_tab_menu_5	复制标签
+Ui_strings_tray_menu_1	显示(&S)
+Ui_strings_tray_menu_2	退出(&X)
+Ui_strings_view_button_1	视图 (Ctrl+1…4 / Ctrl+滚轮)
+Ui_strings_view_coming_1	{0}视图尚不可用。
+Ui_strings_view_name_1	Miller 列
+Ui_strings_view_name_2	中图标
+Ui_strings_write_refusal_1	暂不支持此操作
+Ui_workspaces_workspace_confirm_1	删除工作区？
+Ui_workspaces_workspace_confirm_2	覆盖工作区？
+Ui_workspaces_workspace_confirm_3	将删除“{0}”。此操作无法撤销。
+Ui_workspaces_workspace_confirm_4	已存在名为“{0}”的工作区，是否覆盖？
+Ui_workspaces_workspace_empty_1	没有已保存的工作区
+Ui_workspaces_workspace_menu_actions_1	重命名…
+Ui_workspaces_workspace_menu_actions_2	删除…
+Ui_workspaces_workspace_name_dialog_1	重命名工作区
+Ui_workspaces_workspace_name_dialog_2	保存标签布局
+Text_EnterAWorkspaceName	请输入工作区名称
+Text_ItemsRestored	已还原 {0} 项
+Text_ItemsRestored_Few	已还原 {0} 项
+Text_LocalDrives	本地磁盘
+Text_CloudDrives	云盘
+Text_SystemTheme	跟随系统
+Text_LightTheme	浅色
+Text_DarkTheme	深色
+Text_SystemLanguage	系统语言
+Text_English	英语
+Text_Korean	韩语
+Text_Japanese	日语
+Text_SimplifiedChinese	简体中文
+Text_ItemPermanentlyDeleted	已永久删除 {0} 项
+Text_TraditionalChinese	繁体中文
+Text_German	德语
+Text_Spanish	西班牙语
+Text_French	法语
+Text_BrazilianPortuguese	巴西葡萄牙语
+Text_Remix	Remix
+Text_Phosphor	Phosphor
+Text_Tabler	Tabler
+Text_GeneralSettings	常规设置
+Text_AppearanceSettings	外观设置
+Text_ItemsPermanentlyDeleted	已永久删除 {0} 项
+Text_ItemsPermanentlyDeleted_Few	已永久删除 {0} 项
+Text_BrowsingSettings	浏览设置
+Text_SidebarSettings	侧边栏设置
+Text_ToolsSettings	工具设置
+Text_ShortcutSettings	快捷键设置
+Text_AdvancedSettings	高级设置
+Text_Tab	{0} 个标签
+Text_Tabs	{0} 个标签
+Text_Tabs_Few	{0} 个标签
+Text_AlwaysAvailableOnThisDevice	始终在此设备上保留
+Text_Location	位置
+Text_Tags	标签
+Text_Item	{0} 个项目
+Text_FileFolder	文件夹
+Text_Loading	正在加载…
+Text_ThisFolderIsEmpty	此文件夹为空
+Text_NoItemsMatchTheFilter	没有与筛选条件匹配的项目
+Text_BackAltLeftArrow	后退 (Alt+向左键)
+Text_ForwardAltRightArrow	前进 (Alt+向右键)
+Text_UpAltUpArrow	向上 (Alt+向上键)
+Text_RefreshF	刷新 (F5)
+Text_MissingMediaComponents	系统缺少媒体组件
+Text_UnsupportedMediaOrMissingCodec	不支持的媒体格式或缺少解码器
+Text_GraphicsDeviceUnavailableForVideo	视频预览所需的图形设备不可用
+Text_ImageCopied	已复制图片。
+Text_AutoCollapseClickToKeepOpen	自动收缩（点击保持展开）
+Text_KeepOpenClickToAutoCollapse	保持展开（点击切回自动收缩）
+Text_CopyingTheImageFailedTryAgain	复制图片失败，请重试。
+Text_ExportingThePdfFailedTryAgain	导出 PDF 失败，请重试。
+Text_ThePreviousCopyOrExportIsStillRunning	正在处理上一项复制或导出操作，请稍候。
+Text_ExportingPdf	正在导出 PDF…
+Text_CopyingImage	正在复制图片…
+Text_AWorkspaceWithThatNameAlreadyExists	已存在同名工作区
+Text_AnnotationTools	标注工具
+Text_SavedLabels	常用标签
+Text_NoSavedLabels	（无常用标签）
+Text_CopyImage	复制图片
+Text_ExportPdf	导出 PDF
+Text_CustomColour	自定义颜色
+Text_ToolSettingsDragGroupsToReorder	工具设置：拖动分组排序
+Text_DragGroupsToReorderInsideThePanel	拖动分组调整顺序（仅框内）
+Text_OrderSaved	顺序已保存
+Text_OrderNotSavedTryAgain	顺序未保存，请重试
+Text_WorkspaceNoLongerExists	工作区不存在
+Text_SelectText	选字
+Text_Hand	抓手
+Text_Pen	画笔
+Text_Rectangle	矩形
+Text_Highlighter	荧光笔
+Text_Text	文字
+Text_MosaicRectangle	矩形马赛克
+Text_MosaicBrush	马赛克画笔
+Text_BlackRedactionRectangle	矩形黑色遮挡
+Text_BlackRedactionBrush	黑色遮挡画笔
+Text_CouldnTRestoreWorkspace	恢复工作区失败
+Text_Image	图片
+Text_Text_2	文本
+Text_Pdf	PDF
+Text_Media	媒体
+Text_Hex	十六进制
+Text_Archive	压缩包
+Text_Markdown	Markdown
+Text_CsvTsv	CSV / TSV
+Text_Office	Office 文档
+Text_AudioDeviceUnavailable	音频设备不可用
+Text_CouldnTWriteWorkspaces	无法写入工作区
+Text_FileUnavailableOrInUse	文件无法读取或正被占用
+Text_MediaFileIsEmpty	媒体文件为空
+Text_CannotPlayMedia	无法播放媒体
+Text_ClearUnpinnedItems	清除未固定项目
+Text_CloseShelf	关闭暂存架
+Text_DropFilesHere	将文件拖到这里
+Text_Pin	固定
+Text_Unpin	取消固定
+Text_ShelfIsFullItemsMaximum	收集架已满（最多50项）
+Text_AddToShelf	添加到暂存架
+Text_Restored	已恢复
+Text_UpOneLevel	上一级
+Text_ToggleFilterBar	切换过滤栏
+Text_CopyAsPath	复制为路径
+Text_ClearSelection	取消选择
+Text_InvertSelection	反选
+Text_MillerColumns	Miller 列视图
+Text_DetailsView	详细视图
+Text_ListView	列表视图
+Text_IconView	图标视图
+Text_ToggleSplitView	切换分屏
+Text_Deleted	已删除
+Text_TogglePreview	切换预览
+Text_AutoFitColumns	自适应列宽
+Text_OpenSelectionInNewTabs	在新标签页打开选中项
+Text_OpenTerminal	在终端中打开
+Text_OpenSettings	打开设置
+Text_KeyboardShortcuts	快捷键帮助
+Text_OpenHelp	打开帮助
+Text_OpenWorkspace	打开工作区
+Text_ToggleShelf	切换暂存架
+Text_MoveShelfItemsHere	从暂存架移动到此处
+Text_	{0}“{1}”
+Text_CopyShelfItemsHere	从暂存架复制到此处
+Text_ClearShelf	清除暂存架
+Text_OpenCommandPalette	打开命令面板
+Text_MoreTools	更多工具
+Text_OpenViewMenu	打开视图菜单
+Text_OpenSortMenu	打开排序菜单
+Text_OpenNewMenu	打开新建菜单
+Text_SwitchPaneBackwards	上一个键盘区域
+Text_Checkboxes	复选框
+Text_ConfirmDeletion	删除确认
+Text_PreviewFolderInfo	预览文件夹信息
+Text_ItemRestored	已还原 {0} 项
+Text_OpenPreviewByDefault	默认打开预览
+Text_FavoritesTree	收藏夹树
+Text_SaveShelf	保存暂存架
+Text_ContextMenu	右键菜单
+Text_MinimizeToTray	最小化到托盘
+Text_GitIntegration	Git 集成
+Text_HexPreview	十六进制预览
+Text_FileHashes	文件哈希
+Text_ShellExtensions	Shell 扩展
+Text_ShellExtras	Shell 附加功能
+Ui_workspaces_workspace_save_item_1	保存标签布局…
+Username	用户名
+View	查看
+ViewMode_List	列表
+Workspace_AddPane	添加窗格
+Workspace_PaletteTitle	工作区
+Workspace_Restore	恢复
+Unit_B	B
+Unit_KB	KB
+Unit_MB	MB
+Unit_GB	GB
+Unit_TB	TB
+Unit_PB	PB
+Unit_PerSecond	{0}/s
+Connection_HostRequired	主机不能为空
+Connection_PortRange	端口必须为 1–65535
+Connection_SftpKeyOnly	只有 SFTP 支持 SSH 密钥认证
+Connection_FingerprintInvalid	服务器 SHA-256 指纹无效
+Connection_DetailsInvalid	连接信息无效
+Connection_ShareInvalid	共享路径无效
+Connection_ReadOnly	部分连接无法读取。本次运行期间，连接列表为只读。
+Connection_ProtocolInvalid	连接协议无效
+
+Text_SystemIcons	系统图标
+Settings_Title	设置
+Settings_NavGroupSettings	设置
+Settings_NavGroupBrowser	浏览器
+Settings_NavGroupAdvanced	高级
+Settings_NavGeneral	常规
+Settings_NavRecommended	推荐设置
+Settings_RecommendedIntro	这里和其他设置页共用同一组开关，随时可以关闭。
+Settings_RecommendedShelfName	暂存框
+Settings_RecommendedTrayName	后台运行
+Settings_RecommendedPreview	下次启动时，在旁边预览选中的文件。
+Settings_RecommendedLayout	选择多个窗格在窗口里的排列方式。
+Settings_RecommendedShelf	先收集不同位置的文件，再一起复制或移动。
+Settings_RecommendedTakeover	文件夹、压缩包和打开 / 保存对话框都用 OrielFolder。打开后会弹出 Windows「默认应用」，请在那里为压缩包选择 OrielFolder。
+Settings_RecommendedTray	关闭主窗口后，仍可从系统托盘打开。
+Settings_RecommendedAutostart	登录 Windows 时自动启动应用。
+Settings_RecommendedQuickLook	选中文件后按空格键快速预览。
+Settings_RecommendedIndex	记住文件名，下次搜索更快。
+Settings_RecommendedTags	给文件夹标上颜色，方便一眼认出。
+Settings_NavAppearance	外观
+Settings_NavBrowsing	浏览
+Settings_NavTools	工具
+Settings_NavShortcuts	快捷键
+Settings_NavAdvanced	高级
+Settings_NavAbout	关于
+Settings_NavOpenSource	开源许可
+Settings_LaterStep	下一步实现
+Settings_SidebarHome	主页
+Settings_SidebarHomeDescription	在侧边栏中显示主页。
+Settings_SidebarFavorites	收藏
+Settings_SidebarFavoritesDescription	在侧边栏中显示收藏。
+Settings_SidebarDrives	本地驱动器
+Settings_SidebarDrivesDescription	在侧边栏中显示本地驱动器。
+Settings_SidebarCloud	云
+Settings_SidebarCloudDescription	在侧边栏中显示云驱动器。
+Settings_SidebarNetwork	网络
+Settings_SidebarNetworkDescription	在侧边栏中显示网络位置。
+Settings_SidebarRecycleBin	回收站
+Settings_SidebarRecycleBinDescription	在侧边栏中显示回收站。
+Settings_SidebarFavoritesTree	收藏夹树视图
+Settings_SidebarFavoritesTreeDescription	将收藏夹显示为可展开的文件夹树。
+Settings_GalleryTitle	控件展示
+Settings_GalleryToggle	开关
+Settings_GalleryDisabledToggle	禁用开关
+Settings_GalleryCombo	下拉框
+Settings_GallerySlider	滑块
+Settings_GalleryRadio	主题卡片
+Settings_GalleryButton	按钮
+Settings_GalleryAccentButton	强调按钮
+Settings_GalleryDangerButton	危险按钮
+Settings_GalleryDisabledButton	禁用按钮
+Settings_GalleryTextBox	文本框
+Settings_GalleryInfo	信息
+Settings_GalleryWarning	警告
+Settings_GalleryHyperlink	超链接
+Settings_GallerySwatch	色块
+Settings_GalleryTooltip	带提示的控件
+Settings_GalleryInfoDescription	这条信息仅用于控件展示。
+Settings_GalleryWarningDescription	展示页的值只保留在内存中，不会保存。
+Settings_GalleryTooltipDescription	悬停可显示共用提示。此控件不会更改设置。
+Settings_GalleryText	示例文本
+Settings_GalleryLight	浅色
+Settings_GalleryDark	深色
+Settings_GalleryDracula	Dracula
+Settings_GalleryNord	Nord
+Settings_GalleryApple	苹果
+Settings_GalleryApricot	杏
+Settings_GalleryBanana	香蕉
+Settings_GalleryBlueberry	蓝莓
+Settings_GalleryCherry	樱桃
+Settings_GalleryCoconut	椰子
+Settings_GalleryGrape	葡萄
+Settings_GalleryLemon	柠檬
+Settings_GalleryMango	芒果
+Settings_GalleryOrange	橙
+Settings_GalleryPeach	桃
+Settings_GalleryPear	梨
+Settings_Language	语言
+Settings_SystemLanguageNote	系统菜单和对话框跟随 Windows 语言
+Language_System	跟随系统
+Language_English	English
+Language_Korean	한국어
+Language_Japanese	日本語
+Language_ChineseSimplified	简体中文
+Language_ChineseTraditional	繁體中文
+Language_German	Deutsch
+Language_Spanish	Español
+Language_French	Français
+Language_Portuguese	Português (Brasil)
+Settings_DefaultView	默认视图模式
+Settings_DefaultViewNote	从主页进入没有其他视图记忆的文件夹时使用。
+Settings_FollowLastView	跟随上次文件夹视图
+Settings_AutoFit	列宽自动适应
+Settings_NextColumn	下次加载列时生效；手动调整的列保留宽度。
+Settings_FolderAlignment	打开文件夹后的定位
+Settings_NextOpen	下次打开文件夹时生效。
+Settings_AlignmentNone	不自动移动
+Settings_AlignmentContent	内容栏靠左
+Settings_AlignmentParent	文件夹所在栏靠左
+Settings_Layout	窗格布局
+Settings_LayoutClassic	经典
+Settings_LayoutTiled	平铺
+Settings_LayoutFloating	应用内浮动
+Settings_LiveAllWindows	立即应用于所有主窗口。
+Settings_Live	即时生效。
+Settings_Restart	下次启动时生效。
+Settings_LeftStartup	主窗口关闭与启动
+Settings_ClearTabsHome	清空标签，打开主页
+Settings_KeepTabsHome	保留标签，打开主页
+Settings_RightStartup	分割视图 · 右侧启动
+Settings_StartupHome	主页
+Settings_StartupRestore	恢复上次会话
+Settings_StartupPath	自定义路径
+Settings_StartupPathLabel	路径
+Settings_StartupPathNote	仅自定义路径时启用；文件夹不可用时回到主页。
+Settings_PickStartupFolder	…
+Settings_StartupView	视图
+Settings_InvalidStartupPath	路径未保存。请移除 URI 地址中的用户名和密码。
+Settings_DefaultPreview	预览窗格
+Settings_PreviewZoom	预览缩放键
+Settings_ModifierCtrl	Ctrl
+Settings_ModifierAlt	Alt
+Settings_ModifierShift	Shift
+Settings_ShelfSave	Shelf 项目保存
+Settings_NextExit	下次退出时保存项目，并在启动时恢复。
+Settings_SkipOfficeTemporary	复制时跳过 Office 临时文件
+Settings_NextCopy	下次复制时生效。
+Settings_Autostart	开机启动
+Settings_AutostartDescription	登录 Windows 时启动 {0}。
+Settings_AutostartReading	正在读取启动状态…
+Settings_AutostartWorking	正在更新启动项…
+Settings_AutostartOn	已启用，将在登录 Windows 时启动。
+Settings_AutostartOff	未启用开机启动。
+Settings_AutostartUser	用户已禁用。请在任务管理器的“启动应用”中重新启用。
+Settings_AutostartPolicyOff	策略已禁用，无法在此更改。
+Settings_AutostartPolicyOn	策略已启用，无法在此更改。
+Settings_AutostartUnavailable	开机启动不可用。
+Settings_AutostartFailed	无法更改启动项，当前显示实际状态。
+Settings_NextCloseStart	关闭和启动主窗口时生效。
+Settings_Backup	配置备份
+Settings_BackupLater	备份可移植偏好与命名工作区；导入时合并工作区。
+Settings_BackupExport	导出配置…
+Settings_BackupImport	导入配置…
+Backup_Ready	可以导出或导入配置文件。
+Backup_Working	正在处理…
+Backup_Exported	已导出至 {0}
+Backup_Imported	已导入 {0} 项设置。安全副本：{1}
+Backup_Failed	失败：{0}
+Backup_TooLarge	配置文件超过 8 MiB。
+Backup_NotJson	文件不是有效的 UTF-8 JSON。
+Backup_WrongFormat	不支持此配置文件格式。
+Backup_WrongVersion	不支持此配置文件版本。
+Backup_InvalidValue	设置名称、类型或值无效。
+Backup_InvalidWorkspace	保存的工作区或标签页无效。
+Backup_WriteFailed	无法写入配置。
+Backup_SafetyFailed	无法创建安全副本，未导入任何内容。
+Backup_DialogFailed	无法打开文件选择或导入确认对话框。
+Backup_JsonFilter	JSON 配置文件 (*.json)
+Backup_ConfirmTitle	导入配置
+Backup_ConfirmHeading	确认导入配置
+Backup_ConfirmBody	将导入 {0} 项设置和 {1} 个工作区；设置会被覆盖，工作区只合并。
+Backup_ConfirmImport	导入
+Backup_ConfirmCancel	取消
+Backup_Ignored	已忽略（旧版不再支持）：{0}
+Backup_Adjusted	已调整：{0}
+Backup_ShowDetails	显示详情
+Backup_HideDetails	隐藏详情
+Settings_Checkboxes	复选框选择
+Settings_MillerClick	Miller 列行为
+Settings_ClickSingle	单击展开
+Settings_ClickDouble	双击打开
+Settings_ZipEncoding	旧 ZIP 文件名编码
+Settings_ZipEncodingNote	立即重新解码已打开的归档；UTF-8 文件名不受影响。
+Settings_ZipAutomatic	自动（系统编码）
+Settings_ZipKorean	韩文（CP949）
+Settings_ZipSimplified	简体中文（GBK）
+Settings_ZipTraditional	繁体中文（Big5）
+Settings_ZipJapanese	日文（CP932）
+Settings_ZipWestern	西欧（CP1252）
+Settings_QuickLook	Quick Look
+Settings_NextKey	下次按键时生效。
+Settings_ConfirmDelete	删除确认
+Settings_NextDelete	关闭后，按 Delete 直接移到回收站，不再询问。按 Shift+Delete 永久删除或项目无法移到回收站时，仍会要求确认。
+Settings_UndoHistory	撤销历史数量
+Settings_Undo10	10
+Settings_Undo20	20
+Settings_Undo50	50
+Settings_Undo100	100
+Settings_Shelf	文件 Shelf
+Settings_NextContextMenu	下次打开应用右键菜单时生效。
+Settings_AppContextMenus	显示应用右键菜单
+Settings_AppContextMenusNote	关闭后将隐藏 OrielFolder 自身的右键菜单。
+Settings_Index	持久索引
+Settings_IndexEnabled	启用持久索引
+Settings_IndexRoots	索引根目录
+Settings_IndexExcluded	排除路径
+Settings_IndexPathsNote	更改文件夹后将重启索引服务。
+Settings_IndexEnvOverride	此 Dev 进程使用 ORIEL_INDEX_ROOTS 指定的有效根目录。
+Settings_RemoveFolder	移除
+Settings_AddFolder	添加文件夹…
+Settings_IndexRebuild	立即重建
+Settings_IndexRebuildNote	重新扫描所有根目录。
+Settings_IndexIdle	索引：空闲
+Settings_IndexBuilding	索引：正在建立（{0} 项）
+Settings_IndexReady	索引：就绪（{0} 项）
+Settings_IndexDisabled	索引：已禁用
+Settings_IndexError	索引：错误
+Settings_PickerFailed	无法打开文件夹选择器。
+Settings_AskCopilot	询问 Copilot
+Settings_ProductIcon	应用图标
+Settings_ProductBlue	OrielFolder · 蓝色（默认）
+Settings_ProductClassic	OrielFolder · 经典
+Settings_ProductIconNote	窗口和托盘图标立即更新。任务栏固定图标和开始菜单图标来自快捷方式，不随此设置更改。
+Settings_Theme	主题
+Settings_ThemeSystem	跟随系统
+Settings_ThemeLight	浅色
+Settings_ThemeDark	深色
+Settings_ThemeSolarized	Solarized Light
+Settings_ThemeNord	Nord
+Settings_ThemeOneDark	One Dark
+Settings_ThemeDracula	Dracula
+Settings_ThemeTokyoNight	Tokyo Night
+Settings_ThemeCatppuccin	Catppuccin
+Settings_ThemeGruvbox	Gruvbox
+Settings_ThemeMonokai	Monokai
+Settings_AccentOverrideBadge	已覆盖强调色
+Settings_CustomAccent	自定义强调色
+Settings_AccentSV	饱和度与亮度
+Settings_AccentHue	色相
+Settings_AccentCurrent	当前主题强调色
+Settings_AccentCustom	自定义
+Settings_AccentReset	重置
+Settings_Density	文件间距
+Settings_IconFontScale	图标与字体大小
+Settings_ListColumnWidth	列表视图项目宽度
+Settings_IconPack	图标包
+Settings_IconPackSystem	系统
+Settings_IconPackRemix	Remix
+Settings_IconPackPhosphor	Phosphor
+Settings_IconPackTabler	Tabler
+Settings_FolderCustomIcons	文件夹自定义图标（desktop.ini）
+Settings_FolderTags	文件夹颜色标签
+Settings_TagNamesNote	名称去除首尾空白，最多保留 40 个 Unicode 字符。留空恢复默认名称。
+Settings_TagNameFailed	无法保存颜色标签名称。
+Settings_TagNameInvalid	颜色标签名称不能含有控制字符。
+Settings_TagsView	查看分类
+Settings_Animations	动画
+Settings_FontSegoe	Segoe UI Variable
+Settings_FontInter	Inter
+Settings_FontGeist	Geist
+Settings_FontNoto	Noto Sans SC（思源黑体）
+Settings_FontPretendard	Pretendard
+Settings_FontArial	Arial
+Settings_FontVerdana	Verdana
+Settings_FontCalibri	Calibri
+Settings_FontCascadia	Cascadia Code
+Settings_FontConsolas	Consolas
+Settings_FontCourier	Courier New
+Settings_FontMalgun	맑은 고딕（韩文）
+Settings_FontYaHei	微软雅黑 UI
+Settings_FontYuGothic	游ゴシック UI
+Settings_KeysNavigation	导航
+Settings_KeysEdit	编辑
+Settings_KeysEditButton	编辑
+Settings_KeysSelection	选择
+Settings_KeysView	视图
+Settings_KeysHelp	帮助
+Settings_KeysShelf	暂存架
+Settings_KeysResetAll	全部重置
+Settings_KeysSave	保存
+Settings_KeysDiscard	放弃
+Settings_KeysCancel	取消
+Settings_KeysConfirm	确认
+Settings_KeysRecord	记录快捷键
+Settings_KeysRemove	移除快捷键
+Settings_ShortcutsResetOne	重置此命令的快捷键
+Settings_ShortcutsNone	(无)
+Settings_KeysWaiting	请按键…
+Settings_KeysFixed	不可更改
+Settings_KeysReserved	{0} — 系统保留键
+Settings_KeysStructural	{0} — 不可更改
+Settings_KeysConflict	{0} 已用于“{1}”
+Settings_KeysReplace	替换
+Settings_KeysResetPrompt	将所有快捷键恢复为默认值？保存后生效。
+Settings_KeysDiscardPrompt	放弃尚未保存的快捷键修改？
+Settings_KeysLeavePrompt	快捷键有未保存的修改，是否在离开前保存？
+Settings_KeysSaveFailed	无法保存快捷键。修改已保留，请重试。
+Settings_KeysSaving	正在保存…
+Settings_ShortcutsSaved	快捷键已保存
+Settings_AccentRestoreTitle	恢复主题强调色
+Settings_AccentRestoreNote	关闭自定义强调色，保留所选颜色。
+Settings_TagsCategoriesTitle	颜色分类
+Settings_TagsCategoriesNote	在新标签页中打开所有颜色分类。
+Crash_PreviousUncleanLogs	上次异常退出 — 打开日志文件夹
+Crash_PreviousUncleanDumps	上次异常退出 — 打开转储文件夹
+Settings_DefaultTerminal	默认终端
+Settings_TerminalWT	Windows 终端
+Settings_TerminalPowerShell	Windows PowerShell
+Settings_TerminalCmd	命令提示符
+Settings_NextTerminal	下次打开终端时生效。
+Settings_GitIntegration	Git 状态集成
+Settings_GitChecking	正在检测 Git…
+Settings_GitNotInstalled	未检测到 Git
+Settings_GitDetected	已检测到 Git {0}
+Settings_HexPreview	Hex 预览
+Settings_FileHash	文件哈希
+Settings_NextPreview	下次预览时生效。
+Settings_IsolatedThumbs	缩略图隔离（推荐）
+Settings_IsolatedThumbsHybrid	缩略图隔离由应用自动管理。
+Settings_AdvancedLogs	日志
+Settings_AdvancedDumps	崩溃转储
+Settings_OpenLogs	打开日志文件夹
+Settings_OpenDumps	打开转储文件夹
+Settings_AdvancedCopyPath	复制路径
+Settings_ExplorerTakeover	增强型资源管理器接管
+Settings_ExplorerTakeoverNote	文件夹、压缩包和打开 / 保存对话框都用 OrielFolder：设为默认文件管理器，登记为压缩包的打开程序，接管系统的打开和保存对话框，并接管其他程序新开的资源管理器窗口，保留选中项。打开后会弹出 Windows「默认应用」，请在那里为 .zip、.rar 和 .7z 选择 OrielFolder。关闭主窗口后仍在托盘运行，退出后停止接管窗口。
+Settings_ExplorerTakeoverPartial	现在只开了一部分，点高级设置里的「修复」可以补全。
+Settings_DefaultFMDevDisabled	Dev 身份不能更改默认文件关联。
+Settings_ArchiveAssoc	用 OrielFolder 打开压缩包
+Settings_ArchiveAssocOpen	打开 Windows 默认应用…
+Settings_ArchiveAssocChecking	正在检查压缩包登记状态…
+Settings_ArchiveAssocOn	已登记为压缩包的打开程序。
+Settings_ArchiveAssocOff	未登记为压缩包的打开程序。
+Settings_ArchiveAssocOpenFailed	已登记，但无法打开 Windows 默认应用。请在系统设置中手动打开。
+Settings_DefaultFMChecking	正在检查默认文件管理器…
+Settings_DefaultFMOn	OrielFolder 已设为默认文件管理器。
+Settings_DefaultFMOff	OrielFolder 未设为默认文件管理器。
+Settings_DefaultFMRepair	修复
+Settings_DefaultFMRepairNote	补全缺少的登记，或清理残留的空登记。
+Settings_DefaultFMRegPanel	注册表文件导出
+Settings_DefaultFMRegNote	导出 .reg 文件，手动设置或恢复文件夹关联。
+Settings_DefaultFMExportSet	导出设为默认 .reg…
+Settings_DefaultFMExportRestoreReg	导出恢复 .reg…
+Settings_AdvancedData	应用数据
+Settings_OpenData	打开数据文件夹
+Settings_AdvancedDataNote	在新标签页中查看设置与缓存文件。
+Settings_AdvancedPathCopied	路径已复制。
+Settings_AdvancedActionFailed	操作未能完成，详情见日志。
+Settings_DefaultFMExported	注册表文件已导出。
+Settings_DefaultFMRegFilter	注册表文件 (*.reg)
+Settings_AboutVersion	版本 {0}
+Settings_VersionCopied	已复制版本信息。
+Settings_OnboardingDisabled	不再显示引导
+Settings_OnboardingDisabledNote	同时将引导标记为已完成。
+Settings_OnboardingReplay	重新查看引导
+Settings_LicensesLoading	正在加载开源许可…
+Settings_LicensesFailed	无法加载许可文件，请打开许可证文件夹检查安装内容。
+Settings_LicensesCrates	Rust crates（{0}）
+Settings_LicensesNative	原生组件
+Settings_LicensesFonts	字体
+Settings_LicensesIcons	图标包
+Settings_LicensesData	数据
+Settings_LicenseTextLoading	正在加载许可文本…
+Settings_LicenseTextFailed	无法读取此许可文本。
+Settings_UnknownBuild	未知版本
+Settings_VersionInformation	版本信息
+Settings_VersionInformationNote	反馈问题时附上这行信息。
+Settings_LicensesTitle	许可证
+Settings_LicensesNote	随程序发布的第三方组件许可证文本。
+Settings_AboutDataNote	设置、日志与缓存所在的文件夹。
+Settings_OpenFolder	打开文件夹
+Settings_OnboardingTitle	引导
+
+# M9.11 native onboarding; legacy copy, Polish authored locally.
+Onboarding_WelcomeTitle	OrielFolder
+Onboarding_WelcomeSubtitle	重新构想的文件资源管理器。
+Onboarding_MillerTitle	Miller 列
+Onboarding_MillerBody	通过级联列视图深入文件夹。\n按 → 进入，按 ← 返回。
+Onboarding_ThisPC	此电脑
+Onboarding_Projects	项目
+Onboarding_Notes	笔记
+Onboarding_Readme	README.md
+Onboarding_MainSource	window.rs
+Onboarding_AppSource	main.rs
+Onboarding_Assets	assets
+Onboarding_TabsTitle	标签页与分离
+Onboarding_TabsBody	在标签页中打开多个文件夹，\n将标签页拖出可分离为新窗口。
+Onboarding_ShelfTitle	Shelf 与分割视图
+Onboarding_ShelfBody	将文件暂存到 Shelf（右侧边缘），\n分割视图让你在同一窗口内移动文件。
+Onboarding_Source	源
+Onboarding_Destination	目标
+Onboarding_ThemeTitle	选择主题
+Onboarding_ThemeBody	可以随时在设置中更改。
+Onboarding_ShortcutsTitle	常用快捷键
+Onboarding_LegacyImport	从旧版导入配置…
+Onboarding_LegacyHint	先在旧版的 设置 → 导出配置 中导出文件
+Onboarding_Done	开始使用
+Onboarding_Next	下一步
+Onboarding_ThemeHint	系统主题跟随 Windows 设置。
+Onboarding_PageDot	第 {0} 页：{1}
+Onboarding_DefaultFMNote	文件夹、压缩包和打开 / 保存对话框都用 OrielFolder。完成引导时应用，并打开 Windows「默认应用」，请在那里为压缩包选择 OrielFolder。
+Onboarding_BackForward	后退 / 前进
+
+# M9.12 navigation; non-en/zh-Hans temporarily use English.
+Nav_PopupEmpty	没有文件夹
+Nav_TerminalNeedsFolder	请先打开文件系统中的文件夹，再启动终端。
+Nav_NotCached	此文件夹尚未缓存，无法离线浏览。
+Uia_Hidden	隐藏
+Uia_CommandBar	命令栏
+Uia_Address	地址
+Uia_BreadcrumbOverflow	更多父文件夹
+Uia_StatusBar	状态栏
+Uia_NavigationPane	导航窗格
+Uia_Preview	预览
+Uia_Palette	命令面板
+Uia_GitBar	Git 状态
+Uia_Page	第 {0} 页，共 {1} 页
+Uia_ImageDimensions	{0} × {1} 像素
+Uia_PreviousPage	上一页
+Uia_NextPage	下一页
+Uia_ZoomOut	缩小
+Uia_ZoomIn	放大
+Uia_FitPage	适合页面
+Uia_ActualSize	实际大小
+Uia_PageThumbnails	页面缩略图
+Uia_Play	播放
+Uia_PlaybackPosition	播放位置
+Uia_Increase	增大{0}
+Uia_Decrease	减小{0}
+Uia_Cut	已剪切
+Uia_GitClean	无更改
+Uia_GitIgnored	已忽略
+Uia_GitRenamed	已重命名
+Uia_GitAdded	已添加
+Uia_GitConflicted	存在冲突
+Settings_AnimationsDesc	Miller 新列滑入与滚动、提示、收集架、主页卡片阴影、按钮悬停淡入、设置页与引导页过渡。关闭此项（或关闭 Windows 动画效果）后全部立即完成。
+Uia_PreviousItem	上一个项目
+Uia_NextItem	下一个项目
+Uia_EmptyCell	空
+Settings_UpdateTitle	更新
+Settings_UpdateAutoCheck	自动检查更新
+Settings_UpdateAutoCheckNote	每小时检查一次，仅读取 update.json，不发送任何设备或用户标识。
+Settings_UpdateCheck	检查更新
+Settings_UpdateDownloadInstall	下载并安装
+Settings_UpdateDownload	下载
+Settings_UpdateCancel	取消
+Settings_UpdateRetry	重试
+Settings_UpdateOpenFolder	打开所在文件夹
+Settings_UpdateConfirmInstall	安装并重启
+Settings_UpdateStatusUnchecked	未检查。
+Settings_UpdateStatusChecking	正在检查更新…
+Settings_UpdateStatusUpToDate	已是最新版本（{0}）。
+Settings_UpdateStatusAvailable	发现新版本 {0}。
+Settings_UpdateStatusDownloading	正在下载 {0}… {1}%
+Settings_UpdateStatusVerifying	正在校验 {0}…
+Settings_UpdateStatusDownloaded	版本 {0} 已下载。
+Settings_UpdateStatusLaunching	正在启动 {0} 安装程序…
+Settings_UpdateStatusCheckFailed	检查失败：{0}
+Settings_UpdateStatusDownloadFailed	下载失败：{0}
+Settings_UpdateStatusVerifyFailed	校验失败：{0}
+Settings_UpdateStatusPendingIncomplete	上次更新到 {0} 没有完成。日志：{1}
+Settings_UpdateStatusDevUnconfigured	Dev 版未配置更新源。
+Settings_UpdateConfirmPrompt	将关闭 {0} 并安装 {1}，完成后自动重新打开。
+Settings_UpdateErrNetwork	网络请求失败。
+Settings_UpdateErrManifest	更新清单损坏或格式无效。
+Settings_UpdateErrPolicy	更新地址不在允许范围内。
+Settings_UpdateErrHttp	服务器返回 HTTP {0}。
+Settings_UpdateErrSize	下载文件大小不匹配。
+Settings_UpdateErrHash	SHA-256 校验和不匹配。
+Settings_UpdateErrUnsigned	安装包没有签名。
+Settings_UpdateErrSigInvalid	安装包签名无效（文件可能已被修改）。
+Settings_UpdateErrUntrustedSigner	安装包签名者不一致。
+Settings_UpdateErrIo	无法保存或启动安装包。
+Settings_UpdateNotifyTitle	{0} 有新版本
+Settings_UpdateNotifyBody	发现新版本 {0}，点击打开关于页。
+Settings_UpdateCompletedTitle	{0} 已更新
+Settings_UpdateCompletedBody	已更新到 {0}。
+FileDialog_TitleSave	另存为
+FileDialog_TitleOpen	打开
+FileDialog_TitlePickFolder	选择文件夹
+FileDialog_CurrentFolder	当前文件夹
+FileDialog_CurrentFolderTip	转到 OrielFolder 当前打开的文件夹
+FileDialog_NoActiveWindow	当前没有已打开的 OrielFolder 窗口。
+FileDialog_NewFolder	新建文件夹
+FileDialog_NewFolderPlaceholder	文件夹名称
+FileDialog_NativeDialog	原系统框
+FileDialog_NativeDialogTip	在 Windows 系统文件对话框中继续
+FileDialog_FileName	文件名
+FileDialog_SaveAsType	保存类型
+FileDialog_FileType	文件类型
+FileDialog_Save	保存
+FileDialog_Open	打开
+FileDialog_SelectFolder	选择文件夹
+FileDialog_Cancel	取消
+FileDialog_OverwriteTitle	确认替换文件
+FileDialog_OverwriteBody	“{0}”已存在。要替换它吗？
+FileDialog_FileNotFound	找不到文件“{0}”。
+FileDialog_PathNotFound	找不到路径“{0}”。
+FileDialog_InvalidFileName	请输入有效的文件名。
+Settings_FileDialogTakeoverChecking	正在检查打开和保存对话框…
+Settings_FileDialogTakeoverOn	已接管打开和保存对话框。
+Settings_FileDialogTakeoverOff	未接管打开和保存对话框。
+Settings_FileDialogTakeoverConflict	其他应用正在管理打开和保存对话框。
+Settings_FileDialogTakeoverOwner	{0} 正在管理打开和保存对话框。
+Settings_FileDialogTakeoverSwitch	改用 {0}
+Settings_FileDialogTakeoverConfirmPrompt	将由 {0} 接管系统的打开和保存对话框，{1} 不再接管。之后可随时在 {1} 的设置中切换回去。
+Settings_FileDialogTakeoverConfirm	切换
+Settings_FileDialogTakeoverFailed	无法更改文件对话框设置。
+ArchivePasswordExtract	压缩包已加密，输入密码后开始解压
+ArchivePasswordName	压缩包密码
+ArchivePasswordAction	解压
+ArchivePasswordChecking	正在验证…
+ArchivePasswordWrong	密码不正确，请重试

@@ -1,0 +1,815 @@
+//! Per-pane search presentation. The original model/views are moved aside once,
+//! never overwritten by replacement queries. All actual paths stay in the model.
+use super::*;
+use crate::window::search::worker::{Request, Snapshot};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+pub(crate) struct Saved {
+    model: FolderModel,
+    views: Views,
+    path: PathBuf,
+}
+#[derive(Default)]
+pub(crate) struct State {
+    saved: Option<Box<Saved>>,
+    saved_dirty: bool,
+    pub text: String,
+    pub root: PathBuf,
+    archive_from_root: bool,
+    pub generation: u64,
+    pub run: u64,
+    pub token: oriel_fs::CancellationToken,
+    pub status: String,
+    pub source: &'static str,
+    pub done: bool,
+    pub entries: usize,
+    pub distinct: usize,
+    pub capped: bool,
+    pub painted_generation: u64,
+    pub first_painted: bool,
+    pub walk_reported: bool,
+    pub focus_first: bool,
+    pub snapshots_received: u64,
+    pub rows_applied: u64,
+}
+impl State {
+    pub(crate) fn set_checkboxes(&mut self, enabled: bool) {
+        if let Some(saved) = &mut self.saved {
+            saved.views.set_checkboxes(enabled);
+        }
+    }
+    pub(crate) fn relocate_saved(&mut self, old: &Path, new: &Path) {
+        if let Some(saved) = self.saved.as_mut() {
+            if let Some(path) = super::rename::relocate(&saved.path, old, new) {
+                saved.path = path;
+            }
+            saved.views.miller.relocate(&mut saved.model, old, new);
+            if let Some(path) = super::rename::relocate(&saved.model.root, old, new) {
+                saved.model.root = path;
+            }
+            saved.model.tree.relocate(old, new);
+            self.saved_dirty = true;
+        }
+    }
+    pub fn active(&self) -> bool {
+        self.saved.is_some()
+    }
+    fn accepts(&self, generation: u64) -> bool {
+        self.active() && self.generation == generation
+    }
+    fn save_once(
+        &mut self,
+        model: &mut FolderModel,
+        views: &mut Views,
+        path: &Path,
+        next_model: FolderModel,
+        next_views: Views,
+    ) {
+        if self.saved.is_none() {
+            self.saved = Some(Box::new(Saved {
+                model: std::mem::replace(model, next_model),
+                views: std::mem::replace(views, next_views),
+                path: path.to_path_buf(),
+            }));
+        }
+    }
+}
+
+pub(crate) fn searchable_root(path: &Path) -> bool {
+    oriel_core::location::archive_location(path).is_some()
+        || oriel_fs::is_local_drive_path(path) && !path.to_string_lossy().contains("::")
+}
+pub(crate) fn root_for(
+    current: &Path,
+    first: Option<&Path>,
+    from_root: bool,
+    allowed: bool,
+) -> Option<PathBuf> {
+    if !allowed {
+        return None;
+    }
+    if oriel_core::location::archive_location(current).is_some() {
+        // Only the worker's index distinguishes a nested archive from a folder named x.zip.
+        return Some(current.to_owned());
+    }
+    let root = if from_root {
+        first.unwrap_or(current)
+    } else {
+        current
+    };
+    searchable_root(root).then(|| root.to_path_buf())
+}
+struct SearchAnchor {
+    rows: Vec<((u64, u32), f32)>,
+    scroll: f32,
+    axis: usize,
+}
+impl SearchAnchor {
+    fn capture(
+        model: &FolderModel,
+        view: &dyn crate::views::View,
+        mode: crate::views::ViewMode,
+    ) -> Self {
+        let range = view.visible_range(model);
+        let focus = model
+            .selection
+            .focus
+            .and_then(|row| model.position(row))
+            .filter(|p| range.contains(p));
+        let axis = usize::from(mode != crate::views::ViewMode::List);
+        let rows = [focus, Some(range.start)]
+            .into_iter()
+            .flatten()
+            .filter_map(|position| {
+                let row = *model.indices.get(position)?;
+                Some((
+                    model.search_key(row)?,
+                    view.cell_rect(model, position)?[axis],
+                ))
+            })
+            .collect();
+        Self {
+            rows,
+            scroll: view.scroll(),
+            axis,
+        }
+    }
+    fn restore(&self, model: &FolderModel, view: &mut dyn crate::views::View, dpi: f32) {
+        for &(key, coordinate) in &self.rows {
+            if let Some(rect) = model
+                .search_position(key)
+                .and_then(|p| view.cell_rect(model, p))
+            {
+                let delta = (rect[self.axis] - coordinate) * 96.0 / dpi;
+                view.shift_scroll(model, self.scroll + delta - view.scroll());
+                break;
+            }
+        }
+    }
+}
+impl Pane<'_> {
+    pub(crate) fn record_search_pick(&self, path: &Path) {
+        if self.s.search.active() {
+            if let Ok(relative) = path.strip_prefix(&self.s.search.root) {
+                self.w
+                    .search
+                    .pick(&self.s.search.text, relative.to_string_lossy().into_owned());
+            }
+        }
+    }
+    pub(crate) fn restart_search(&mut self, ctx: &mut PaneContext<'_>) {
+        self.s.search.saved_dirty |= self.s.search.active();
+        let text = self.s.search.text.clone();
+        self.w.search.cancel(self.s.id);
+        self.search_text(ctx, &text, false, Instant::now());
+    }
+    pub(crate) fn search_allowed(&self) -> bool {
+        self.s.location == special::Location::RecycleBin
+            || (self.s.location == special::Location::Folder
+                && !self.s.log_page.open
+                && searchable_root(&self.s.navigation.current))
+    }
+    pub(crate) fn search_text(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        text: &str,
+        from_root: bool,
+        started: Instant,
+    ) {
+        if !ctx.first_frame || !self.search_allowed() {
+            return;
+        }
+        if !from_root
+            && !self.s.search.token.is_cancelled()
+            && self.s.search.text == text
+            && (self.in_bin()
+                || (self.s.search.active()
+                    && self
+                        .w
+                        .search
+                        .active
+                        .as_ref()
+                        .is_some_and(|a| a.0 == self.s.id && a.1 == self.s.search.run)))
+        {
+            return;
+        }
+        let content_changed = crate::window::search::worker::content_term(&self.s.search.text)
+            != crate::window::search::worker::content_term(text);
+        self.s.search.text = text.to_owned();
+        if self.in_bin() {
+            if self.s.recycle.set_search_filter(text) {
+                ctx.changed(true);
+            }
+            return;
+        }
+        if text.trim().is_empty() {
+            self.cancel_search(ctx, true);
+            self.s.search.text = text.to_owned();
+            return;
+        }
+        let first = if self.s.search.active() {
+            self.s
+                .search
+                .saved
+                .as_ref()
+                .and_then(|s| s.views.miller.path(0))
+        } else {
+            self.s.views.miller.path(0)
+        };
+        let current = if self.s.search.active() {
+            &self.s.search.root
+        } else if self.in_miller()
+            && oriel_core::location::archive_location(&self.s.navigation.current).is_none()
+        {
+            self.s
+                .views
+                .miller
+                .path(self.s.views.miller.active_index())
+                .unwrap_or(&self.s.navigation.current)
+        } else {
+            &self.s.navigation.current
+        };
+        let Some(root) = root_for(current, first, from_root, true) else {
+            return;
+        };
+        let archive_from_root = (from_root || self.s.search.archive_from_root)
+            && oriel_core::location::archive_location(&root).is_some();
+        let restart = content_changed
+            || archive_from_root != self.s.search.archive_from_root
+            || !self.s.search.active()
+            || self.s.search.token.is_cancelled()
+            || root != self.s.search.root
+            || !self
+                .w
+                .search
+                .active
+                .as_ref()
+                .is_some_and(|a| a.0 == self.s.id && a.1 == self.s.search.run);
+        if restart {
+            self.w.shell.message = None;
+            if let Some((pane, _, _)) = self.w.search.active.as_ref() {
+                self.w.search.cancel(*pane);
+            }
+            self.s.search.token.cancel();
+            self.s.search.token = Default::default();
+            self.s.search.run = self.w.search.next_generation();
+            self.s.search.root = root.clone();
+            self.s.search.archive_from_root = archive_from_root;
+            self.s.search.source = "";
+            self.s.search.first_painted = false;
+            self.s.search.walk_reported = false;
+            self.s.search.snapshots_received = 0;
+            self.s.search.rows_applied = 0;
+            if self.s.search.saved.is_none() {
+                self.finish_rename(ctx, false, false);
+                self.stop_watch(ctx, false);
+                self.cancel_miller_open(ctx);
+                self.s.miller.work.cancel();
+                self.clear_miller_watchers();
+                self.s.load.generation += 1; // invalidate pending folder results
+                self.s.load.loader.cancel();
+                self.s.navigation.fail();
+                self.finish_loading(ctx);
+                let mut model = FolderModel::new(self.s.model.strings);
+                model.show_hidden = self.s.model.show_hidden;
+                model.set_show_file_extensions(self.s.model.show_file_extensions());
+                model.root = root.clone();
+                let mut views = Views::new(self.s.views.mode, self.s.model.strings);
+                views.details = crate::views::details::Details::with_prefs(
+                    self.s.views.details.prefs().clone(),
+                );
+                views.miller.configure(ctx.settings);
+                views.set_checkboxes(ctx.settings.bool_value("ShowCheckboxes").unwrap_or(false));
+                views.list.set_column_width(self.s.views.list.column_width);
+                self.s.search.save_once(
+                    &mut self.s.model,
+                    &mut self.s.views,
+                    &self.s.navigation.current,
+                    model,
+                    views,
+                );
+            }
+            self.s.navigation.current = root.clone();
+            self.s.model.root = root.clone();
+            self.s.views.miller.show_search(&root);
+            self.s.search.status = self.s.model.strings.search_status(false, 0, 0, false);
+            self.s.search.done = false;
+            record(
+                ctx.diag,
+                "search_start",
+                &[("root", &root.to_string_lossy())],
+            );
+        }
+        self.s.search.generation = self.w.search.next_generation();
+        let request = Request {
+            pane: self.s.id,
+            run: self.s.search.run,
+            generation: self.s.search.generation,
+            root,
+            archive_from_root,
+            text: text.to_owned(),
+            hidden: self.s.model.show_hidden,
+            started,
+            cancel: self.s.search.token.clone(),
+        };
+        if let Some(store) = ctx.store {
+            if let Err(err) = self
+                .w
+                .search
+                .submit(request, store.clone(), self.w.window.clone())
+            {
+                error(ctx.diag, &format!("search owner: {err}"));
+            }
+        }
+        self.layout(ctx);
+        ctx.changed(true);
+    }
+    pub(crate) fn cancel_search(&mut self, ctx: &mut PaneContext<'_>, restore: bool) {
+        self.s.search.token.cancel();
+        self.w.search.cancel(self.s.id);
+        self.s.search.generation = self.w.search.next_generation();
+        self.s.search.text.clear();
+        self.s.search.archive_from_root = false;
+        self.s.search.status.clear();
+        self.s.search.source = "";
+        self.s.search.focus_first = false;
+        let saved_dirty = std::mem::take(&mut self.s.search.saved_dirty);
+        if let Some(saved) = self.s.search.saved.take() {
+            // Restore also when leaving, so pending navigation starts from the
+            // actual folder state rather than treating search rows as a listing.
+            self.s.model = saved.model;
+            self.s.views = saved.views;
+            self.s.model.refresh_cloud();
+            self.s.views.miller.refresh_cloud();
+            self.s.navigation.current = saved.path;
+            if restore {
+                self.schedule_watch(ctx);
+                self.layout(ctx);
+                if saved_dirty || self.s.model.listing.is_none() {
+                    self.request_refresh(ctx, false);
+                }
+            }
+            ctx.changed(true);
+        }
+        crate::window::search::post_sync(ctx.hwnd);
+    }
+    pub(crate) fn accept_search(&mut self, ctx: &mut PaneContext<'_>, snapshot: Snapshot) -> bool {
+        if snapshot.pane != self.s.id || !self.s.search.accepts(snapshot.generation) {
+            return false;
+        }
+        if let Some(root) = snapshot.archive_root {
+            if root != self.s.search.root {
+                self.s.navigation.current = root.clone();
+                self.s.model.root = root.clone();
+                self.s.views.miller.show_search(&root);
+                self.s.search.root = root;
+            }
+        }
+        let new_query = snapshot.text != self.s.search.text
+            || self.s.search.painted_generation != snapshot.generation;
+        let anchor = SearchAnchor::capture(&self.s.model, self.s.views.active(), self.s.views.mode);
+        let remap = self
+            .s
+            .model
+            .set_search_rows(snapshot.rows, snapshot.order, new_query);
+        self.s.search.snapshots_received += 1;
+        self.s.search.rows_applied += u64::from(remap.is_some());
+        if let Some(remap) = &remap {
+            if remap.same_corpus() {
+                self.s
+                    .views
+                    .active_mut()
+                    .remap_search(&self.s.model, &|id| remap.row(id));
+            } else {
+                self.s.views.active_mut().refresh(&self.s.model);
+            }
+            if !new_query {
+                anchor.restore(&self.s.model, self.s.views.active_mut(), ctx.g.dpi());
+            }
+        }
+        self.s.search.source = snapshot.source;
+        self.s.search.entries = snapshot.entries;
+        self.s.search.distinct = snapshot.distinct;
+        self.s.search.capped = snapshot.capped;
+        self.s.search.done = snapshot.done;
+        self.s.search.status = self.s.model.strings.search_status(
+            snapshot.done,
+            snapshot.total,
+            snapshot.folders,
+            snapshot.capped,
+        );
+        if snapshot.total > 10_000 && snapshot.done {
+            self.s.search.status = self.s.model.strings.search_limited(snapshot.total);
+        }
+        if snapshot.capped {
+            self.s
+                .search
+                .status
+                .push_str(self.s.model.strings.search_corpus_cap());
+        }
+        if let Some(message) = &snapshot.error {
+            error(ctx.diag, message);
+            let message = snapshot.archive_error.map_or(message.as_str(), |kind| {
+                self.s.model.strings.folder_error(kind)
+            });
+            self.s.search.status.push_str(&format!(" ({message})"));
+        }
+        if self.s.search.focus_first {
+            self.search_focus_list(ctx);
+        }
+        if let Some(old) = remap.and_then(|r| r.old) {
+            self.w.search.recycle(old);
+        }
+        ctx.changed(true);
+        true
+    }
+    pub(crate) fn search_focus_list(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.in_bin() {
+            self.s.recycle.move_key(0x24, false, false);
+            self.s.recycle.space(false);
+            ctx.ui.input.focus(&ctx.ui.tree, Some(ctx.ui.content), true);
+            ctx.changed(true);
+            return;
+        }
+        self.s.search.focus_first = self.s.model.indices.is_empty() && !self.s.search.done;
+        if let Some(&id) = self.s.model.indices.first() {
+            self.s
+                .model
+                .selection
+                .click(&self.s.model.indices, id, false, false);
+        }
+        ctx.ui.input.focus(&ctx.ui.tree, Some(ctx.ui.content), true);
+        self.ensure_focus_visible();
+        ctx.changed(true);
+    }
+    pub(crate) fn open_search_result(&mut self, ctx: &mut PaneContext<'_>, id: u32) -> bool {
+        if !self.s.search.active() {
+            return false;
+        }
+        crate::window::search::post_blur(ctx.hwnd);
+        let target = self
+            .s
+            .model
+            .entry(id)
+            .map(|e| (e.is_dir(), e.name_string()))
+            .zip(self.s.model.path_of(id));
+        if let Some(((directory, name), path)) = target {
+            if directory {
+                self.record_search_pick(&path);
+                self.cancel_search(ctx, true);
+                self.request_folder(ctx, path, None);
+            } else {
+                self.open_file(ctx, name, path);
+            }
+        }
+        true
+    }
+}
+impl Drop for State {
+    fn drop(&mut self) {
+        self.token.cancel();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reported_folder_is_empty_while_search_results_are_active() {
+        let mut p =
+            super::super::current_folder_tests::pane(crate::views::ViewMode::Details, false);
+        p.s.search.save_once(
+            &mut p.s.model,
+            &mut p.s.views,
+            &p.s.navigation.current,
+            super::FolderModel::new(&crate::strings::EN),
+            crate::views::Views::new(crate::views::ViewMode::Details, &crate::strings::EN),
+        );
+        assert!(p.s.search.active());
+        assert!(p.as_pane().reported_folder_path().as_os_str().is_empty());
+    }
+    use super::*;
+    use crate::views::{View, ViewMode};
+    fn listing(names: &[&str]) -> Arc<oriel_fs::FolderListing> {
+        Arc::new(oriel_fs::FolderListing {
+            entries: names
+                .iter()
+                .map(|name| oriel_fs::Entry::new(name.encode_utf16().collect(), 0, 0, 0).unwrap())
+                .collect(),
+            directory_mtime: 0,
+            timings: Default::default(),
+        })
+    }
+    fn prepared(ids: Vec<u32>) -> Arc<model::SearchRows> {
+        let names: Vec<_> = ids
+            .iter()
+            .map(|id| format!("report_{id:05}_预算.log"))
+            .collect();
+        model::SearchRows::paged(1, ids, false, move |i| {
+            let name = &names[i];
+            let entry = oriel_fs::Entry::new(name.encode_utf16().collect(), 0, 0, 0).unwrap();
+            (
+                entry,
+                PathBuf::from(r"D:\root\src\ui").join(name),
+                r"src\ui".into(),
+            )
+        })
+    }
+    #[test]
+    fn streaming_keeps_focus_screen_position_cached_cells_and_scroll_animation() {
+        let engine = oriel_render::TextEngine::new().unwrap();
+        for dpi in [96, 144, 192] {
+            let mut model = FolderModel::new(&crate::strings::EN);
+            let rows = prepared((0..10_000).collect());
+            model.set_search_rows(rows.clone(), rows.order.clone(), true);
+            model.selection.click(&model.indices, 0, false, false);
+            let mut view = crate::views::details::Details::new();
+            view.layout(&model, [0.0, 0.0, 1000.0, 600.0], dpi, Default::default());
+            for _ in 0..150 {
+                view.key_move(&mut model, selection::Move::Down, false, false);
+            }
+            view.wheel(&model, -120, false, 3, 0.0);
+            view.tick(40.0);
+            view.prepare(&model, &engine, &|_| "date".into(), ",")
+                .unwrap();
+            let scale = dpi as f32 / 96.0;
+            let before = view
+                .cell_rect(&model, model.focus_position().unwrap())
+                .unwrap()[1]
+                - view.scroll() * scale;
+            let remaining = view.y.target - view.y.position;
+            assert!(remaining > 0.0);
+            let anchor = SearchAnchor::capture(&model, &view, ViewMode::Details);
+            // 520 better-ranked identities arrive above the held-key focus.
+            let rows = prepared((10_000..10_520).chain(0..9480).collect());
+            let remap = model
+                .set_search_rows(rows.clone(), rows.order.clone(), false)
+                .unwrap();
+            view.remap_search(&model, &|id| remap.row(id));
+            anchor.restore(&model, &mut view, dpi as f32);
+            assert_eq!(model.focus_position(), Some(670));
+            assert!(model.paged_search().is_some());
+            assert_eq!(model.search_key(670), Some((1, 150)));
+            assert_eq!(model.search_location(670).unwrap(), r"src\ui");
+            assert!(model
+                .entry(670)
+                .unwrap()
+                .name_string()
+                .starts_with("report_00150_"));
+            let after = view.cell_rect(&model, 670).unwrap()[1] - view.scroll() * scale;
+            assert!((after - before).abs() < 0.01, "focus jumped at {dpi} DPI");
+            assert!(
+                (view.y.target - view.y.position - remaining).abs() < 0.01,
+                "scroll animation lost"
+            );
+            view.prepare(&model, &engine, &|_| "date".into(), ",")
+                .unwrap();
+            assert_eq!(
+                view.layouts_created(),
+                0,
+                "unchanged visible text must be reused"
+            );
+            for _ in 0..150 {
+                view.key_move(&mut model, selection::Move::Down, false, false);
+            }
+            assert_eq!(model.focus_position(), Some(820));
+            assert_eq!(model.selection.selected.len(), 1);
+        }
+    }
+    #[test]
+    fn unchanged_top_k_is_progress_only_without_model_or_asset_invalidation() {
+        let mut model = FolderModel::new(&crate::strings::EN);
+        let rows = prepared((0..10_000).collect());
+        model.set_search_rows(rows.clone(), rows.order.clone(), true);
+        let seen = (
+            model.text_generation,
+            model.icons.generation,
+            model.thumbs.generation,
+        );
+        for _ in 0..100 {
+            assert!(model
+                .set_search_rows(rows.clone(), rows.order.clone(), false)
+                .is_none());
+        }
+        assert_eq!(
+            (
+                model.text_generation,
+                model.icons.generation,
+                model.thumbs.generation
+            ),
+            seen
+        );
+    }
+    #[test]
+    fn streaming_group_boundaries_refresh_when_row_and_group_counts_are_equal() {
+        let mut model = FolderModel::new(&crate::strings::EN);
+        let rows = model::SearchRows::new(
+            1,
+            vec![1, 2, 3],
+            listing(&["a1", "b1", "b2"]),
+            vec![
+                PathBuf::from("a1"),
+                PathBuf::from("b1"),
+                PathBuf::from("b2"),
+            ],
+            vec![String::new(); 3],
+        );
+        model.set_search_rows(rows.clone(), rows.order.clone(), true);
+        model.set_group_by(group::GroupBy::Name);
+        let mut view = crate::views::details::Details::new();
+        view.layout(&model, [0.0, 0.0, 1000.0, 600.0], 96, Default::default());
+        assert!(matches!(
+            view.row_kind(2),
+            crate::views::details::RowKind::Header(1)
+        ));
+        let rows = model::SearchRows::new(
+            1,
+            vec![1, 4, 2],
+            listing(&["a1", "a2", "b1"]),
+            vec![
+                PathBuf::from("a1"),
+                PathBuf::from("a2"),
+                PathBuf::from("b1"),
+            ],
+            vec![String::new(); 3],
+        );
+        let remap = model
+            .set_search_rows(rows.clone(), rows.order.clone(), false)
+            .unwrap();
+        view.remap_search(&model, &|id| remap.row(id));
+        assert!(matches!(
+            view.row_kind(2),
+            crate::views::details::RowKind::Item(1)
+        ));
+        assert!(matches!(
+            view.row_kind(3),
+            crate::views::details::RowKind::Header(1)
+        ));
+    }
+    #[test]
+    #[ignore = "release headless 10000-row streaming apply measurement"]
+    fn streaming_apply_bench() {
+        let mut model = FolderModel::new(&crate::strings::EN);
+        let mut times = Vec::new();
+        for frame in 0..121 {
+            let ids: Vec<_> = (0..10_000).map(|i| (i + frame * 13) % 11_000).collect();
+            let rows = prepared(ids);
+            let order = rows.order.clone();
+            let started = Instant::now();
+            let remap = model.set_search_rows(rows, order, frame == 0);
+            if frame != 0 {
+                times.push(started.elapsed().as_secs_f64() * 1000.0);
+            }
+            // The real pane returns this owned payload to the search owner.
+            drop(remap);
+            if frame == 0 {
+                model.selection.click(&model.indices, 500, false, false);
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "APPLY rows=10000 samples={} p50_ms={:.4} p99_ms={:.4} max_ms={:.4}",
+            times.len(),
+            times[times.len() / 2],
+            times[times.len() * 99 / 100],
+            times[times.len() - 1]
+        );
+    }
+    #[test]
+    fn replacing_search_preserves_original_columns_selection_and_path_and_drops_stale() {
+        let mut state = State::default();
+        let mut model = FolderModel::new(&crate::strings::EN);
+        model.root = PathBuf::from("D:\\before");
+        model.set_listing(listing(&["selected.txt"]));
+        model.selection.click(&model.indices, 0, false, false);
+        let original_selection = model.selection.clone();
+        let mut views = Views::new(ViewMode::MillerColumns, model.strings);
+        views.miller.show_search(&model.root);
+        let path = model.root.clone();
+        state.save_once(
+            &mut model,
+            &mut views,
+            &path,
+            FolderModel::new(&crate::strings::EN),
+            Views::new(ViewMode::MillerColumns, &crate::strings::EN),
+        );
+        state.generation = 42;
+        assert!(state.accepts(42));
+        assert!(!state.accepts(41));
+        state.relocate_saved(Path::new("D:\\before"), Path::new("D:\\after"));
+        state.save_once(
+            &mut model,
+            &mut views,
+            Path::new("D:\\replacement"),
+            FolderModel::new(&crate::strings::EN),
+            Views::new(ViewMode::Details, &crate::strings::EN),
+        );
+        let saved = state.saved.take().unwrap();
+        assert_eq!(saved.path, PathBuf::from("D:\\after"));
+        assert_eq!(saved.model.selection, original_selection);
+        assert_eq!(saved.views.miller.path(0), Some(Path::new("D:\\after")));
+        assert!(!state.accepts(42));
+    }
+    #[test]
+    fn same_leaf_names_keep_path_identity_location_sort_and_selection_while_streaming() {
+        let mut model = FolderModel::new(&crate::strings::EN);
+        model.root = PathBuf::from("D:\\root");
+        let a = PathBuf::from("D:\\root\\a\\report.pdf");
+        let b = PathBuf::from("D:\\root\\b\\report.pdf");
+        model.set_search_snapshot(
+            listing(&["report.pdf", "report.pdf"]),
+            vec![a.clone(), b.clone()],
+            vec!["a".into(), "b".into()],
+            true,
+            Some((1, vec![10, 20])),
+        );
+        model.selection.click(&model.indices, 1, false, false);
+        let generation = model.listing_generation;
+        model.set_search_snapshot(
+            listing(&["report.pdf", "report.pdf"]),
+            vec![b.clone(), a.clone()],
+            vec!["b".into(), "a".into()],
+            false,
+            Some((1, vec![20, 10])),
+        );
+        assert_eq!(model.selection.focus, Some(0));
+        assert_eq!(model.selection.anchor, Some(0));
+        assert!(model.selection.selected.contains(&0));
+        assert_eq!(model.path_of(0), Some(b));
+        assert_eq!(model.listing_generation, generation);
+        assert_eq!(model.search_locations[0], "b");
+        model.search_location_desc = Some(false);
+        model.search_relevance = false;
+        model.resort();
+        assert_eq!(model.indices, [1, 0]);
+        model.set_search_snapshot(
+            listing(&["report.pdf"]),
+            vec![a],
+            vec!["a".into()],
+            true,
+            None,
+        );
+        assert!(model.selection.selected.is_empty());
+        assert_eq!(model.search_location_desc, None);
+    }
+    #[test]
+    fn new_corpus_does_not_reuse_other_paths_with_the_same_entry_ids() {
+        let mut model = FolderModel::new(&crate::strings::EN);
+        let a = PathBuf::from("D:\\root\\a\\report.pdf");
+        let b = PathBuf::from("D:\\root\\b\\report.pdf");
+        model.set_search_snapshot(
+            listing(&["report.pdf", "report.pdf"]),
+            vec![a.clone(), b],
+            vec!["a".into(), "b".into()],
+            true,
+            Some((1, vec![10, 20])),
+        );
+        model.selection.click(&model.indices, 1, false, false);
+        model.set_search_snapshot(
+            listing(&["report.pdf", "report.pdf"]),
+            vec![a, PathBuf::from("d:\\ROOT\\B\\REPORT.pdf")],
+            vec!["a".into(), "b".into()],
+            true,
+            Some((2, vec![20, 10])),
+        );
+        assert_eq!(model.selection.focus, Some(1));
+        assert!(model.selection.selected.contains(&1));
+    }
+    #[test]
+    fn nested_archive_root_search_keeps_the_path_for_the_worker() {
+        let current = Path::new(r"archive://D:\outer.zip/sub/inner.7z/dir.zip/x");
+        for from_root in [false, true] {
+            assert_eq!(
+                root_for(current, None, from_root, true).as_deref(),
+                Some(current)
+            );
+        }
+    }
+    #[test]
+    fn roots_are_current_or_first_local_column_only() {
+        let current = Path::new("D:\\work\\src");
+        let first = Path::new("D:\\");
+        assert_eq!(
+            root_for(current, Some(first), false, true).as_deref(),
+            Some(current)
+        );
+        assert_eq!(
+            root_for(current, Some(first), true, true).as_deref(),
+            Some(first)
+        );
+        for path in [
+            "",
+            "PC",
+            "home://",
+            "log://",
+            "archive.zip::folder",
+            "ftp://host",
+            "\\\\server\\share",
+        ] {
+            assert!(root_for(Path::new(path), None, false, true).is_none());
+        }
+        assert!(root_for(current, None, false, false).is_none());
+    }
+}

@@ -1,0 +1,51 @@
+{
+  "format": "SPAN Dev Configuration",
+  "version": 1,
+  "preferences": {
+    "Theme": "dark",
+    "Language": "zh-Hans",
+    "ShowHiddenFiles": false,
+    "ShowFileExtensions": true,
+    "IconFontScale": "2.5",
+    "Density": "spacious",
+    "MillerSortBy": "Modified",
+    "MillerSortAsc": false,
+    "UndoHistorySize": 30,
+    "ListColumnWidth": 900,
+    "CustomSidebarWidth": 275.5,
+    "DefaultViewMode": 4,
+    "LastUsedFolderViewMode": 8,
+    "ZipLegacyCodePage": 949,
+    "ProductIcon": "classic",
+    "Tab1StartupPath": "C:\\Example\\Docs",
+    "FavoritesOrderJson": "[\"C:\\\\Example\\\\Docs\",\"C:\\\\Example\\\\Pictures\"]",
+    "KeyBindingsJson": "{\"version\":1,\"overrides\":[{\"command\":\"span.edit.copy\",\"keys\":[\"Ctrl+C\"]}]}",
+    "PreviewLabelPresetsJson": "[{\"text\":\"待核对\",\"color\":\"#123456\"}]",
+    "PreviewToolbarOrderJson": "[\"exportPdf\",\"tool-pen\"]",
+    "EnableWasdNavigation": true,
+    "ShowDeveloperMenu": false,
+    "StartupBehavior": 1,
+    "ListShowSize": true,
+    "ListShowDate": true,
+    "ViewGroupBy": "None",
+    "EnableCrashReporting": false
+  },
+  "workspaces": [
+    {
+      "id": "example-docs", "name": "示例文档", "activeTabIndex": 1,
+      "createdAt": "2026-01-01T12:00:00Z", "lastUsedAt": "2026-02-02T13:00:00Z",
+      "tabs": [
+        { "id": "docs-1", "path": "C:\\Example\\Docs", "header": "Docs", "viewMode": 0, "iconSize": 3 },
+        { "id": "docs-2", "path": "C:\\Example\\Notes", "header": "Notes", "viewMode": 8, "iconSize": 4 }
+      ]
+    },
+    {
+      "id": "example-media", "name": "Example media", "activeTabIndex": 0,
+      "createdAt": "2026-01-01T12:00:00Z", "lastUsedAt": "2026-02-01T13:00:00Z",
+      "tabs": [
+        { "id": "media-1", "path": "C:\\Example\\Pictures", "header": "Pictures", "viewMode": 4, "iconSize": 4 },
+        { "id": "media-2", "path": "C:\\Example\\Video", "header": "Video", "viewMode": 1, "iconSize": 3 }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+[package]
+name = "oriel-preview"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+oriel-core.workspace = true
+oriel-archive = { path = "../oriel-archive" }
+miniz_oxide = "=0.8.9"
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -32,6 +32,21 @@ result is only built/run as Dev and nothing above is executed.
 - The permission covers that request only; it does not carry over to later tasks or sessions.
 - Restate the scope (which branch, which identity, which artifact, output folder `D:\codex\...`) before running anything.
 - Record in the task `handoff.md` that release work was explicitly requested, with the user's wording.
+- **How a release is made** (1.0.2, 1.0.3):
+  1. Create a release branch from `main`, which keeps the release identity, in a temporary worktree.
+     The worktree must sit next to `.tools`, because `package-oriel.ps1` uses `..\.tools`.
+  2. `git merge --no-ff rename/orielfolder`.
+  3. Bump the version in `OrielFolder.csproj`, `Package.appxmanifest`, `installer/OrielFolder.iss`, `package-oriel.ps1` and `README.md`.
+  4. Build and sign **outside the Claude container** through WMI (`Win32_Process.Create`), with the existing
+     F7940CE8 certificate only. The scripts are in `D:\codex\release-1.0.3\`.
+  5. Update `dist/`, fast-forward `main`, add the tag, and create the GitHub Release.
+- **The merge conflicts on the manifest `Identity` block.** Keep the release values. Also check the
+  `windows.startupTask` extension: its `Executable` must be `OrielFolder.exe` and its `DisplayName` must be
+  `OrielFolder`, because `$targetnametoken$` is not expanded inside extensions.
+  `StartupLaunchRulesTests` fails if they don't match `AssemblyName` / `VisualElements`.
+- **Dev registration:** a Dev manifest change that adds extensions needs a higher Dev package version
+  (an in-place re-register, which keeps the data). Never remove the package and register it again
+  (`dev-reregister-wipes-data`).
 
 ## If unsure
 

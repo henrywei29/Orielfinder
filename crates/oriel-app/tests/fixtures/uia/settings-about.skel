@@ -1,0 +1,4 @@
+Window "Settings"
+  Tab "Settings" {Selection}
+    TabItem "About" {SelectionItem}
+  Pane "About"

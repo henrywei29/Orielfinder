@@ -1,0 +1,23 @@
+[package]
+name = "oriel-ops"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+oriel-core = { path = "../oriel-core" }
+oriel-archive = { path = "../oriel-archive" }
+oriel-fs = { path = "../oriel-fs" }
+serde_json.workspace = true
+# Batch-rename regex mode (prd decision 10): small, no Unicode tables.
+regex-lite = { version = "=0.1.9", default-features = false, features = ["std", "string"] }
+
+[dependencies.windows]
+workspace = true
+features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_Time", "Win32_Security"]
+
+[lints]
+workspace = true
+
+[dev-dependencies.windows]
+workspace = true
+features = ["Win32_System_ProcessStatus"]

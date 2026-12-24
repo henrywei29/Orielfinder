@@ -1,0 +1,31 @@
+{
+  "id": "m3-5-details",
+  "name": "m3-5-details",
+  "title": "M3.5 详细视图扩展",
+  "description": "Implement M3.5 from the parent PRD: Details header layout and menu, folder sizes, grouping, inline tree, filter bar, and Downloads sorting.",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P0",
+  "creator": "developer",
+  "assignee": "developer",
+  "createdAt": "2026-11-13",
+  "completedAt": "2026-11-14",
+  "branch": "rewrite/v2",
+  "base_branch": "rewrite/v2",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "11-12-m3-views",
+  "relatedFiles": [
+    ".trellis/tasks/11-12-m3-views/prd.md"
+  ],
+  "notes": "",
+  "meta": {
+    "handoff": "D:\\codex\\OrielFolder\\2026-11-13-M3.5-Details-交接.md",
+    "m3_4_user_acceptance": "passed by user 2026-11-13"
+  }
+}

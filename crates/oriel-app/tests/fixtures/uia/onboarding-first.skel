@@ -1,0 +1,5 @@
+Window "Introduction"
+  Pane "OrielFolder"
+  List "Introduction" {Selection}
+    ListItem "*OrielFolder*" {SelectionItem,Invoke}
+  Button "Next" {Invoke}

@@ -2,9 +2,9 @@
 name: WinUI component guidelines
 description: XAML view/control conventions, bindings, 4-view and split-pane parity for OrielFolder
 paths:
-  - "src/OrielFolder/OrielFolder/**/*.xaml"
-  - "src/OrielFolder/OrielFolder/Views/**"
-  - "src/OrielFolder/OrielFolder/Controls/**"
+  - "legacy/v1/src/OrielFolder/OrielFolder/**/*.xaml"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Views/**"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Controls/**"
 ---
 
 # Component (View / Control) Guidelines

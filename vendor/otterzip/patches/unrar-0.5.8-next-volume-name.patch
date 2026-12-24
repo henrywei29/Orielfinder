@@ -1,0 +1,17 @@
+--- a/src/open_archive.rs
++++ b/src/open_archive.rs
+@@ -513,10 +513,10 @@
+         let user_data = unsafe { &mut *(user_data as *mut Userdata<M::Output>) };
+         match msg {
+             native::UCM_CHANGEVOLUMEW => {
+-                // 2048 seems to be the buffer size in unrar,
+-                // also it's the maximum path length since 5.00.
+-                let next =
+-                    unsafe { widestring::WideCString::from_ptr_truncate(p1 as *const _, 2048) };
++                // OrielFolder patch: UnRAR 7 passes a std::wstring that is only as long as the
++                // path (RAR_VOL_NOTIFY). Copying a fixed 2048 characters read past its end and
++                // crashed the process. The string is always nul-terminated, so stop there.
++                let next = unsafe { widestring::WideCString::from_ptr_str(p1 as *const _) };
+                 user_data.1 = Some(next);
+                 match p2 {
+                     // Next volume not found. -1 means stop

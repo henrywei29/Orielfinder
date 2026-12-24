@@ -1,0 +1,37 @@
+component      : otterzip_ffi.dll (OtterZip native archive engine)
+source repo    : https://github.com/LumiBearStudio/OtterZip
+tag            : v1.2.3.0
+commit         : 5cb9053374c5e88484b508af61bf16b3040ed7a1
+patches        : patches/unrar-0.5.8-next-volume-name.patch (unrar crate 0.5.8)
+                 Upstream copies 4096 bytes from a shorter string when it moves
+                 to the next part of a split RAR, which crashed the process.
+architecture   : x64 (IMAGE_FILE_MACHINE_AMD64)
+abi version    : 9   (otterzip_abi_version())
+size           : 5809664 bytes
+sha256         : 2b58df5e5ded0c7b4ac58b7df37feb7510e475adf22ac43cfa90c5acbb5e8442
+built on       : 2026-12-22 (rustc 1.99.1, CMake 3.31.6, Ninja)
+build command  : CMAKE_GENERATOR=Ninja
+                 RUSTFLAGS="-C target-feature=+crt-static" cargo build -p otterzip-ffi --release
+                 --config "patch.crates-io.unrar.path='<patched unrar 0.5.8>'"
+
+verification at import time:
+  [PASS] no VCRUNTIME140 / VCRUNTIME140_1 / MSVCP140 imports
+         (a CRT-redistributable dependency caused a Microsoft Store
+          certification failure on 2026-07-21, policy 10.1.2.10)
+  [PASS] machine = x64
+  [PASS] otterzip_abi_version() == 9
+  [PASS] the archive tests of oriel-fs and oriel-ops (7z, RAR)
+  [PASS] split RAR sets, new and old part names, solid and encrypted: more than
+         9000 reads and extractions on 1 and 6 threads, every file identical to
+         the original. The unpatched DLL crashed in 12 of 16 such runs.
+
+license        : Rust core (crates/**) is MIT OR Apache-2.0.
+                 The binary statically links the unrar / unrar_sys crates,
+                 which embed UnRAR sources (C) Alexander Roshal.
+                 SPAN uses UnRAR to EXTRACT RAR archives only and never
+                 creates them. See LICENSE.md (UnRAR Exception) and
+                 OpenSourceLicenses.md before shipping this DLL.
+
+GPL corresponding source: this release's DLL is built from the commit
+recorded above plus the listed patches. Keep that SHA pinned in the GitHub
+Release notes.

@@ -1,0 +1,1261 @@
+# Key<TAB>text; empty translations use English.
+AuthMethodLabel	驗證方式
+AuthPassword	密碼
+BatchRename_Digits	位數
+BatchRename_Find	尋找
+BatchRename_Numbering	編號
+BatchRename_Pattern	模式
+BatchRename_Prefix	前綴
+BatchRename_Preview	預覽
+BatchRename_Replace	取代
+BatchRename_ReplacePlaceholder	取代為
+BatchRename_Suffix	後綴
+BatchRename_UseRegex	使用規則運算式
+Cancel	取消
+CloudStatus_Local	可在本機使用
+CloudStatus_Online	僅限線上使用
+CloudStorage	雲端儲存空間
+Cmd_Group_GoToSettings	前往設定
+Cmd_StateOff	關
+Cmd_StateOn	開
+ColumnCloudStatus	狀態
+CommandPalette_Actions	動作
+CommandPalette_Placeholder	輸入命令或搜尋...
+CommandPalette_Tabs	索引標籤
+CompressToZip	壓縮為 ZIP
+Connect	連線
+ConnectToServer	連線到伺服器
+Copy	複製
+CopyPath	複製路徑
+Cut	剪下
+DateModified	修改日期
+Delete	刪除
+Details	詳細資料
+DevicesAndDrives	裝置和磁碟機
+DisconnectDrive	中斷連線
+DiskCleanup	磁碟清理
+DragAddToFavorites	新增到我的最愛
+Drive_LocalDisk	本機磁碟
+Drive_Network	網路磁碟機
+DuplicateSuffix	 - 複本
+Eject	退出
+Error_AccessDenied	存取被拒絕
+Error_Disconnected	伺服器連線已中斷
+Error_NetworkPath	無法存取網路路徑: {0}
+ExtraLargeIcons	超大圖示
+ExtractHere	解壓縮到此處
+Favorites	我的最愛
+FileType_File	檔案
+FileType_Folder	資料夾
+FilterAll	全部
+FilterError	錯誤
+FolderItemCount	{0} 個項目
+FolderItemCount_Few	{0} 個項目
+GitStatus_Untracked	未追蹤
+Git_Deleted	已刪除
+Git_Modified	已修改
+GroupBy	分組依據
+Group_Empty	空 (0 B)
+Group_Folders	資料夾
+Group_Huge	超大 (> 1 GB)
+Group_Large	大 (< 1 GB)
+Group_LastMonth	上個月
+Group_LastWeek	上週
+Group_Medium	中等 (< 128 MB)
+Group_Older	很久以前
+Group_Small	小 (< 1 MB)
+Group_ThisMonth	本月稍早
+Group_ThisWeek	本週稍早
+Group_Tiny	極小 (< 16 KB)
+Group_Today	今天
+Group_Unknown	未知
+Group_Yesterday	昨天
+Help_AddressBar	聚焦網址列
+Help_BackForward	上一頁 / 下一頁
+Help_CloseTab	關閉索引標籤
+Help_ColumnNav	在欄之間移動
+Help_Edit	編輯
+Help_Help	說明
+Help_Navigation	瀏覽
+Help_NewTab	新增索引標籤
+Help_NewWindow	新增視窗
+Help_NextTab	下一個索引標籤
+Help_PasteShortcut	貼上為捷徑
+Help_PermanentDelete	永久刪除
+Help_Selection	選取
+Help_Settings	設定
+Help_ToggleHidden	切換隱藏檔案
+Home	首頁
+HomeSearch	搜尋首頁
+Host	主機
+Icons	圖示
+InvertSelection	反向選取
+KnownFolder_Desktop	桌面
+KnownFolder_Documents	文件
+KnownFolder_Downloads	下載
+KnownFolder_Music	音樂
+KnownFolder_Pictures	圖片
+KnownFolder_Videos	影片
+Label_OpenContainingFolder	開啟所在資料夾
+Language_Polish	Polski
+LargeIcons	大圖示
+LogMore	... 及其他{0}個
+LogRedo	取消復原
+Log_Clear	清除
+Log_Empty	尚無操作記錄。
+Log_Yesterday	昨天 {0}
+Move	移動
+Name	名稱
+Network	網路
+NetworkBrowse	瀏覽網路
+NetworkLocations	網路位置
+New	新增
+NewFolder	新增資料夾
+NewTextDocument	文字文件
+None	無
+OK	確定
+Op_ArchiveCorrupted	封存檔已損毀
+Op_ArchiveDiskFull	磁碟已滿
+Op_ArchiveEntryNotFound	封存檔中沒有該項目
+Op_ArchiveMissingVolume	分割封存檔缺少部分檔案
+Op_ArchiveNotFound	找不到該封存檔
+Op_ArchivePasswordRequired	此封存檔需要密碼
+Op_ArchivePermissionDenied	沒有寫入該資料夾的權限
+Op_ArchiveTooLarge	空間不足，無法解壓縮此封存檔
+Op_ArchiveUnsafePath	封存檔包含不安全的檔案路徑
+Op_ArchiveUnsupported	不支援此封存檔格式
+Op_ExtractFailed	無法解壓縮此封存檔
+Op_PathNotFoundShort	找不到路徑
+Op_Rename	將「{0}」重新命名為「{1}」
+Open	開啟
+OpenTerminal	開啟終端機
+OperationCancelled	作業已取消
+Overwrite	覆蓋
+Paste	貼上
+Port	連接埠
+Preview_Album	專輯
+Preview_ArchiveError	無法讀取壓縮檔
+Preview_ArchiveFiles	{0}個檔案、{1}個資料夾
+Preview_Artist	演出者
+Preview_BytesShowing	顯示{1}位元組中的前{0}位元組
+Preview_CannotReadArchive	無法讀取封存檔
+Preview_Compressed	壓縮大小
+Preview_Duration	持續時間
+Preview_EmptyFile	[空檔案]
+Preview_ErrorReadingArchive	讀取封存檔錯誤
+Preview_Git	Git
+Preview_HashCalculating	計算中...
+Preview_Original	原始大小
+Preview_Resolution	解析度
+Preview_Truncated	[預覽已截斷...]
+Progress_Pause	暫停
+Properties	內容
+Protocol	通訊協定
+QuickLook_CopyText	複製文字
+QuickLook_Rotate	旋轉
+QuickLook_RotationSaved	已儲存
+QuickLook_SaveRotation	儲存旋轉
+QuickLook_Title	快速預覽
+RecycleBin_Emptied	已清空資源回收筒
+RecycleBin_Empty	清空資源回收筒
+RecycleBin_EmptyState	資源回收筒是空的
+Refresh	重新整理
+Register	註冊
+RemotePath	遠端路徑
+RemoveConnection	移除連線
+Rename	重新命名
+Retry	重試
+RunAsAdmin	以系統管理員身分執行
+Save	儲存
+Search_NoResults	未找到結果
+Select	選取
+SelectAll	全選
+Settings_CopilotMenu	Copilot 功能表
+Settings_DefaultFMExportRestore	還原
+Settings_Font	字型
+Settings_RecycleBin	資源回收筒
+Settings_ShowExtensions	顯示副檔名
+Settings_ShowHiddenFiles	顯示隱藏檔案
+Settings_ShowThumbnails	顯示縮圖
+Settings_SidebarNav	側邊欄
+Settings_ViewIcon	圖示
+Settings_WindowPosition	記住視窗位置
+ShelfCopyHere	複製到此處
+ShelfGoToSource	前往來源資料夾
+ShelfMoveHere	移動到此處
+ShelfPinnedKept	已保留釘選項目
+ShelfRemove	移除
+Shortcut_EqualizeColumns	平均欄寬
+Shortcut_Fullscreen	全螢幕
+Shortcut_NavigateBack	返回
+Shortcut_NavigateForward	前進
+Shortcut_NewWindow	新視窗
+Shortcut_PrevTab	上一個索引標籤
+Shortcut_SaveWorkspace	儲存工作區
+Shortcut_Search	搜尋
+Shortcut_SwitchPane	下一個鍵盤區域
+Shortcut_ToggleExtensions	切換副檔名
+Shortcuts_CommandPalette	命令面板
+Shortcuts_IconPack	圖示包
+Shortcuts_Language	語言
+Shortcuts_QuickLook	快速預覽
+Shortcuts_Tab	分頁
+Shortcuts_Theme	佈景主題
+Shortcuts_Window	視窗
+Shortcuts_Workspace	工作區
+ShowColumns	顯示欄
+Size	大小
+SmallIcons	小圖示
+SshKeyBrowse	瀏覽…
+Tag_Blue	藍色
+Tag_Gray	灰色
+Tag_Green	綠色
+Tag_Orange	橙色
+Tag_Purple	紫色
+Tag_Red	紅色
+Tag_Yellow	黃色
+Text_archive_1	檔案類型已變更
+Text_archive_2	檔案已修改
+Text_archive_3	未選取檔案
+Text_archive_4	沒有可壓縮的項目
+Text_archive_5	無法讀取壓縮檔（{0}）
+Text_archive_6	無效的目錄項目
+Text_archive_7	解壓縮失敗（{0}）
+Text_archive_8	沒有可解壓縮的項目
+Text_chord_1	無效的按鍵：{0}
+Text_chord_2	無效的輔助按鍵：{0}
+Text_chord_3	重複的輔助按鍵：{0}
+Text_edit_ops_1	沒有可讀取的壓縮檔項目
+Text_error_1	尚未實作 SFTP 傳輸
+Text_error_10	無法連線至伺服器。請檢查主機與連接埠。
+Text_error_11	無法解析伺服器主機名稱
+Text_error_12	TLS 連線失敗
+Text_error_13	伺服器指紋已變更
+Text_error_14	連線已取消
+Text_error_15	連線資訊無效
+Text_error_16	無法儲存連線或認證
+Text_error_2	驗證失敗。請檢查使用者名稱與密碼。
+Text_error_3	選擇 SSH 金鑰檔案
+Text_error_4	找不到 SSH 金鑰檔案
+Text_error_5	未提供 SSH 金鑰複雜密碼，或密碼不正確
+Text_error_6	不支援此 SSH 金鑰類型或格式
+Text_error_7	SSH 金鑰檔案無效
+Text_error_8	SSH 金鑰驗證失敗。請檢查使用者名稱與金鑰。
+Text_error_9	找不到遠端資料夾
+Text_model_1	重新信任
+Text_model_10	SSH 金鑰
+Text_model_11	金鑰複雜密碼（選填）
+Text_model_12	顯示名稱（選填）
+Text_model_13	儲存連線
+Text_model_14	編輯連線
+Text_model_2	原 SHA-256
+Text_model_3	新 SHA-256
+Text_model_4	移除連線「{0}」？已儲存的認證也會一併移除。
+Text_model_5	連線至 {0}
+Text_model_6	金鑰複雜密碼
+Text_model_7	記住密碼
+Text_model_8	明確 FTPS
+Text_model_9	隱含 FTPS
+Text_naming_1	_標記
+Text_network_1	已中斷網路位置連線
+Text_network_10	請輸入有效的 UNC 路徑
+Text_network_11	UNC 路徑
+Text_network_12	網路電腦／共用
+Text_network_13	選取網路電腦；按兩下可查看其共用。也可以輸入 UNC 路徑。
+Text_network_2	無法中斷網路位置連線
+Text_network_3	正在搜尋網路電腦…
+Text_network_4	正在搜尋共用…
+Text_network_5	找不到共用
+Text_network_6	找到 {0} 個共用
+Text_network_7	找不到此網路路徑。
+Text_network_8	找不到網路電腦
+Text_network_9	找到 {0} 台電腦
+Text_ops_1	無法取得壓縮檔項目
+Text_remote_1	{0}（遠端作業，無法復原）
+Text_remote_2	移除連線…
+Text_remote_3	中斷連線
+Text_remote_4	正在儲存…
+Text_remote_5	正在刪除…
+Text_remote_6	正在連線…
+Toast_ArchiveReadOnly	封存檔為唯讀
+Toast_Connected	已連線到 {0}
+Toast_NetworkRootReadOnly	請先開啟共用資料夾 — 無法儲存至此
+Toast_NothingToRedo	沒有可重做的項目
+Toast_NothingToUndo	沒有可復原的項目
+Tooltip_Log	操作記錄
+Type	類型
+Ui_batch_ops_open_batch_rename_1	請逐一重新命名遠端項目
+Ui_help_new_1	鍵盤快速鍵
+Ui_help_new_2	按任意鍵或按一下即可關閉
+Ui_help_new_3	開啟檔案或資料夾
+Ui_help_new_4	移至上層資料夾
+Ui_help_new_5	移至第一個／最後一個項目
+Ui_help_new_6	復原 / 取消復原
+Ui_help_new_7	視窗與索引標籤
+Ui_help_new_8	下一個／上一個索引標籤
+Ui_ink_ink_exported_1	已匯出：{0}
+Ui_ink_ink_group_1	瀏覽
+Ui_ink_ink_group_2	筆刷
+Ui_ink_ink_group_3	圖案
+Ui_ink_ink_group_4	色彩
+Ui_ink_ink_group_5	寬度
+Ui_ink_ink_group_6	不透明度
+Ui_ink_ink_group_7	標籤
+Ui_ink_ink_reveal_1	在資料夾中顯示
+Ui_menu_cmd_1	從我的最愛移除
+Ui_menu_cmd_10	取消全選
+Ui_menu_cmd_11	復原
+Ui_menu_cmd_12	連線至伺服器…
+Ui_menu_cmd_13	瀏覽網路…
+Ui_menu_cmd_14	編輯連線…
+Ui_menu_cmd_15	刪除連線…
+Ui_menu_cmd_16	格式化…
+Ui_menu_cmd_2	在新索引標籤中開啟
+Ui_menu_cmd_3	開啟方式
+Ui_menu_cmd_4	在檔案總管中開啟
+Ui_menu_cmd_5	顯示其他選項
+Ui_menu_cmd_6	在終端機中開啟
+Ui_menu_cmd_7	解壓縮到資料夾…
+Ui_menu_cmd_8	遞增
+Ui_menu_cmd_9	遞減
+Ui_menu_color_labels_1	色彩標籤
+Ui_menu_plain_path_copied_1	已複製路徑
+Ui_menu_shell_action_failed_1	作業失敗：{0}
+Ui_menu_shell_menu_busy_1	無法開啟 Windows 選單
+Ui_menu_shell_menu_failed_1	Windows 選單失敗
+Ui_menu_sub_1	排序方式
+Ui_menu_sub_2	色彩標籤
+Ui_menu_terminal_failed_1	無法開啟終端機（{0}）
+Ui_mod_flyout_1	存放庫
+Ui_mod_flyout_2	另有 {0} 個檔案
+Ui_mod_flyout_4	\n…另有 {0} 項
+Ui_mod_text_1	無變更
+Ui_mod_text_2	{0} 項變更
+Ui_mod_text_3	已暫存的新增項目
+Ui_ocr_ocr_notice_1	尚未安裝 OCR 辨識語言。
+Ui_ocr_ocr_notice_2	無法完成此頁的文字辨識。
+Ui_ocr_ocr_running_1	正在辨識文字…
+Ui_office_office_failure_1	Word 正在執行。請關閉後再試一次。
+Ui_office_office_failure_2	Excel 正在執行。請關閉後再試一次。
+Ui_office_office_failure_3	PowerPoint 正在執行。請關閉後再試一次。
+Ui_office_office_failure_4	無法預覽 Office 版面。請確認已安裝對應的 Office 應用程式，或另存為 PDF 以供預覽。
+Ui_office_office_failure_5	無法安全轉換此舊版 Office 文件。請關閉對應的 Office 應用程式後再試一次，或另存為 DOCX/XLSX/PPTX。
+Ui_office_office_failure_6	此文件包含無法安全處理的外部資源或連結。請另存為 PDF 以供預覽。
+Ui_office_office_failure_7	無法預覽此文件。可能無法存取、受到密碼保護或已損毀。
+Ui_office_office_progress_1	正在複製文件…
+Ui_office_office_progress_10	正在準備文件：已完成 {0}/5 個步驟 · {1}
+Ui_office_office_progress_2	正在複製文件，{0}/{1} 位元組
+Ui_office_office_progress_3	正在檢查文件連結…
+Ui_office_office_progress_4	正在等候上一個 Office 預覽完成…
+Ui_office_office_progress_5	正在啟動 Office…
+Ui_office_office_progress_6	正在 Office 中開啟文件…
+Ui_office_office_progress_7	文件已開啟。正在產生 PDF…
+Ui_office_office_progress_8	正在產生 PDF，已寫入 {0} 位元組
+Ui_office_office_progress_9	預覽檔案已就緒。正在顯示頁面…
+Ui_ops_batch_case_1	區分大小寫
+Ui_ops_batch_checking_1	正在檢查資料夾…
+Ui_ops_batch_conflict_1	部分名稱重複或無效
+Ui_ops_batch_duplicate_1	與另一個新名稱重複
+Ui_ops_batch_exists_1	已有相同名稱的項目
+Ui_ops_batch_fields_1	起始值
+Ui_ops_batch_fields_2	遞增值
+Ui_ops_batch_hints_1	套用至含副檔名的完整名稱；規則運算式取代可使用 $1、${name}
+Ui_ops_batch_hints_2	檔案：前置文字＋名稱＋後置文字＋副檔名；資料夾：前置文字＋名稱＋後置文字
+Ui_ops_batch_hints_3	{name} 原始名稱（不含副檔名）  {n} 編號  {ext} 副檔名
+Ui_ops_batch_invalid_pattern_1	規則運算式無效
+Ui_ops_batch_mixed_parents_1	只能一併重新命名同一資料夾內的項目
+Ui_ops_batch_nothing_1	沒有名稱變更
+Ui_ops_batch_ready_1	將重新命名 {0} 個項目
+Ui_ops_batch_tabs_1	尋找與取代
+Ui_ops_batch_tabs_2	前置與後置文字
+Ui_ops_cancel_all_1	全部取消
+Ui_ops_cancelling_1	正在取消…
+Ui_ops_clipboard_done_1	已複製：{0}
+Ui_ops_clipboard_done_2	已複製 {0} 個項目
+Ui_ops_clipboard_done_3	已剪下：{0}
+Ui_ops_clipboard_done_4	已剪下 {0} 個項目
+Ui_ops_clipboard_failed_1	剪貼簿作業失敗
+Ui_ops_columns_autofit_1	已自動調整欄寬
+Ui_ops_columns_equalized_1	已統一欄寬
+Ui_ops_conflict_apply_all_1	套用至所有衝突
+Ui_ops_conflict_counter_1	第 {0} 個衝突，共 {1} 個
+Ui_ops_conflict_existing_1	現有項目
+Ui_ops_conflict_message_1	此位置已有相同名稱的項目：
+Ui_ops_conflict_options_1	合併
+Ui_ops_conflict_options_2	合併兩個資料夾；同名檔案將逐一詢問
+Ui_ops_conflict_options_3	取代現有項目（將移至資源回收筒）
+Ui_ops_conflict_options_4	兩者皆保留
+Ui_ops_conflict_options_5	為新項目名稱加上編號
+Ui_ops_conflict_options_6	略過
+Ui_ops_conflict_options_7	保留此項目，不做變更
+Ui_ops_conflict_permanent_1	注意：此位置沒有資源回收筒；遭取代的項目將永久刪除。
+Ui_ops_conflict_source_1	來源
+Ui_ops_conflict_title_1	已有相同名稱的項目
+Ui_ops_delete_confirm_1	此動作無法復原。
+Ui_ops_delete_confirm_2	「{0}」
+Ui_ops_delete_confirm_3	這 {0} 個項目
+Ui_ops_delete_confirm_4	要永久刪除{0}嗎？
+Ui_ops_delete_confirm_5	要將{0}移至資源回收筒嗎？
+Ui_ops_delete_confirm_6	無法將{0}移至資源回收筒。要永久刪除嗎？
+Ui_ops_describe_1	壓縮至
+Ui_ops_describe_2	解壓縮
+Ui_ops_drop_copy_1	複製到 %1
+Ui_ops_drop_into_selected_1	無法將項目放入所選項目之一
+Ui_ops_drop_invalid_1	無法拖放至此處
+Ui_ops_drop_link_1	在 %1 建立連結
+Ui_ops_drop_move_1	移動到 %1
+Ui_ops_op_description_1	複製
+Ui_ops_op_description_2	建立捷徑
+Ui_ops_op_description_3	批次重新命名
+Ui_ops_op_description_4	{0}「{1}」
+Ui_ops_op_description_5	{0} {1} 個項目
+Ui_ops_op_texts_1	部分項目未完成
+Ui_ops_op_texts_2	無法將資料夾複製到本身
+Ui_ops_op_texts_3	項目之後已變更，未復原
+Ui_ops_op_texts_4	資料夾不是空的，未復原
+Ui_ops_panel_resume_1	繼續
+Ui_ops_panel_title_1	檔案作業
+Ui_ops_paste_failed_1	貼上失敗
+Ui_ops_path_copied_1	路徑已複製到剪貼簿
+Ui_ops_redoing_1	正在取消復原: {0}
+Ui_ops_remaining_1	剩餘 {0} 秒
+Ui_ops_remaining_2	剩餘{0}分鐘
+Ui_ops_remaining_3	剩餘 {0} 小時
+Ui_ops_shortcut_suffix_1	 - 捷徑
+Ui_ops_toast_completed_1	已完成: {0} — 按Ctrl+Z復原
+Ui_ops_toast_completed_2	已完成: {0}
+Ui_ops_toast_failed_1	{0}失敗\n{1}
+Ui_ops_toast_partial_1	{0}：部分項目未完成\n{1}
+Ui_ops_toast_redone_1	已取消復原: {0}
+Ui_ops_toast_undone_1	已復原: {0}
+Ui_ops_undoing_1	正在復原: {0}
+Ui_ops_waiting_answer_1	正在等候衝突處理選擇…
+Ui_paint_tooltip_label_1	分割檢視
+Ui_palette_palette_category_1	檢視
+Ui_palette_palette_category_2	暫存架
+Ui_palette_palette_not_available_1	目前無法使用
+Ui_preview_preview_archive_encrypted_1	壓縮檔已加密，請先開啟並輸入密碼
+Ui_preview_preview_empty_1	選取檔案以預覽
+Ui_preview_preview_font_fallback_1	無法載入此字型檔案，範例將使用系統字型。
+Ui_preview_preview_media_loading_1	正在開啟媒體…
+Ui_preview_preview_rows_1	建立日期
+Ui_preview_preview_rows_2	修改日期
+Ui_preview_preview_rows_3	位元速率
+Ui_preview_preview_rows_4	上次提交
+Ui_preview_preview_toggle_1	預覽窗格
+Ui_preview_preview_zoom_fit_1	符合視窗
+Ui_preview_quick_look_tips_1	開啟
+Ui_preview_quick_look_tips_2	在新索引標籤中開啟
+Ui_preview_quick_look_toasts_1	已儲存旋轉結果
+Ui_preview_quick_look_toasts_2	無法儲存旋轉結果
+Ui_preview_quick_look_toasts_3	已複製文字
+Ui_preview_quick_look_toasts_4	複製失敗
+Ui_search_search_corpus_cap_1	 · 已達搜尋資料上限：1000000 個項目
+Ui_search_search_limited_1	搜尋完成：找到 {0} 項（最多顯示 10000 項）
+Ui_search_search_placeholder_1	此頁面無法搜尋
+Ui_search_search_placeholder_2	搜尋（kind: size: ext: date: content:）
+Ui_search_search_status_1	搜尋中... 找到 {0} 項（{1} 個資料夾）
+Ui_search_search_status_2	搜尋完成：找到 {0} 項
+Ui_search_search_title_1	搜尋結果
+Ui_search_search_tooltip_1	輸入文字以搜尋此資料夾與子資料夾\nEnter / Down：移至結果 · Ctrl+Enter：第一欄根目錄\nEsc／空白時按 Enter：取消並還原\n範例：kind:doc size:>1mb ext:pdf date:thisyear content:budget
+Ui_shortcuts_setting_shortcut_1	開啟
+Ui_shortcuts_setting_shortcut_2	關閉
+Ui_strings_archive_entry_error_1	找不到壓縮檔項目
+Ui_strings_archive_properties_1	壓縮檔項目內容
+Ui_strings_archive_properties_2	大小（位元組）
+Ui_strings_archive_properties_3	壓縮後大小（位元組）
+Ui_strings_archive_properties_4	修改日期
+Ui_strings_archive_properties_5	路徑
+Ui_strings_archive_staging_1	正在解壓縮項目…
+Ui_strings_arrangement_tooltip_1	排列窗格
+Ui_strings_bin_delete_dialog_1	要永久刪除此項目嗎？
+Ui_strings_bin_delete_dialog_2	將永久刪除「{0}」。此動作無法復原。
+Ui_strings_bin_delete_dialog_3	永久刪除 {0} 個項目？
+Ui_strings_bin_delete_dialog_4	將永久刪除這些項目。此動作無法復原。
+Ui_strings_bin_deleted_1	{0}；{1} 個項目無法刪除：{2}
+Ui_strings_bin_emptied_1	無法清空資源回收筒（錯誤 0x{0}）
+Ui_strings_bin_empty_dialog_1	要清空資源回收筒嗎？
+Ui_strings_bin_empty_dialog_2	將永久刪除資源回收筒中的所有項目。此動作無法復原。
+Ui_strings_bin_failed_1	無法存取資源回收筒
+Ui_strings_bin_headers_2	原始位置
+Ui_strings_bin_headers_3	刪除日期
+Ui_strings_bin_items_1	{0}／{1} 個項目
+Ui_strings_bin_location_missing_1	找不到原始位置：{0}
+Ui_strings_bin_menu_1	永久刪除
+Ui_strings_bin_menu_2	開啟原始位置
+Ui_strings_bin_names_1	、
+Ui_strings_bin_no_match_1	沒有符合的項目
+Ui_strings_bin_properties_failed_1	無法顯示內容
+Ui_strings_bin_restored_1	{0}；{1} 個項目無法還原：{2}
+Ui_strings_bin_unavailable_1	無法使用資源回收筒
+Ui_strings_close_pane_1	關閉窗格
+Ui_strings_disk_1	{1} 中 {0} 可用
+Ui_strings_drive_kind_1	USB 磁碟機
+Ui_strings_drive_kind_2	CD 磁碟機
+Ui_strings_filter_unavailable_1	Miller 欄檢視無法使用篩選列
+Ui_strings_folder_error_1	尚未連線至伺服器。請先連線。
+Ui_strings_folder_error_10	連線逾時。請檢查伺服器。
+Ui_strings_folder_error_11	TLS 連線失敗。
+Ui_strings_folder_error_12	伺服器指紋已變更。
+Ui_strings_folder_error_13	連線失敗。請檢查伺服器。
+Ui_strings_folder_error_14	壓縮檔已損毀，或使用不支援的格式。
+Ui_strings_folder_error_15	壓縮檔已加密，請輸入密碼
+Ui_strings_folder_error_16	壓縮檔中的項目超過瀏覽上限。
+Ui_strings_folder_error_17	此壓縮檔正在使用中。
+Ui_strings_folder_error_18	此位置尚無法使用。
+Ui_strings_folder_error_19	您沒有存取此資料夾的權限。
+Ui_strings_folder_error_2	尚未實作 SFTP 傳輸。
+Ui_strings_folder_error_20	此資料夾路徑太長。
+Ui_strings_folder_error_21	找不到此資料夾。
+Ui_strings_folder_error_22	找不到此網路路徑。
+Ui_strings_folder_error_23	網路連線無法使用。
+Ui_strings_folder_error_24	伺服器沒有回應。
+Ui_strings_folder_error_25	無法載入此資料夾。
+Ui_strings_folder_error_3	驗證失敗。請檢查認證。
+Ui_strings_folder_error_4	SSH 金鑰檔案遺失或未指定。
+Ui_strings_folder_error_5	未提供 SSH 金鑰複雜密碼，或密碼不正確。
+Ui_strings_folder_error_6	不支援的 SSH 金鑰類型或格式。
+Ui_strings_folder_error_7	SSH 金鑰檔案無效。
+Ui_strings_folder_error_8	SSH 金鑰驗證失敗。請檢查使用者與金鑰。
+Ui_strings_folder_error_9	無法連線。請檢查網路、主機與連接埠。
+Ui_strings_folder_failed_1	無法開啟資料夾「{0}」：{1}
+Ui_strings_home_sections_1	我的最愛
+Home_Recent	最近存取
+Home_RemoveRecent	從最近存取中移除
+Home_ClearRecent	清除最近存取
+Ui_strings_home_size_1	{1} 中 {0} 可用
+Ui_strings_log_failed_1	無法讀取作業記錄
+Ui_strings_menu_1	密度
+Ui_strings_menu_2	緊湊
+Ui_strings_menu_3	適中
+Ui_strings_menu_4	寬鬆
+Ui_strings_menu_5	文字大小
+Ui_strings_menu_6	較小
+Ui_strings_menu_7	較大
+Ui_strings_move_to_recycle_bin_1	移至資源回收筒
+Ui_strings_new_tab_1	新增索引標籤
+Ui_strings_open_failed_1	無法開啟「{0}」：{1}
+Ui_strings_pane_arrangement_1	水平
+Ui_strings_pane_arrangement_2	垂直
+Ui_strings_pane_arrangement_3	格狀
+Ui_strings_pane_grip_1	移動窗格
+Ui_strings_pane_path_error_1	找不到資料夾：{0}
+Ui_strings_pane_view_1	窗格檢視
+Ui_strings_pdf_corrupt_1	無法顯示此 PDF。檔案可能受密碼保護或已損毀。
+Ui_strings_pdf_drawing_1	正在繪製第 {0} 頁
+Ui_strings_pdf_loading_1	正在讀取文件…
+Ui_strings_pdf_pages_1	頁面
+Ui_strings_pdf_reloading_1	正在重新載入…
+Ui_strings_pdf_too_large_1	此文件超過 100 MB 預覽上限。
+Ui_strings_pdf_unavailable_1	PDF 預覽元件無法使用。
+Ui_strings_quick_look_csv_footer_1	…共 {0}+ 列（顯示前 {1} 列）
+Ui_strings_quick_look_csv_footer_2	{0}+ 列 · {1}
+Ui_strings_quick_look_csv_footer_3	{0} 列
+Ui_strings_quick_look_more_items_1	…另有 {0} 個項目
+Ui_strings_quick_look_title_with_name_1	快速預覽 — {0}
+Ui_strings_recent_folders_category_1	最近使用的資料夾
+Ui_strings_rename_error_1	請輸入檔案或資料夾名稱
+Ui_strings_rename_error_10	無法還原原始名稱。項目保留於 {0}
+Ui_strings_rename_error_11	無法重新命名：錯誤 {0}
+Ui_strings_rename_error_2	名稱不得包含下列字元：\\ / : * ? " < > |
+Ui_strings_rename_error_3	「{0}」是保留的裝置名稱
+Ui_strings_rename_error_4	名稱結尾不得為句點
+Ui_strings_rename_error_5	名稱太長
+Ui_strings_rename_error_6	名稱「{0}」已存在
+Ui_strings_rename_error_7	拒絕存取
+Ui_strings_rename_error_8	檔案正在使用中
+Ui_strings_rename_error_9	項目已不存在
+Ui_strings_selected_1	{0} 個已選
+Ui_strings_sidebar_local_disks_1	本機磁碟
+Ui_strings_tab_menu_1	關閉索引標籤
+Ui_strings_tab_menu_2	關閉其他索引標籤
+Ui_strings_tab_menu_3	關閉右側索引標籤
+Ui_strings_tab_menu_4	移至新視窗
+Ui_strings_tab_menu_5	複製索引標籤
+Ui_strings_tray_menu_1	顯示(&S)
+Ui_strings_tray_menu_2	結束(&X)
+Ui_strings_view_button_1	檢視（Ctrl+1…4 / Ctrl+滾輪）
+Ui_strings_view_coming_1	{0}檢視尚無法使用。
+Ui_strings_view_name_1	Miller 欄檢視
+Ui_strings_view_name_2	中圖示
+Ui_strings_write_refusal_1	尚不支援此作業
+Ui_workspaces_workspace_confirm_1	要刪除工作區嗎？
+Ui_workspaces_workspace_confirm_2	要覆寫工作區嗎？
+Ui_workspaces_workspace_confirm_3	將刪除「{0}」。此動作無法復原。
+Ui_workspaces_workspace_confirm_4	已存在名為「{0}」的工作區。要覆寫嗎？
+Ui_workspaces_workspace_empty_1	沒有儲存的工作區
+Ui_workspaces_workspace_menu_actions_1	重新命名…
+Ui_workspaces_workspace_menu_actions_2	刪除…
+Ui_workspaces_workspace_name_dialog_1	重新命名工作區
+Ui_workspaces_workspace_name_dialog_2	儲存索引標籤配置
+Text_EnterAWorkspaceName	輸入工作區名稱
+Text_ItemsRestored	已還原 {0} 個項目
+Text_ItemsRestored_Few	已還原 {0} 個項目
+Text_LocalDrives	本機磁碟機
+Text_CloudDrives	雲端磁碟機
+Text_SystemTheme	系統佈景主題
+Text_LightTheme	淺色佈景主題
+Text_DarkTheme	深色佈景主題
+Text_SystemLanguage	系統語言
+Text_English	英文
+Text_Korean	韓文
+Text_Japanese	日文
+Text_SimplifiedChinese	簡體中文
+Text_ItemPermanentlyDeleted	已永久刪除 {0} 個項目
+Text_TraditionalChinese	繁體中文
+Text_German	德文
+Text_Spanish	西班牙文
+Text_French	法文
+Text_BrazilianPortuguese	葡萄牙文（巴西）
+Text_Remix	Remix
+Text_Phosphor	Phosphor
+Text_Tabler	Tabler
+Text_GeneralSettings	一般設定
+Text_AppearanceSettings	外觀設定
+Text_ItemsPermanentlyDeleted	已永久刪除 {0} 個項目
+Text_ItemsPermanentlyDeleted_Few	已永久刪除 {0} 個項目
+Text_BrowsingSettings	瀏覽設定
+Text_SidebarSettings	側邊欄設定
+Text_ToolsSettings	工具設定
+Text_ShortcutSettings	快速鍵設定
+Text_AdvancedSettings	進階設定
+Text_Tab	{0} 個索引標籤
+Text_Tabs	{0} 個索引標籤
+Text_Tabs_Few	{0} 個索引標籤
+Text_AlwaysAvailableOnThisDevice	永遠保留在此裝置上
+Text_Location	位置
+Text_Tags	標籤
+Text_Item	{0} 個項目
+Text_FileFolder	檔案資料夾
+Text_Loading	正在載入…
+Text_ThisFolderIsEmpty	此資料夾是空的
+Text_NoItemsMatchTheFilter	沒有符合篩選條件的項目
+Text_BackAltLeftArrow	上一頁（Alt+Left Arrow）
+Text_ForwardAltRightArrow	下一頁（Alt+Right Arrow）
+Text_UpAltUpArrow	上一層（Alt+Up Arrow）
+Text_RefreshF	重新整理（F5）
+Text_MissingMediaComponents	系統缺少媒體元件
+Text_UnsupportedMediaOrMissingCodec	不支援的媒體，或缺少轉碼器
+Text_GraphicsDeviceUnavailableForVideo	無法使用圖形裝置播放影片
+Text_ImageCopied	已複製影像。
+Text_AutoCollapseClickToKeepOpen	自動收合（按一下保持展開）
+Text_KeepOpenClickToAutoCollapse	保持展開（按一下自動收合）
+Text_CopyingTheImageFailedTryAgain	複製影像失敗。請再試一次。
+Text_ExportingThePdfFailedTryAgain	匯出 PDF 失敗。請再試一次。
+Text_ThePreviousCopyOrExportIsStillRunning	上一個複製或匯出作業仍在執行。請稍候。
+Text_ExportingPdf	正在匯出 PDF…
+Text_CopyingImage	正在複製影像…
+Text_AWorkspaceWithThatNameAlreadyExists	已有相同名稱的工作區
+Text_AnnotationTools	註記工具
+Text_SavedLabels	已儲存的標籤
+Text_NoSavedLabels	（沒有已儲存的標籤）
+Text_CopyImage	複製影像
+Text_ExportPdf	匯出 PDF
+Text_CustomColour	自訂色彩
+Text_ToolSettingsDragGroupsToReorder	工具設定：拖曳群組以重新排序
+Text_DragGroupsToReorderInsideThePanel	拖曳群組以重新排序（於面板內）
+Text_OrderSaved	已儲存順序
+Text_OrderNotSavedTryAgain	未儲存順序，請再試一次
+Text_WorkspaceNoLongerExists	工作區已不存在
+Text_SelectText	選取文字
+Text_Hand	手形工具
+Text_Pen	畫筆
+Text_Rectangle	矩形
+Text_Highlighter	螢光筆
+Text_Text	文字
+Text_MosaicRectangle	馬賽克矩形
+Text_MosaicBrush	馬賽克筆刷
+Text_BlackRedactionRectangle	黑色遮蔽矩形
+Text_BlackRedactionBrush	黑色遮蔽筆刷
+Text_CouldnTRestoreWorkspace	無法還原工作區
+Text_Image	影像
+Text_Text_2	文字
+Text_Pdf	PDF
+Text_Media	媒體
+Text_Hex	十六進位
+Text_Archive	壓縮檔
+Text_Markdown	Markdown
+Text_CsvTsv	CSV / TSV
+Text_Office	Office
+Text_AudioDeviceUnavailable	音訊裝置無法使用
+Text_CouldnTWriteWorkspaces	無法寫入工作區
+Text_FileUnavailableOrInUse	檔案無法使用或正在使用中
+Text_MediaFileIsEmpty	媒體檔案是空的
+Text_CannotPlayMedia	無法播放媒體
+Text_ClearUnpinnedItems	清除未釘選項目
+Text_CloseShelf	關閉暫存架
+Text_DropFilesHere	將檔案拖放至此處
+Text_Pin	釘選
+Text_Unpin	取消釘選
+Text_ShelfIsFullItemsMaximum	暫存架已滿（最多 50 個項目）
+Text_AddToShelf	新增至暫存架
+Text_Restored	已還原
+Text_UpOneLevel	上一層
+Text_ToggleFilterBar	切換篩選列
+Text_CopyAsPath	複製為路徑
+Text_ClearSelection	清除選取
+Text_InvertSelection	反向選取
+Text_MillerColumns	Miller 欄檢視
+Text_DetailsView	詳細資料檢視
+Text_ListView	清單檢視
+Text_IconView	圖示檢視
+Text_ToggleSplitView	切換分割檢視
+Text_Deleted	已刪除
+Text_TogglePreview	切換預覽
+Text_AutoFitColumns	自動調整欄寬
+Text_OpenSelectionInNewTabs	在新索引標籤中開啟所選項目
+Text_OpenTerminal	開啟終端機
+Text_OpenSettings	開啟設定
+Text_KeyboardShortcuts	所有快捷鍵
+Text_OpenHelp	開啟說明
+Text_OpenWorkspace	開啟工作區
+Text_ToggleShelf	切換暫存架
+Text_MoveShelfItemsHere	將暫存架項目移至此處
+Text_	{0}「{1}」
+Text_CopyShelfItemsHere	將暫存架項目複製到此處
+Text_ClearShelf	清空暫存架
+Text_OpenCommandPalette	開啟命令選擇區
+Text_MoreTools	更多工具
+Text_OpenViewMenu	開啟檢視選單
+Text_OpenSortMenu	開啟排序選單
+Text_OpenNewMenu	開啟新增選單
+Text_SwitchPaneBackwards	上一個鍵盤區域
+Text_Checkboxes	核取方塊
+Text_ConfirmDeletion	確認刪除
+Text_PreviewFolderInfo	預覽資料夾資訊
+Text_ItemRestored	已還原 {0} 個項目
+Text_OpenPreviewByDefault	預設開啟預覽
+Text_FavoritesTree	我的最愛樹狀目錄
+Text_SaveShelf	儲存暫存架
+Text_ContextMenu	快顯功能表
+Text_MinimizeToTray	最小化至通知區域
+Text_GitIntegration	Git 整合
+Text_HexPreview	十六進位預覽
+Text_FileHashes	檔案雜湊值
+Text_ShellExtensions	殼層延伸模組
+Text_ShellExtras	Shell 額外功能
+Ui_workspaces_workspace_save_item_1	儲存索引標籤配置…
+Username	使用者名稱
+View	檢視
+ViewMode_List	清單
+Workspace_AddPane	新增窗格
+Workspace_PaletteTitle	工作區
+Workspace_Restore	還原
+Unit_B	B
+Unit_KB	KB
+Unit_MB	MB
+Unit_GB	GB
+Unit_TB	TB
+Unit_PB	PB
+Unit_PerSecond	{0}/秒
+Connection_HostRequired	必須填寫主機
+Connection_PortRange	連接埠必須介於 1–65535
+Connection_SftpKeyOnly	只有 SFTP 支援 SSH 金鑰驗證
+Connection_FingerprintInvalid	伺服器 SHA-256 指紋無效
+Connection_DetailsInvalid	連線資訊無效
+Connection_ShareInvalid	共用路徑無效
+Connection_ReadOnly	部分連線無法讀取。重新啟動前，連線清單為唯讀。
+Connection_ProtocolInvalid	連線通訊協定無效
+
+# M9.11 native onboarding; legacy copy, Polish authored locally.
+Settings_ThemeSystem	系統
+Settings_ThemeLight	淺色
+Settings_ThemeDark	深色
+Settings_KeysShelf	暫存架
+Settings_ExplorerTakeover	增強型檔案總管接管
+Settings_ExplorerTakeoverNote	資料夾、壓縮檔和開啟 / 儲存對話方塊都使用 OrielFolder。將它設為預設檔案管理員，登錄為開啟壓縮檔的程式，接管系統的開啟和儲存對話方塊，以及其他程式新開的檔案總管視窗，並保留選取項目。啟用後，請在開啟的 Windows「預設應用程式」中為 .zip、.rar 和 .7z 選擇 OrielFolder。關閉主視窗後仍在系統匣執行，結束程式後停止接管視窗。
+Settings_ExplorerTakeoverPartial	目前只啟用了部分功能，請在進階設定中按「修復」以補齊。
+Settings_DefaultFMDevDisabled	Dev 無法變更預設檔案關聯。
+Settings_ArchiveAssoc	用 OrielFolder 開啟壓縮檔
+Settings_ArchiveAssocOpen	開啟 Windows 預設應用程式…
+Settings_ArchiveAssocChecking	正在檢查壓縮檔登錄狀態…
+Settings_ArchiveAssocOn	已登錄為開啟壓縮檔的程式。
+Settings_ArchiveAssocOff	未登錄為開啟壓縮檔的程式。
+Settings_ArchiveAssocOpenFailed	已登錄，但無法開啟 Windows 預設應用程式。請從系統設定手動開啟。
+Settings_ShortcutsNone	（未設定）
+Settings_OnboardingTitle	引導介紹
+Settings_OnboardingReplay	重新查看引導
+Onboarding_WelcomeTitle	OrielFolder
+Onboarding_WelcomeSubtitle	重新構想的檔案總管。
+Onboarding_MillerTitle	Miller 欄
+Onboarding_MillerBody	透過層疊欄視圖深入資料夾。\n按 → 進入，按 ← 返回。
+Onboarding_ThisPC	本機
+Onboarding_Projects	專案
+Onboarding_Notes	筆記
+Onboarding_Readme	README.md
+Onboarding_MainSource	window.rs
+Onboarding_AppSource	main.rs
+Onboarding_Assets	assets
+Onboarding_TabsTitle	分頁與分離
+Onboarding_TabsBody	在分頁中開啟多個資料夾，\n將分頁拖出可分離為新視窗。
+Onboarding_ShelfTitle	暫存架與分割檢視
+Onboarding_ShelfBody	將檔案暫存於暫存架（右側邊緣），\n再開啟分割檢視，即可在同一視窗內跨資料夾移動檔案。
+Onboarding_Source	來源
+Onboarding_Destination	目標
+Onboarding_ThemeTitle	選擇主題
+Onboarding_ThemeBody	可以隨時在設定中變更。
+Onboarding_ShortcutsTitle	常用快捷鍵
+Onboarding_LegacyImport	從舊版匯入設定…
+Onboarding_LegacyHint	請先在舊版的「設定 → 匯出設定」中匯出檔案。
+Onboarding_Done	開始使用
+Onboarding_Next	下一步
+Onboarding_ThemeHint	系統主題跟隨 Windows 設定。
+Onboarding_PageDot	第 {0} 頁：{1}
+Onboarding_DefaultFMNote	資料夾、壓縮檔和開啟 / 儲存對話方塊都使用 OrielFolder。完成引導時套用，並開啟 Windows「預設應用程式」，請在那裡為壓縮檔選擇 OrielFolder。
+Onboarding_BackForward	上一頁 / 下一頁
+
+# M9.12 navigation; non-en/zh-Hans temporarily use English.
+Nav_PopupEmpty	沒有資料夾
+Nav_TerminalNeedsFolder	請先開啟檔案系統資料夾，再啟動終端機。
+Nav_NotCached	此資料夾尚未快取，無法離線瀏覽。
+Settings_AnimationsDesc	Miller 欄滑入與捲動、快顯通知、暫存架、首頁卡片陰影、按鈕暫留淡入，以及設定與初始導覽轉場。關閉此選項或 Windows 動畫效果時，這些變更會立即完成。
+Settings_Title	設定
+Settings_NavGroupSettings	設定
+Settings_NavGroupAdvanced	進階
+Settings_NavGeneral	一般
+Settings_NavRecommended	推薦設定
+Settings_RecommendedIntro	這裡和其他設定頁共用相同的開關，隨時可以關閉。
+Settings_RecommendedShelfName	暫存框
+Settings_RecommendedTrayName	背景執行
+Settings_RecommendedPreview	下次啟動時，在側邊預覽選取的檔案。
+Settings_RecommendedLayout	選擇多個窗格在視窗中的排列方式。
+Settings_RecommendedShelf	先收集不同位置的檔案，再一起複製或移動。
+Settings_RecommendedTakeover	資料夾、壓縮檔和開啟 / 儲存對話方塊都使用 OrielFolder。啟用後，請在開啟的 Windows「預設應用程式」中為壓縮檔選擇 OrielFolder。
+Settings_RecommendedTray	關閉主視窗後，仍可從系統匣開啟。
+Settings_RecommendedAutostart	登入 Windows 時自動啟動應用程式。
+Settings_RecommendedQuickLook	選取檔案後按空白鍵快速預覽。
+Settings_RecommendedIndex	記住檔名，讓下次搜尋更快。
+Settings_RecommendedTags	為資料夾加上顏色，方便快速辨識。
+Settings_NavAppearance	外觀
+Settings_NavBrowsing	瀏覽
+Settings_NavTools	工具
+Settings_NavShortcuts	快速鍵
+Settings_NavAdvanced	進階
+Settings_NavAbout	關於
+Settings_SidebarHome	首頁
+Settings_SidebarFavorites	我的最愛
+Settings_SidebarCloud	雲端
+Settings_SidebarNetwork	網路
+Settings_SidebarRecycleBin	資源回收筒
+Settings_SidebarFavoritesTree	我的最愛樹狀檢視
+Settings_GalleryLight	淺色
+Settings_GalleryDark	深色
+Settings_GalleryNord	Nord
+Settings_GalleryOrange	橙色
+Settings_AutoFit	自動調整欄寬
+Settings_AlignmentContent	內容欄靠左
+Settings_Layout	窗格配置
+Settings_StartupHome	首頁
+Settings_StartupRestore	還原上次工作階段
+Settings_StartupPath	自訂路徑
+Settings_StartupView	檢視
+Settings_DefaultPreview	預覽窗格
+Settings_Autostart	登入時啟動
+Settings_Backup	設定備份
+Settings_BackupExport	匯出設定…
+Settings_BackupImport	匯入設定…
+Backup_ConfirmTitle	匯入設定
+Backup_ConfirmCancel	取消
+Settings_ZipEncoding	舊 ZIP 檔名編碼
+Settings_ZipKorean	韓文（CP949）
+Settings_ZipSimplified	簡體中文（GBK）
+Settings_ZipTraditional	繁體中文（Big5）
+Settings_Shelf	檔案暫存架
+Settings_RemoveFolder	移除
+Settings_Theme	佈景主題
+Settings_ThemeNord	Nord
+Settings_ThemeOneDark	One Dark
+Settings_ThemeMonokai	Monokai
+Settings_AccentReset	重設
+Settings_Density	檔案間距
+Settings_ListColumnWidth	清單檢視項目寬度
+Settings_IconPack	圖示套件
+Settings_IconPackSystem	系統
+Settings_Animations	動畫
+Settings_KeysEdit	編輯
+Settings_KeysSelection	選取
+Settings_KeysView	檢視
+Settings_KeysHelp	說明
+Settings_KeysSave	儲存
+Settings_KeysCancel	取消
+Settings_KeysEditButton	編輯
+Settings_KeysReplace	取代
+Settings_ShortcutsSaved	快速鍵已儲存
+Settings_GitIntegration	Git 狀態整合
+Settings_GitDetected	偵測到 Git {0}
+Settings_FileHash	檔案雜湊
+Settings_AdvancedCopyPath	複製路徑
+Settings_DefaultFMRepair	修復
+Settings_LicensesFonts	字型
+Uia_Preview	預覽
+Uia_GitBar	Git 狀態
+Uia_Cut	剪下
+Text_SystemIcons	系統圖示
+Settings_NavGroupBrowser	瀏覽
+Settings_NavOpenSource	開放原始碼授權
+Settings_LaterStep	將於後續階段提供
+Settings_SidebarHomeDescription	在側邊欄顯示首頁。
+Settings_SidebarFavoritesDescription	在側邊欄顯示我的最愛。
+Settings_SidebarDrives	本機磁碟機
+Settings_SidebarDrivesDescription	在側邊欄顯示本機磁碟機。
+Settings_SidebarCloudDescription	在側邊欄顯示雲端磁碟機。
+Settings_SidebarNetworkDescription	在側邊欄顯示網路位置。
+Settings_SidebarRecycleBinDescription	在側邊欄顯示資源回收筒。
+Settings_SidebarFavoritesTreeDescription	以可展開的資料夾樹狀目錄顯示我的最愛。
+Settings_GalleryTitle	控制項展示
+Settings_GalleryToggle	切換開關
+Settings_GalleryDisabledToggle	停用的切換開關
+Settings_GalleryCombo	下拉式方塊
+Settings_GallerySlider	滑桿
+Settings_GalleryRadio	佈景主題卡片
+Settings_GalleryButton	按鈕
+Settings_GalleryAccentButton	輔色按鈕
+Settings_GalleryDangerButton	危險操作按鈕
+Settings_GalleryDisabledButton	停用的按鈕
+Settings_GalleryTextBox	文字方塊
+Settings_GalleryInfo	資訊
+Settings_GalleryWarning	警告
+Settings_GalleryHyperlink	超連結
+Settings_GallerySwatch	色票
+Settings_GalleryTooltip	具有工具提示的控制項
+Settings_GalleryInfoDescription	此訊息僅供控制項展示使用。
+Settings_GalleryWarningDescription	展示值僅保留於記憶體中，不會儲存。
+Settings_GalleryTooltipDescription	將游標暫留即可顯示共用工具提示。此控制項不會變更設定。
+Settings_GalleryText	範例文字
+Settings_GalleryDracula	Dracula
+Settings_GalleryApple	蘋果
+Settings_GalleryApricot	杏桃
+Settings_GalleryBanana	香蕉
+Settings_GalleryBlueberry	藍莓
+Settings_GalleryCherry	櫻桃
+Settings_GalleryCoconut	椰子
+Settings_GalleryGrape	葡萄
+Settings_GalleryLemon	檸檬
+Settings_GalleryMango	芒果
+Settings_GalleryPeach	桃子
+Settings_GalleryPear	梨子
+Settings_Language	語言
+Settings_SystemLanguageNote	系統選單與對話方塊使用 Windows 語言。
+Language_System	系統預設
+Language_English	English
+Language_Korean	한국어
+Language_Japanese	日本語
+Language_ChineseSimplified	简体中文
+Language_ChineseTraditional	繁體中文
+Language_German	Deutsch
+Language_Spanish	Español
+Language_French	Français
+Language_Portuguese	Português (Brasil)
+Settings_DefaultView	預設資料夾檢視
+Settings_DefaultViewNote	從首頁開啟資料夾且未記住其他檢視時使用。
+Settings_FollowLastView	沿用上次資料夾檢視
+Settings_NextColumn	於下一欄載入時套用；手動調整過的欄寬將保留。
+Settings_FolderAlignment	開啟資料夾後的對齊方式
+Settings_NextOpen	下次開啟資料夾時套用。
+Settings_AlignmentNone	不自動移動
+Settings_AlignmentParent	將上層資料夾欄靠左對齊
+Settings_LayoutClassic	傳統
+Settings_LayoutTiled	並排
+Settings_LayoutFloating	浮動
+Settings_LiveAllWindows	立即套用至所有主視窗。
+Settings_Live	立即套用。
+Settings_Restart	下次啟動時套用。
+Settings_LeftStartup	主視窗關閉與啟動
+Settings_ClearTabsHome	清空分頁，開啟首頁
+Settings_KeepTabsHome	保留分頁，開啟首頁
+Settings_RightStartup	分割檢視 · 右側啟動位置
+Settings_StartupPathLabel	路徑
+Settings_StartupPathNote	僅適用於自訂路徑。資料夾無法使用時會改為首頁。
+Settings_PickStartupFolder	…
+Settings_InvalidStartupPath	未儲存此路徑。請移除網址中的使用者名稱與密碼。
+Settings_PreviewZoom	預覽縮放輔助鍵
+Settings_ModifierCtrl	Ctrl
+Settings_ModifierAlt	Alt
+Settings_ModifierShift	Shift
+Settings_ShelfSave	儲存暫存架項目
+Settings_NextExit	下次結束時儲存項目，並於下次啟動時還原。
+Settings_SkipOfficeTemporary	複製時略過 Office 暫存檔
+Settings_NextCopy	下次複製作業時套用。
+Settings_AutostartDescription	登入 Windows 時啟動 {0}。
+Settings_AutostartReading	正在讀取啟動狀態…
+Settings_AutostartWorking	正在更新啟動登錄…
+Settings_AutostartOn	已啟用 Windows 登入時啟動。
+Settings_AutostartOff	已停用 Windows 登入時啟動。
+Settings_AutostartUser	已由使用者停用。請在「工作管理員 > 啟動應用程式」中啟用。
+Settings_AutostartPolicyOff	已由原則停用，此控制項無法變更。
+Settings_AutostartPolicyOn	已由原則啟用，此控制項無法變更。
+Settings_AutostartUnavailable	啟動登錄無法使用。
+Settings_AutostartFailed	無法變更啟動登錄。目前顯示實際狀態。
+Settings_NextCloseStart	關閉及啟動主視窗時套用。
+Settings_BackupLater	可攜式偏好設定與具名工作區。匯入的工作區會合併。
+Backup_Ready	已準備好匯出或匯入設定檔。
+Backup_Working	正在處理…
+Backup_Exported	已匯出至 {0}
+Backup_Imported	已匯入 {0} 項偏好設定。安全副本：{1}
+Backup_Failed	失敗：{0}
+Backup_TooLarge	設定檔超過 8 MiB。
+Backup_NotJson	此檔案不是有效的 UTF-8 JSON。
+Backup_WrongFormat	不支援此設定格式。
+Backup_WrongVersion	不支援此設定版本。
+Backup_InvalidValue	偏好設定名稱、類型或值無效。
+Backup_InvalidWorkspace	已儲存的工作區或索引標籤無效。
+Backup_WriteFailed	無法寫入設定。
+Backup_SafetyFailed	無法建立安全副本。未匯入任何內容。
+Backup_DialogFailed	無法開啟檔案或確認對話方塊。
+Backup_JsonFilter	JSON 設定檔（*.json）
+Backup_ConfirmHeading	確認設定匯入內容
+Backup_ConfirmBody	匯入 {0} 項偏好設定與 {1} 個工作區。包含的偏好設定將覆寫現有值；工作區僅會合併。
+Backup_ConfirmImport	匯入
+Backup_Ignored	已忽略（不再支援）：{0}
+Backup_Adjusted	已調整：{0}
+Backup_ShowDetails	顯示詳細資料
+Backup_HideDetails	隱藏詳細資料
+Settings_Checkboxes	使用核取方塊選取
+Settings_MillerClick	Miller 欄行為
+Settings_ClickSingle	按一下展開
+Settings_ClickDouble	按兩下開啟
+Settings_ZipEncodingNote	立即重新解碼已開啟的壓縮檔；UTF-8 檔名不變。
+Settings_ZipAutomatic	自動（系統編碼）
+Settings_ZipJapanese	日文（CP932）
+Settings_ZipWestern	西歐語言（CP1252）
+Settings_QuickLook	快速預覽
+Settings_NextKey	下次按鍵時套用。
+Settings_ConfirmDelete	確認刪除
+Settings_NextDelete	關閉後，按 Delete 會直接移至資源回收筒，不再詢問。按 Shift+Delete 永久刪除或項目無法移至資源回收筒時，仍會要求確認。
+Settings_UndoHistory	復原記錄筆數
+Settings_Undo10	10
+Settings_Undo20	20
+Settings_Undo50	50
+Settings_Undo100	100
+Settings_NextContextMenu	下次開啟應用程式快顯選單時套用。
+Settings_AppContextMenus	顯示應用程式快顯選單
+Settings_AppContextMenusNote	關閉後將隱藏 OrielFolder 自有的右鍵選單。
+Settings_Index	持續性索引
+Settings_IndexEnabled	啟用持續性索引
+Settings_IndexRoots	已建立索引的資料夾
+Settings_IndexExcluded	排除的路徑
+Settings_IndexPathsNote	變更資料夾會重新啟動索引服務。
+Settings_IndexEnvOverride	此 Dev 處理程序以 ORIEL_INDEX_ROOTS 覆寫這些資料夾。
+Settings_AddFolder	新增資料夾…
+Settings_IndexRebuild	立即重建
+Settings_IndexRebuildNote	重新掃描所有根資料夾。
+Settings_IndexIdle	索引：閒置
+Settings_IndexBuilding	索引：正在建立（{0} 個項目）
+Settings_IndexReady	索引：已就緒（{0} 個項目）
+Settings_IndexDisabled	索引：已停用
+Settings_IndexError	索引：錯誤
+Settings_PickerFailed	無法開啟資料夾選擇器。
+Settings_AskCopilot	詢問 Copilot
+Settings_ProductIcon	應用程式圖示
+Settings_ProductBlue	OrielFolder · 藍色（預設）
+Settings_ProductClassic	OrielFolder · 傳統
+Settings_ProductIconNote	視窗與通知區域圖示會立即更新。釘選的工作列與開始功能表圖示取自捷徑，不隨此設定變更。
+Settings_ThemeSolarized	Solarized Light
+Settings_ThemeDracula	Dracula
+Settings_ThemeTokyoNight	Tokyo Night
+Settings_ThemeCatppuccin	Catppuccin
+Settings_ThemeGruvbox	Gruvbox
+Settings_AccentOverrideBadge	自訂輔色
+Settings_CustomAccent	自訂輔色
+Settings_AccentSV	飽和度與亮度
+Settings_AccentHue	色相
+Settings_AccentCurrent	目前佈景主題輔色
+Settings_AccentCustom	自訂
+Settings_IconFontScale	圖示與字型大小
+Settings_IconPackRemix	Remix
+Settings_IconPackPhosphor	Phosphor
+Settings_IconPackTabler	Tabler
+Settings_FolderCustomIcons	自訂資料夾圖示（desktop.ini）
+Settings_FolderTags	資料夾色彩標籤
+Settings_TagNamesNote	名稱會去除頭尾空白，最多 40 個 Unicode 字元。留空則使用預設名稱。
+Settings_TagNameFailed	無法儲存色彩標籤名稱。
+Settings_TagNameInvalid	色彩標籤名稱不得包含控制字元。
+Settings_TagsView	檢視分類
+Settings_FontSegoe	Segoe UI Variable
+Settings_FontInter	Inter
+Settings_FontGeist	Geist
+Settings_FontNoto	Noto Sans SC（思源黑體）
+Settings_FontPretendard	Pretendard
+Settings_FontArial	Arial
+Settings_FontVerdana	Verdana
+Settings_FontCalibri	Calibri
+Settings_FontCascadia	Cascadia Code
+Settings_FontConsolas	Consolas
+Settings_FontCourier	Courier New
+Settings_FontMalgun	Malgun Gothic
+Settings_FontYaHei	Microsoft YaHei UI
+Settings_FontYuGothic	Yu Gothic UI
+Settings_KeysNavigation	瀏覽
+Settings_KeysResetAll	全部重設
+Settings_KeysDiscard	捨棄
+Settings_KeysConfirm	確認
+Settings_KeysRecord	錄製快速鍵
+Settings_KeysRemove	移除快速鍵
+Settings_ShortcutsResetOne	將此命令還原為預設快速鍵
+Settings_KeysWaiting	請按按鍵…
+Settings_KeysFixed	無法變更
+Settings_KeysReserved	{0} — 系統保留
+Settings_KeysStructural	{0} — 無法變更
+Settings_KeysConflict	{0} 已指派給「{1}」
+Settings_KeysResetPrompt	要將所有快速鍵重設為預設值嗎？儲存後變更才會生效。
+Settings_KeysDiscardPrompt	要捨棄尚未儲存的快速鍵變更嗎？
+Settings_KeysLeavePrompt	快速鍵變更尚未儲存。要儲存後再離開嗎？
+Settings_KeysSaveFailed	無法儲存快速鍵。已保留編輯內容，請再試一次。
+Settings_KeysSaving	正在儲存…
+Settings_AccentRestoreTitle	還原佈景主題輔色
+Settings_AccentRestoreNote	關閉自訂輔色並保留所選色彩。
+Settings_TagsCategoriesTitle	色彩分類
+Settings_TagsCategoriesNote	在新索引標籤中開啟所有色彩分類。
+Crash_PreviousUncleanLogs	上次工作階段意外結束 — 開啟記錄資料夾
+Crash_PreviousUncleanDumps	上次工作階段意外結束 — 開啟損毀傾印資料夾
+Settings_DefaultTerminal	預設終端機
+Settings_TerminalWT	Windows Terminal
+Settings_TerminalPowerShell	Windows PowerShell
+Settings_TerminalCmd	命令提示字元
+Settings_NextTerminal	下次開啟終端機時套用。
+Settings_GitChecking	正在檢查 Git…
+Settings_GitNotInstalled	找不到 Git。
+Settings_HexPreview	十六進位預覽
+Settings_NextPreview	下次開啟預覽時套用。
+Settings_IsolatedThumbs	縮圖隔離（建議）
+Settings_IsolatedThumbsHybrid	縮圖隔離會自動管理。
+Settings_AdvancedLogs	記錄
+Settings_AdvancedDumps	損毀傾印
+Settings_OpenLogs	開啟記錄資料夾
+Settings_OpenDumps	開啟損毀傾印資料夾
+Settings_DefaultFMChecking	正在檢查預設檔案管理員…
+Settings_DefaultFMOn	OrielFolder 是預設檔案管理員。
+Settings_DefaultFMOff	OrielFolder 不是預設檔案管理員。
+Settings_DefaultFMRepairNote	補齊缺少的登錄，或清理殘留的空白登錄。
+Settings_DefaultFMRegPanel	登錄檔匯出
+Settings_DefaultFMRegNote	匯出 .reg 檔案，以手動設定或還原資料夾關聯。
+Settings_DefaultFMExportSet	匯出設為預設的 .reg…
+Settings_DefaultFMExportRestoreReg	匯出還原用 .reg…
+Settings_AdvancedData	應用程式資料
+Settings_OpenData	開啟資料資料夾
+Settings_AdvancedDataNote	在新索引標籤中開啟設定與快取檔案。
+Settings_AdvancedPathCopied	已複製路徑。
+Settings_AdvancedActionFailed	無法完成此動作。請查看記錄以取得詳細資訊。
+Settings_DefaultFMExported	已匯出登錄檔。
+Settings_DefaultFMRegFilter	登錄檔（*.reg）
+Settings_AboutVersion	版本 {0}
+Settings_VersionCopied	已複製版本資訊。
+Settings_OnboardingDisabled	不再顯示初始導覽
+Settings_OnboardingDisabledNote	同時將簡介標示為已完成。
+Settings_LicensesLoading	正在載入授權…
+Settings_LicensesFailed	無法載入授權檔案。請開啟授權資料夾以檢查安裝內容。
+Settings_LicensesCrates	Rust crates（{0}）
+Settings_LicensesNative	原生元件
+Settings_LicensesIcons	圖示套件
+Settings_LicensesData	資料
+Settings_LicenseTextLoading	正在載入授權條文…
+Settings_LicenseTextFailed	無法讀取此授權條文。
+Settings_UnknownBuild	未知組建
+Settings_VersionInformation	版本資訊
+Settings_VersionInformationNote	回報問題時請附上此資訊。
+Settings_LicensesTitle	授權
+Settings_LicensesNote	隨此應用程式散布的第三方授權條文。
+Settings_AboutDataNote	包含設定、記錄與快取的資料夾。
+Settings_OpenFolder	開啟資料夾
+Uia_Hidden	隱藏
+Uia_CommandBar	命令列
+Uia_Address	位址
+Uia_BreadcrumbOverflow	更多上層資料夾
+Uia_StatusBar	狀態列
+Uia_NavigationPane	瀏覽窗格
+Uia_Palette	命令選擇區
+Uia_Page	第 {0} 頁，共 {1} 頁
+Uia_ImageDimensions	{0} × {1} 像素
+Uia_PreviousPage	上一頁
+Uia_NextPage	下一頁
+Uia_ZoomOut	縮小
+Uia_ZoomIn	放大
+Uia_FitPage	符合頁面
+Uia_ActualSize	實際大小
+Uia_PageThumbnails	頁面縮圖
+Uia_Play	播放
+Uia_PlaybackPosition	播放位置
+Uia_Increase	增加{0}
+Uia_Decrease	減少{0}
+Uia_GitClean	無變更
+Uia_GitIgnored	已忽略
+Uia_GitRenamed	已重新命名
+Uia_GitAdded	已新增
+Uia_GitConflicted	衝突
+Uia_PreviousItem	上一個項目
+Uia_NextItem	下一個項目
+Uia_EmptyCell	空白
+Settings_UpdateTitle	更新
+Settings_UpdateAutoCheck	自動檢查更新
+Settings_UpdateAutoCheckNote	每小時檢查一次，僅讀取 update.json，不傳送任何裝置或使用者識別碼。
+Settings_UpdateCheck	檢查更新
+Settings_UpdateDownloadInstall	下載並安裝
+Settings_UpdateDownload	下載
+Settings_UpdateCancel	取消
+Settings_UpdateRetry	重試
+Settings_UpdateOpenFolder	開啟所在資料夾
+Settings_UpdateConfirmInstall	安裝並重新啟動
+Settings_UpdateStatusUnchecked	尚未檢查。
+Settings_UpdateStatusChecking	正在檢查更新…
+Settings_UpdateStatusUpToDate	已是最新版本（{0}）。
+Settings_UpdateStatusAvailable	發現新版本 {0}。
+Settings_UpdateStatusDownloading	正在下載 {0}… {1}%
+Settings_UpdateStatusVerifying	正在驗證 {0}…
+Settings_UpdateStatusDownloaded	版本 {0} 已下載完成。
+Settings_UpdateStatusLaunching	正在啟動 {0} 安裝程式…
+Settings_UpdateStatusCheckFailed	檢查失敗：{0}
+Settings_UpdateStatusDownloadFailed	下載失敗：{0}
+Settings_UpdateStatusVerifyFailed	驗證失敗：{0}
+Settings_UpdateStatusPendingIncomplete	上次更新至 {0} 未完成。記錄：{1}
+Settings_UpdateStatusDevUnconfigured	Dev 版未設定更新來源。
+Settings_UpdateConfirmPrompt	將關閉 {0} 並安裝 {1}，完成後自動重新開啟。
+Settings_UpdateErrNetwork	網路要求失敗。
+Settings_UpdateErrManifest	更新清單無效或已損毀。
+Settings_UpdateErrPolicy	不允許此更新網址。
+Settings_UpdateErrHttp	伺服器傳回 HTTP {0}。
+Settings_UpdateErrSize	下載檔案大小不相符。
+Settings_UpdateErrHash	SHA-256 雜湊值不相符。
+Settings_UpdateErrUnsigned	安裝程式沒有簽章。
+Settings_UpdateErrSigInvalid	安裝程式簽章無效。
+Settings_UpdateErrUntrustedSigner	安裝程式簽署者不受信任。
+Settings_UpdateErrIo	無法儲存或啟動安裝程式。
+Settings_UpdateNotifyTitle	{0} 有可用更新
+Settings_UpdateNotifyBody	已有新版本 {0}，按一下以開啟關於頁面。
+Settings_UpdateCompletedTitle	{0} 已更新
+Settings_UpdateCompletedBody	已更新至版本 {0}。
+FileDialog_TitleSave	另存新檔
+FileDialog_TitleOpen	開啟
+FileDialog_TitlePickFolder	選取資料夾
+FileDialog_CurrentFolder	目前資料夾
+FileDialog_CurrentFolderTip	前往 OrielFolder 目前開啟的資料夾
+FileDialog_NoActiveWindow	目前沒有開啟的 OrielFolder 視窗。
+FileDialog_NewFolder	新增資料夾
+FileDialog_NewFolderPlaceholder	資料夾名稱
+FileDialog_NativeDialog	系統對話方塊
+FileDialog_NativeDialogTip	在 Windows 檔案對話方塊中繼續
+FileDialog_FileName	檔案名稱
+FileDialog_SaveAsType	存檔類型
+FileDialog_FileType	檔案類型
+FileDialog_Save	儲存
+FileDialog_Open	開啟
+FileDialog_SelectFolder	選取資料夾
+FileDialog_Cancel	取消
+FileDialog_OverwriteTitle	確認取代檔案
+FileDialog_OverwriteBody	「{0}」已存在。要取代它嗎？
+FileDialog_FileNotFound	找不到檔案「{0}」。
+FileDialog_PathNotFound	找不到路徑「{0}」。
+FileDialog_InvalidFileName	請輸入有效的檔案名稱。
+Settings_FileDialogTakeoverChecking	正在檢查開啟和儲存對話方塊…
+Settings_FileDialogTakeoverOn	已接管開啟和儲存對話方塊。
+Settings_FileDialogTakeoverOff	未接管開啟和儲存對話方塊。
+Settings_FileDialogTakeoverConflict	其他應用程式正在管理開啟和儲存對話方塊。
+Settings_FileDialogTakeoverOwner	{0} 正在管理開啟和儲存對話方塊。
+Settings_FileDialogTakeoverSwitch	改用 {0}
+Settings_FileDialogTakeoverConfirmPrompt	系統的開啟和儲存對話方塊將改由 {0} 接管，{1} 不再接管。之後可隨時在 {1} 的設定中切換回去。
+Settings_FileDialogTakeoverConfirm	切換
+Settings_FileDialogTakeoverFailed	無法變更檔案對話方塊設定。
+ArchivePasswordExtract	壓縮檔已加密，輸入密碼後開始解壓縮
+ArchivePasswordName	壓縮檔密碼
+ArchivePasswordAction	解壓縮
+ArchivePasswordChecking	正在驗證…
+ArchivePasswordWrong	密碼不正確，請重試

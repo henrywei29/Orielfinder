@@ -2,9 +2,9 @@
 name: Event and dispatcher lifecycle
 description: Event subscription, DispatcherQueue, async void and teardown guards in OrielFolder UI (replaces web "hooks")
 paths:
-  - "src/OrielFolder/OrielFolder/MainWindow*.cs"
-  - "src/OrielFolder/OrielFolder/ViewModels/**"
-  - "src/OrielFolder/OrielFolder/Views/**/*.cs"
+  - "legacy/v1/src/OrielFolder/OrielFolder/MainWindow*.cs"
+  - "legacy/v1/src/OrielFolder/OrielFolder/ViewModels/**"
+  - "legacy/v1/src/OrielFolder/OrielFolder/Views/**/*.cs"
 ---
 
 # Event & Dispatcher Lifecycle

@@ -1,0 +1,32 @@
+[package]
+name = "oriel-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "OrielFolderDev"
+path = "src/main.rs"
+# Startup integration tests exercise the actual GUI binary. An empty unit-test
+# harness eliminates its GUI imports and triggers LNK4199 for /DELAYLOAD.
+test = false
+
+[features]
+default = []
+release = ["oriel-core/release", "oriel-ui/release", "oriel-render/release"]
+
+[dependencies]
+oriel-core.workspace = true
+oriel-ui.workspace = true
+oriel-render.workspace = true
+oriel-fs = { path = "../oriel-fs" }
+
+[dev-dependencies]
+oriel-archive = { path = "../oriel-archive" }
+windows-core.workspace = true
+
+[dev-dependencies.windows]
+workspace = true
+features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Accessibility", "Win32_System_Com", "Win32_System_Variant", "Win32_System_Ole", "Win32_Storage_FileSystem", "Win32_UI_Shell"]
+
+[lints]
+workspace = true

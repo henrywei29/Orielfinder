@@ -1,0 +1,4 @@
+Window "tree-image.bmp"
+  ToolBar "Command bar"
+    Button "*" {Invoke}
+  Image "tree-image.bmp"

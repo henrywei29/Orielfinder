@@ -1,0 +1,37 @@
+[package]
+name = "oriel-pdfhost"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "OrielFolderDev-PdfHost"
+path = "src/main.rs"
+
+[features]
+release = ["oriel-core/release"]
+
+[dependencies]
+oriel-core.workspace = true
+oriel-preview = { path = "../oriel-preview" }
+pdfium-render.workspace = true
+
+[dependencies.windows]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+]
+
+[dev-dependencies]
+oriel-shell = { path = "../oriel-shell" }
+
+[lints]
+workspace = true

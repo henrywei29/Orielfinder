@@ -1,0 +1,32 @@
+{
+  "id": "m3-views",
+  "name": "m3-views",
+  "title": "M3 其余视图",
+  "description": "Rewrite M3 per docs/development-plan.md: view framework + ViewMode switching, List, Icon (4 sizes) with hybrid thumbnails (+ isolated thumbhost for non-image types), Miller columns, Details extras (column resize/reorder/header menu, grouping, inline tree), marquee selection, F2 rename with validation/undo/action log, density/zoom, Home, Recycle Bin and Action Log views. Budgets: scroll p99 <=4 ms per view; thumbnails 1080p visible cold <=150 ms / warm <=60 ms.",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P0",
+  "creator": "developer",
+  "assignee": "developer",
+  "createdAt": "2026-11-12",
+  "completedAt": "2026-11-15",
+  "branch": "rewrite/v2",
+  "base_branch": "rewrite/v2",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "11-13-m3-5-details"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "m3_4_handoff": "D:\\codex\\OrielFolder\\2026-11-13-M3.4-Miller-交接.md",
+    "m3_4_status": "implemented; automated checks passed; manual acceptance pending",
+    "m3_4_selection_highlight_acceptance": "passed by user 2026-11-13"
+  }
+}

@@ -1,0 +1,17 @@
+Window "*"
+  Tab "Tabs" {Selection}
+    TabItem "*" {SelectionItem}
+      Button "Close tab" {Invoke}
+    Button "New tab" {Invoke}
+  Group "Address" {Value}
+    SplitButton "*" {ExpandCollapse}
+  ToolBar "Command bar"
+    Button "Open command palette" {Invoke}
+    Button "*" {Toggle}
+  Tree "Navigation pane"
+    TreeItem "*" {ExpandCollapse}
+  StatusBar "*"
+    Text "*"
+  Window "Command palette"
+    List "*" {Selection}
+      ListItem "*" {Invoke,SelectionItem}

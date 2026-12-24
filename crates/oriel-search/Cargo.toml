@@ -1,0 +1,16 @@
+[package]
+name = "oriel-search"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+unicode-normalization.workspace = true
+
+[build-dependencies]
+pinyin.workspace = true
+
+[dev-dependencies]
+pinyin.workspace = true
+
+[lints]
+workspace = true

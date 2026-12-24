@@ -189,11 +189,9 @@ Get-FileHash .\OrielFolder-*-x64-Setup.exe -Algorithm SHA256
 
 **Already on 2.x?** Update from **Settings → About → Check for updates**, or run the new installer over the existing version. Do not uninstall first: uninstalling deletes your settings and data by default.
 
-**Still on 1.x?** 1.x does not upgrade itself to 2.x, and the two can be installed side by side. Export your configuration in 1.x, then import it in 2.x under **Settings → General → Configuration backup**.
-
 ## Performance
 
-Version 2.x is a rewrite in Rust that draws its interface directly with Win32, Direct2D and DirectWrite.
+OrielFolder is written in Rust and draws its interface directly with Win32, Direct2D and DirectWrite.
 
 | Test | OrielFolder | Windows system copy |
 |---|---|---|
@@ -230,11 +228,11 @@ If you like OrielFolder, a star helps other people find it.
 
 | Branch | Contents |
 |---|---|
-| [`rewrite/v2`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2) | Rust source for 2.x, where development happens |
-| `main` (this page) | WinUI 3 / .NET 8 source for 1.x, no longer developed |
+| `main` (this page) | Source of the released version |
+| [`rewrite/v2`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2) | The next version, in development |
 
 ## License and origin
 
-OrielFolder is released under [GPL-3.0](LICENSE); see [LICENSE.md](LICENSE.md) for the UnRAR exception. Third-party licenses are listed in [OpenSourceLicenses.md](OpenSourceLicenses.md) for 1.x and in [`assets/licenses`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2/assets/licenses) for 2.x.
+OrielFolder is released under [GPL-3.0](LICENSE); see [LICENSE.md](LICENSE.md) for the UnRAR exception. Third-party licenses are in [`assets/licenses`](assets/licenses).
 
-1.x is a modified version of [SPAN Finder](https://github.com/LumiBearStudio/SpanFinder), a GPL-3.0 project by LumiBear Studio, and archive support uses [OtterZip](https://github.com/LumiBearStudio/OtterZip) by the same author. OrielFolder is maintained independently and is not affiliated with LumiBear Studio.
+A small amount of data and logic is carried over from [SPAN Finder](https://github.com/LumiBearStudio/SpanFinder), a GPL-3.0 project by LumiBear Studio, and archive support uses [OtterZip](https://github.com/LumiBearStudio/OtterZip) by the same author. OrielFolder is maintained independently and is not affiliated with LumiBear Studio.

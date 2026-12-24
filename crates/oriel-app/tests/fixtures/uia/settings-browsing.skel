@@ -1,0 +1,4 @@
+Window "Settings"
+  Tab "Settings" {Selection}
+    TabItem "Browsing" {SelectionItem}
+  Pane "Browsing"

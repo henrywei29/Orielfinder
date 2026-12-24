@@ -1,0 +1,4 @@
+Window "Settings"
+  Tab "Settings" {Selection}
+    TabItem "Advanced" {SelectionItem}
+  Pane "Advanced"

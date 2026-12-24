@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/project/git-workspace-safety.md", "reason": "Shared uncommitted workspace preservation rules"}
+{"file": ".trellis/spec/project/multi-agent-handoff.md", "reason": "Multi-agent handoff and checkpoint contract"}
+{"file": ".trellis/spec/project/dev-release-boundary.md", "reason": "Dev-only build and verification boundary"}
+{"file": ".trellis/spec/rust/testing-and-verification.md", "reason": "Rust workspace targeted verification rules"}

@@ -1,4 +1,4 @@
-<!-- Recovered verbatim (title dash re-encoded) from Codex session log C:/Users/whq/.codex/sessions/2026/10/21/rollout-2026-10-21T10-49-02-01a15c5c-b6af-7a01-a473-577169225797.jsonl, line 36736 (tool output of reading D:/project/Orielfolder/Orielfolder/AGENTS.md). This is the pre-Trellis project AGENTS.md overwritten by trellis init on 2026-11-05 16:41. AGENTS.md is gitignored, so Git never stored it. Reference copy only - not loaded by any agent. -->
+<!-- Recovered verbatim (title dash re-encoded) from Codex session log %USERPROFILE%/.codex/sessions/2026/10/21/rollout-2026-10-21T10-49-02-01a15c5c-b6af-7a01-a473-577169225797.jsonl, line 36736 (tool output of reading D:/project/Orielfolder/Orielfolder/AGENTS.md). This is the pre-Trellis project AGENTS.md overwritten by trellis init on 2026-11-05 16:41. AGENTS.md is gitignored, so Git never stored it. Reference copy only - not loaded by any agent. -->
 
 # OrielFolder — Shared Agent Development Protocol
 

@@ -1,0 +1,1261 @@
+# Key<TAB>text; empty translations use English.
+AuthMethodLabel	인증 방식
+AuthPassword	비밀번호
+BatchRename_Digits	자릿수
+BatchRename_Find	찾기
+BatchRename_Numbering	번호 매기기
+BatchRename_Pattern	패턴
+BatchRename_Prefix	접두사
+BatchRename_Preview	미리보기
+BatchRename_Replace	바꾸기
+BatchRename_ReplacePlaceholder	바꿀 텍스트
+BatchRename_Suffix	접미사
+BatchRename_UseRegex	정규식 사용
+Cancel	취소
+CloudStatus_Local	로컬에서 사용 가능
+CloudStatus_Online	온라인 전용
+CloudStorage	클라우드 저장소
+Cmd_Group_GoToSettings	설정으로 이동
+Cmd_StateOff	꺼짐
+Cmd_StateOn	켜짐
+ColumnCloudStatus	상태
+CommandPalette_Actions	동작
+CommandPalette_Placeholder	명령 입력 또는 검색...
+CommandPalette_Tabs	탭
+CompressToZip	ZIP으로 압축
+Connect	연결
+ConnectToServer	서버에 연결
+Copy	복사
+CopyPath	경로 복사
+Cut	잘라내기
+DateModified	수정한 날짜
+Delete	삭제
+Details	자세히
+DevicesAndDrives	장치 및 드라이브
+DisconnectDrive	연결 끊기
+DiskCleanup	디스크 정리
+DragAddToFavorites	즐겨찾기에 추가
+Drive_LocalDisk	로컬 디스크
+Drive_Network	네트워크 드라이브
+DuplicateSuffix	 - 복사본
+Eject	꺼내기
+Error_AccessDenied	접근이 거부되었습니다
+Error_Disconnected	서버 연결이 끊어졌습니다
+Error_NetworkPath	네트워크 경로에 접근할 수 없습니다: {0}
+ExtraLargeIcons	아주 큰 아이콘
+ExtractHere	여기에 압축 풀기
+Favorites	즐겨찾기
+FileType_File	파일
+FileType_Folder	폴더
+FilterAll	전체
+FilterError	오류
+FolderItemCount	{0}개 항목
+FolderItemCount_Few	{0}개 항목
+GitStatus_Untracked	미추적
+Git_Deleted	삭제됨
+Git_Modified	수정됨
+GroupBy	그룹화
+Group_Empty	비어 있음 (0 B)
+Group_Folders	폴더
+Group_Huge	매우 큼 (> 1 GB)
+Group_Large	큼 (< 1 GB)
+Group_LastMonth	지난달
+Group_LastWeek	지난주
+Group_Medium	보통 (< 128 MB)
+Group_Older	오래 전
+Group_Small	작음 (< 1 MB)
+Group_ThisMonth	이번 달 초
+Group_ThisWeek	이번 주 초
+Group_Tiny	아주 작음 (< 16 KB)
+Group_Today	오늘
+Group_Unknown	알 수 없음
+Group_Yesterday	어제
+Help_AddressBar	주소 표시줄 포커스
+Help_BackForward	뒤로 / 앞으로
+Help_CloseTab	탭 닫기
+Help_ColumnNav	컬럼 간 이동
+Help_Edit	편집
+Help_Help	도움말
+Help_Navigation	탐색
+Help_NewTab	새 탭
+Help_NewWindow	새 창
+Help_NextTab	다음 탭
+Help_PasteShortcut	바로가기로 붙여넣기
+Help_PermanentDelete	영구 삭제
+Help_Selection	선택
+Help_Settings	설정
+Help_ToggleHidden	숨김 파일 표시 전환
+Home	홈
+HomeSearch	홈 검색
+Host	호스트
+Icons	아이콘
+InvertSelection	선택 반전
+KnownFolder_Desktop	바탕 화면
+KnownFolder_Documents	문서
+KnownFolder_Downloads	다운로드
+KnownFolder_Music	음악
+KnownFolder_Pictures	사진
+KnownFolder_Videos	비디오
+Label_OpenContainingFolder	상위 폴더 열기
+Language_Polish	Polski
+LargeIcons	큰 아이콘
+LogMore	... 외 {0}개
+LogRedo	다시 실행
+Log_Clear	지우기
+Log_Empty	아직 작업 내역이 없습니다.
+Log_Yesterday	어제 {0}
+Move	이동
+Name	이름
+Network	네트워크
+NetworkBrowse	네트워크 찾아보기
+NetworkLocations	네트워크 위치
+New	새로 만들기
+NewFolder	새 폴더
+NewTextDocument	텍스트 문서
+None	없음
+OK	확인
+Op_ArchiveCorrupted	손상된 압축 파일
+Op_ArchiveDiskFull	디스크 공간이 부족함
+Op_ArchiveEntryNotFound	압축 파일에 없는 항목
+Op_ArchiveMissingVolume	분할 압축 파일의 일부가 없음
+Op_ArchiveNotFound	압축 파일을 찾을 수 없음
+Op_ArchivePasswordRequired	암호가 필요한 압축 파일
+Op_ArchivePermissionDenied	해당 폴더에 쓸 권한이 없음
+Op_ArchiveTooLarge	압축을 풀 공간이 부족함
+Op_ArchiveUnsafePath	안전하지 않은 경로가 포함된 압축 파일
+Op_ArchiveUnsupported	지원하지 않는 압축 형식
+Op_ExtractFailed	압축을 풀 수 없음
+Op_PathNotFoundShort	경로를 찾을 수 없음
+Op_Rename	'{0}'을(를) '{1}'(으)로 이름 변경
+Open	열기
+OpenTerminal	터미널 열기
+OperationCancelled	작업이 취소되었습니다
+Overwrite	덮어쓰기
+Paste	붙여넣기
+Port	포트
+Preview_Album	앨범
+Preview_ArchiveError	압축 파일을 읽을 수 없습니다
+Preview_ArchiveFiles	{0}개 파일, {1}개 폴더
+Preview_Artist	아티스트
+Preview_BytesShowing	{1} bytes 중 처음 {0} bytes 표시
+Preview_CannotReadArchive	압축 파일을 읽을 수 없습니다
+Preview_Compressed	압축 크기
+Preview_Duration	재생 시간
+Preview_EmptyFile	[빈 파일]
+Preview_ErrorReadingArchive	압축 파일 읽기 오류
+Preview_Git	Git
+Preview_HashCalculating	계산 중...
+Preview_Original	원본 크기
+Preview_Resolution	해상도
+Preview_Truncated	[미리보기 잘림...]
+Progress_Pause	일시정지
+Properties	속성
+Protocol	프로토콜
+QuickLook_CopyText	텍스트 복사
+QuickLook_Rotate	회전
+QuickLook_RotationSaved	저장됨
+QuickLook_SaveRotation	회전 저장
+QuickLook_Title	훑어보기
+RecycleBin_Emptied	휴지통을 비웠습니다
+RecycleBin_Empty	휴지통 비우기
+RecycleBin_EmptyState	휴지통이 비어 있습니다
+Refresh	새로고침
+Register	등록
+RemotePath	원격 경로
+RemoveConnection	저장된 연결 제거
+Rename	이름 바꾸기
+Retry	다시 시도
+RunAsAdmin	관리자 권한으로 실행
+Save	저장
+Search_NoResults	검색 결과 없음
+Select	선택
+SelectAll	모두 선택
+Settings_CopilotMenu	Copilot 메뉴
+Settings_DefaultFMExportRestore	복원
+Settings_Font	폰트
+Settings_RecycleBin	휴지통
+Settings_ShowExtensions	파일 확장자 표시
+Settings_ShowHiddenFiles	숨김 파일 표시
+Settings_ShowThumbnails	썸네일 표시
+Settings_SidebarNav	사이드바
+Settings_ViewIcon	아이콘
+Settings_WindowPosition	창 위치 기억
+ShelfCopyHere	여기에 복사
+ShelfGoToSource	출처 폴더로 이동
+ShelfMoveHere	여기로 이동
+ShelfPinnedKept	고정된 항목을 유지했습니다
+ShelfRemove	제거
+Shortcut_EqualizeColumns	컬럼 너비 동등화
+Shortcut_Fullscreen	전체 화면
+Shortcut_NavigateBack	뒤로 가기
+Shortcut_NavigateForward	앞으로 가기
+Shortcut_NewWindow	새 창
+Shortcut_PrevTab	이전 탭
+Shortcut_SaveWorkspace	워크스페이스 저장
+Shortcut_Search	검색
+Shortcut_SwitchPane	다음 키보드 영역
+Shortcut_ToggleExtensions	파일 확장자 표시 전환
+Shortcuts_CommandPalette	커맨드 팔레트
+Shortcuts_IconPack	아이콘 팩
+Shortcuts_Language	언어
+Shortcuts_QuickLook	빠른 보기
+Shortcuts_Tab	탭
+Shortcuts_Theme	테마
+Shortcuts_Window	창
+Shortcuts_Workspace	워크스페이스
+ShowColumns	열 표시
+Size	크기
+SmallIcons	작은 아이콘
+SshKeyBrowse	찾아보기…
+Tag_Blue	파랑
+Tag_Gray	회색
+Tag_Green	초록
+Tag_Orange	주황
+Tag_Purple	보라
+Tag_Red	빨강
+Tag_Yellow	노랑
+Text_archive_1	파일 형식이 변경되었습니다
+Text_archive_2	파일이 수정되었습니다
+Text_archive_3	선택한 파일이 없습니다
+Text_archive_4	압축할 항목이 없습니다
+Text_archive_5	압축 파일을 읽지 못했습니다({0})
+Text_archive_6	잘못된 디렉터리 항목입니다
+Text_archive_7	압축을 풀지 못했습니다({0})
+Text_archive_8	압축을 풀 항목이 없습니다
+Text_chord_1	잘못된 키: {0}
+Text_chord_2	잘못된 보조 키: {0}
+Text_chord_3	중복된 보조 키: {0}
+Text_edit_ops_1	읽을 수 있는 압축 항목이 없습니다
+Text_error_1	SFTP 전송은 아직 구현되지 않았습니다
+Text_error_10	서버에 연결하지 못했습니다. 호스트와 포트를 확인하세요.
+Text_error_11	서버 호스트 이름을 확인하지 못했습니다
+Text_error_12	TLS 연결에 실패했습니다
+Text_error_13	서버 지문이 변경되었습니다
+Text_error_14	연결이 취소되었습니다
+Text_error_15	연결 정보가 올바르지 않습니다
+Text_error_16	연결 또는 자격 증명을 저장하지 못했습니다
+Text_error_2	인증에 실패했습니다. 사용자 이름과 암호를 확인하세요.
+Text_error_3	SSH 키 파일을 선택하세요
+Text_error_4	SSH 키 파일을 찾을 수 없습니다
+Text_error_5	SSH 키 암호가 없거나 올바르지 않습니다
+Text_error_6	이 SSH 키 형식은 지원되지 않습니다
+Text_error_7	SSH 키 파일이 올바르지 않습니다
+Text_error_8	SSH 키 인증에 실패했습니다. 사용자 이름과 키를 확인하세요.
+Text_error_9	원격 폴더를 찾을 수 없습니다
+Text_model_1	다시 신뢰
+Text_model_10	SSH 키
+Text_model_11	키 암호(선택 사항)
+Text_model_12	표시 이름(선택 사항)
+Text_model_13	연결 저장
+Text_model_14	연결 편집
+Text_model_2	이전 SHA-256
+Text_model_3	새 SHA-256
+Text_model_4	“{0}” 연결을 제거할까요? 저장된 자격 증명도 제거됩니다.
+Text_model_5	{0}에 연결
+Text_model_6	키 암호
+Text_model_7	암호 저장
+Text_model_8	명시적 FTPS
+Text_model_9	암시적 FTPS
+Text_naming_1	_표시됨
+Text_network_1	네트워크 위치 연결이 끊어졌습니다
+Text_network_10	올바른 UNC 경로를 입력하세요
+Text_network_11	UNC 경로
+Text_network_12	네트워크 컴퓨터 / 공유
+Text_network_13	네트워크 컴퓨터를 선택하고 두 번 클릭하여 공유를 확인하세요. UNC 경로를 입력할 수도 있습니다.
+Text_network_2	네트워크 위치 연결을 끊지 못했습니다
+Text_network_3	네트워크 컴퓨터 검색 중…
+Text_network_4	공유 검색 중…
+Text_network_5	공유 폴더를 찾을 수 없습니다
+Text_network_6	{0}개의 공유 폴더를 찾았습니다
+Text_network_7	이 네트워크 경로를 찾을 수 없습니다.
+Text_network_8	네트워크 컴퓨터를 찾을 수 없습니다
+Text_network_9	{0}개의 컴퓨터를 찾았습니다
+Text_ops_1	압축 항목을 사용할 수 없습니다
+Text_remote_1	{0}(원격 작업, 실행 취소 불가)
+Text_remote_2	연결 제거…
+Text_remote_3	연결 끊기
+Text_remote_4	저장 중…
+Text_remote_5	삭제 중…
+Text_remote_6	연결 중…
+Toast_ArchiveReadOnly	압축 파일은 읽기 전용입니다
+Toast_Connected	{0}에 연결됨
+Toast_NetworkRootReadOnly	공유 폴더를 먼저 열어야 합니다 — 여기에는 저장할 수 없음
+Toast_NothingToRedo	다시 실행할 항목이 없습니다
+Toast_NothingToUndo	실행 취소할 항목이 없습니다
+Tooltip_Log	작업 로그
+Type	종류
+Ui_batch_ops_open_batch_rename_1	원격 항목은 하나씩 이름을 바꾸세요
+Ui_help_new_1	바로 가기 키
+Ui_help_new_2	아무 키나 누르거나 클릭하여 닫으세요
+Ui_help_new_3	파일 또는 폴더 열기
+Ui_help_new_4	상위 폴더로 이동
+Ui_help_new_5	첫 항목 / 마지막 항목으로 이동
+Ui_help_new_6	실행 취소 / 다시 실행
+Ui_help_new_7	창 및 탭
+Ui_help_new_8	다음 / 이전 탭
+Ui_ink_ink_exported_1	내보냄: {0}
+Ui_ink_ink_group_1	탐색
+Ui_ink_ink_group_2	브러시
+Ui_ink_ink_group_3	도형
+Ui_ink_ink_group_4	색
+Ui_ink_ink_group_5	너비
+Ui_ink_ink_group_6	불투명도
+Ui_ink_ink_group_7	레이블
+Ui_ink_ink_reveal_1	폴더에 표시
+Ui_menu_cmd_1	즐겨찾기에서 제거
+Ui_menu_cmd_10	선택 해제
+Ui_menu_cmd_11	실행 취소
+Ui_menu_cmd_12	서버에 연결…
+Ui_menu_cmd_13	네트워크 찾아보기…
+Ui_menu_cmd_14	연결 편집…
+Ui_menu_cmd_15	연결 삭제…
+Ui_menu_cmd_16	포맷…
+Ui_menu_cmd_2	새 탭에서 열기
+Ui_menu_cmd_3	연결 프로그램
+Ui_menu_cmd_4	파일 탐색기에서 열기
+Ui_menu_cmd_5	더 많은 옵션 표시
+Ui_menu_cmd_6	터미널에서 열기
+Ui_menu_cmd_7	폴더에 압축 풀기…
+Ui_menu_cmd_8	오름차순
+Ui_menu_cmd_9	내림차순
+Ui_menu_color_labels_1	색 레이블
+Ui_menu_plain_path_copied_1	경로를 복사했습니다
+Ui_menu_shell_action_failed_1	작업 실패: {0}
+Ui_menu_shell_menu_busy_1	Windows 메뉴를 열 수 없습니다
+Ui_menu_shell_menu_failed_1	Windows 메뉴 오류가 발생했습니다
+Ui_menu_sub_1	정렬 기준
+Ui_menu_sub_2	색 레이블
+Ui_menu_terminal_failed_1	터미널을 열 수 없습니다({0})
+Ui_mod_flyout_1	리포지토리
+Ui_mod_flyout_2	파일 {0}개 더 있음
+Ui_mod_flyout_4	\n…{0}개 더 있음
+Ui_mod_text_1	변경 없음
+Ui_mod_text_2	{0}개 변경
+Ui_mod_text_3	스테이징된 추가 항목
+Ui_ocr_ocr_notice_1	설치된 OCR 인식 언어가 없습니다.
+Ui_ocr_ocr_notice_2	이 페이지의 텍스트 인식을 완료하지 못했습니다.
+Ui_ocr_ocr_running_1	텍스트 인식 중…
+Ui_office_office_failure_1	Word가 실행 중입니다. 닫은 후 다시 시도하세요.
+Ui_office_office_failure_2	Excel이 실행 중입니다. 닫은 후 다시 시도하세요.
+Ui_office_office_failure_3	PowerPoint가 실행 중입니다. 닫은 후 다시 시도하세요.
+Ui_office_office_failure_4	Office 레이아웃 미리 보기를 사용할 수 없습니다. 해당 Office 앱의 설치 여부를 확인하거나 PDF 사본을 저장하여 미리 보세요.
+Ui_office_office_failure_5	이 이전 Office 문서를 안전하게 변환하지 못했습니다. 해당 Office 앱을 닫고 다시 시도하거나 DOCX/XLSX/PPTX 사본을 저장하세요.
+Ui_office_office_failure_6	이 문서에는 안전하게 처리할 수 없는 외부 리소스나 링크가 있습니다. PDF 사본을 저장하여 미리 보세요.
+Ui_office_office_failure_7	이 문서를 미리 볼 수 없습니다. 접근할 수 없거나 암호로 보호되었거나 손상되었을 수 있습니다.
+Ui_office_office_progress_1	문서 복사 중…
+Ui_office_office_progress_10	문서 준비 중: {0}/5단계 완료 · {1}
+Ui_office_office_progress_2	문서 복사 중, {0}/{1}바이트
+Ui_office_office_progress_3	문서 링크 확인 중…
+Ui_office_office_progress_4	이전 Office 미리 보기 완료 대기 중…
+Ui_office_office_progress_5	Office 시작 중…
+Ui_office_office_progress_6	Office에서 문서를 여는 중…
+Ui_office_office_progress_7	문서를 열었습니다. PDF 생성 중…
+Ui_office_office_progress_8	PDF 생성 중, {0}바이트 기록됨
+Ui_office_office_progress_9	미리 보기 파일이 준비되었습니다. 페이지 표시 중…
+Ui_ops_batch_case_1	대/소문자 구분
+Ui_ops_batch_checking_1	폴더 확인 중…
+Ui_ops_batch_conflict_1	일부 이름이 중복되거나 올바르지 않습니다
+Ui_ops_batch_duplicate_1	다른 새 이름과 중복됩니다
+Ui_ops_batch_exists_1	이 이름의 항목이 이미 있습니다
+Ui_ops_batch_fields_1	시작 값
+Ui_ops_batch_fields_2	증가 값
+Ui_ops_batch_hints_1	확장명을 포함한 전체 이름에 적용됩니다. 정규식 바꾸기에 $1, ${name}을 사용할 수 있습니다
+Ui_ops_batch_hints_2	파일: 접두사 + 이름 + 접미사 + 확장명, 폴더: 접두사 + 이름 + 접미사
+Ui_ops_batch_hints_3	{name} 원래 이름(확장명 제외)  {n} 번호  {ext} 확장명
+Ui_ops_batch_invalid_pattern_1	정규식이 올바르지 않습니다
+Ui_ops_batch_mixed_parents_1	같은 폴더의 항목만 함께 이름을 바꿀 수 있습니다
+Ui_ops_batch_nothing_1	변경되는 이름이 없습니다
+Ui_ops_batch_ready_1	항목 {0}개의 이름을 바꿉니다
+Ui_ops_batch_tabs_1	찾기 및 바꾸기
+Ui_ops_batch_tabs_2	접두사 및 접미사
+Ui_ops_cancel_all_1	모두 취소
+Ui_ops_cancelling_1	취소 중…
+Ui_ops_clipboard_done_1	복사함: {0}
+Ui_ops_clipboard_done_2	항목 {0}개를 복사했습니다
+Ui_ops_clipboard_done_3	잘라냄: {0}
+Ui_ops_clipboard_done_4	항목 {0}개를 잘라냈습니다
+Ui_ops_clipboard_failed_1	클립보드 작업에 실패했습니다
+Ui_ops_columns_autofit_1	열 너비를 자동 조정했습니다
+Ui_ops_columns_equalized_1	열 너비를 같게 했습니다
+Ui_ops_conflict_apply_all_1	모든 충돌에 적용
+Ui_ops_conflict_counter_1	충돌 {0}/{1}
+Ui_ops_conflict_existing_1	기존 항목
+Ui_ops_conflict_message_1	이 위치에 같은 이름의 항목이 이미 있습니다:
+Ui_ops_conflict_options_1	병합
+Ui_ops_conflict_options_2	두 폴더를 합칩니다. 이름이 같은 파일은 하나씩 확인합니다
+Ui_ops_conflict_options_3	기존 항목을 바꿉니다(휴지통으로 이동)
+Ui_ops_conflict_options_4	둘 다 유지
+Ui_ops_conflict_options_5	새 항목 이름에 번호를 붙입니다
+Ui_ops_conflict_options_6	건너뛰기
+Ui_ops_conflict_options_7	이 항목을 변경하지 않습니다
+Ui_ops_conflict_permanent_1	참고: 이 위치에는 휴지통이 없습니다. 바뀌는 항목은 영구 삭제됩니다.
+Ui_ops_conflict_source_1	원본
+Ui_ops_conflict_title_1	이 이름의 항목이 이미 있습니다
+Ui_ops_delete_confirm_1	이 작업은 실행 취소할 수 없습니다.
+Ui_ops_delete_confirm_2	'{0}'
+Ui_ops_delete_confirm_3	이 항목 {0}개
+Ui_ops_delete_confirm_4	{0}을(를) 영구 삭제할까요?
+Ui_ops_delete_confirm_5	{0}을(를) 휴지통으로 이동할까요?
+Ui_ops_delete_confirm_6	{0}을(를) 휴지통으로 이동할 수 없습니다. 영구 삭제할까요?
+Ui_ops_describe_1	압축 위치
+Ui_ops_describe_2	압축 풀기
+Ui_ops_drop_copy_1	%1에 복사
+Ui_ops_drop_into_selected_1	선택한 항목 안에 넣을 수 없습니다
+Ui_ops_drop_invalid_1	여기에 놓을 수 없습니다
+Ui_ops_drop_link_1	%1에 링크 만들기
+Ui_ops_drop_move_1	%1에 이동
+Ui_ops_op_description_1	복제
+Ui_ops_op_description_2	바로 가기 만들기
+Ui_ops_op_description_3	일괄 이름 바꾸기
+Ui_ops_op_description_4	{0} "{1}"
+Ui_ops_op_description_5	{0} 항목 {1}개
+Ui_ops_op_texts_1	일부 항목이 완료되지 않았습니다
+Ui_ops_op_texts_2	폴더를 자기 자신 안에 복사할 수 없습니다
+Ui_ops_op_texts_3	항목이 변경되어 실행 취소하지 않았습니다
+Ui_ops_op_texts_4	폴더가 비어 있지 않아 실행 취소하지 않았습니다
+Ui_ops_panel_resume_1	재개
+Ui_ops_panel_title_1	파일 작업
+Ui_ops_paste_failed_1	붙여넣기에 실패했습니다
+Ui_ops_path_copied_1	경로가 클립보드에 복사됨
+Ui_ops_redoing_1	다시 실행 중: {0}
+Ui_ops_remaining_1	{0}초 남음
+Ui_ops_remaining_2	{0}분 남음
+Ui_ops_remaining_3	{0}시간 남음
+Ui_ops_shortcut_suffix_1	 - 바로 가기
+Ui_ops_toast_completed_1	완료: {0} — Ctrl+Z로 실행 취소
+Ui_ops_toast_completed_2	완료: {0}
+Ui_ops_toast_failed_1	{0} 실패\n{1}
+Ui_ops_toast_partial_1	{0}: 일부 항목이 완료되지 않았습니다\n{1}
+Ui_ops_toast_redone_1	다시 실행: {0}
+Ui_ops_toast_undone_1	실행 취소: {0}
+Ui_ops_undoing_1	실행 취소 중: {0}
+Ui_ops_waiting_answer_1	충돌 처리 응답 대기 중…
+Ui_paint_tooltip_label_1	분할 보기
+Ui_palette_palette_category_1	보기
+Ui_palette_palette_category_2	선반
+Ui_palette_palette_not_available_1	현재 상황에서 사용할 수 없습니다
+Ui_preview_preview_archive_encrypted_1	암호화된 압축 파일입니다. 먼저 열고 비밀번호를 입력하세요.
+Ui_preview_preview_empty_1	파일을 선택하면 미리보기가 표시됩니다
+Ui_preview_preview_font_fallback_1	이 글꼴 파일을 불러오지 못해 예제에 시스템 글꼴을 사용합니다.
+Ui_preview_preview_media_loading_1	미디어를 여는 중…
+Ui_preview_preview_rows_1	만든 날짜
+Ui_preview_preview_rows_2	수정한 날짜
+Ui_preview_preview_rows_3	비트 전송률
+Ui_preview_preview_rows_4	마지막 커밋
+Ui_preview_preview_toggle_1	미리 보기 창
+Ui_preview_preview_zoom_fit_1	맞춤
+Ui_preview_quick_look_tips_1	열기
+Ui_preview_quick_look_tips_2	새 탭에서 열기
+Ui_preview_quick_look_toasts_1	회전을 저장했습니다
+Ui_preview_quick_look_toasts_2	회전을 저장하지 못했습니다
+Ui_preview_quick_look_toasts_3	텍스트를 복사했습니다
+Ui_preview_quick_look_toasts_4	복사에 실패했습니다
+Ui_search_search_corpus_cap_1	 · 검색 대상 한도 도달: 항목 1000000개
+Ui_search_search_limited_1	검색 완료: {0}개 찾음(표시 한도: 10000개)
+Ui_search_search_placeholder_1	이 페이지에서는 검색할 수 없습니다
+Ui_search_search_placeholder_2	검색(kind: size: ext: date: content:)
+Ui_search_search_status_1	검색 중... {0}개 찾음(폴더 {1}개)
+Ui_search_search_status_2	검색 완료: {0}개 찾음
+Ui_search_search_title_1	검색 결과
+Ui_search_search_tooltip_1	입력하여 이 폴더와 하위 폴더 검색\nEnter / Down: 결과로 이동 · Ctrl+Enter: 첫 번째 열 루트\nEsc / 빈 입력에서 Enter: 취소하고 복원\n예: kind:doc size:>1mb ext:pdf date:thisyear content:budget
+Ui_shortcuts_setting_shortcut_1	켜짐
+Ui_shortcuts_setting_shortcut_2	꺼짐
+Ui_strings_archive_entry_error_1	압축 항목을 찾을 수 없습니다
+Ui_strings_archive_properties_1	압축 항목 속성
+Ui_strings_archive_properties_2	크기(바이트)
+Ui_strings_archive_properties_3	압축 크기(바이트)
+Ui_strings_archive_properties_4	수정한 날짜
+Ui_strings_archive_properties_5	경로
+Ui_strings_archive_staging_1	압축 항목을 푸는 중…
+Ui_strings_arrangement_tooltip_1	창 배치
+Ui_strings_bin_delete_dialog_1	이 항목을 영구 삭제할까요?
+Ui_strings_bin_delete_dialog_2	"{0}"을(를) 영구 삭제합니다. 실행 취소할 수 없습니다.
+Ui_strings_bin_delete_dialog_3	{0}개 항목을 영구적으로 삭제하시겠습니까?
+Ui_strings_bin_delete_dialog_4	이 항목들을 영구 삭제합니다. 실행 취소할 수 없습니다.
+Ui_strings_bin_deleted_1	{0}, {1}개를 삭제하지 못했습니다: {2}
+Ui_strings_bin_emptied_1	휴지통을 비우지 못했습니다(오류 0x{0})
+Ui_strings_bin_empty_dialog_1	휴지통을 비울까요?
+Ui_strings_bin_empty_dialog_2	휴지통의 모든 항목을 영구 삭제합니다. 실행 취소할 수 없습니다.
+Ui_strings_bin_failed_1	휴지통에 접근할 수 없습니다
+Ui_strings_bin_headers_2	원래 위치
+Ui_strings_bin_headers_3	삭제한 날짜
+Ui_strings_bin_items_1	항목 {0}/{1}개
+Ui_strings_bin_location_missing_1	원래 위치를 찾을 수 없습니다: {0}
+Ui_strings_bin_menu_1	영구 삭제
+Ui_strings_bin_menu_2	원래 위치 열기
+Ui_strings_bin_names_1	, 
+Ui_strings_bin_no_match_1	일치하는 항목이 없습니다
+Ui_strings_bin_properties_failed_1	속성을 표시할 수 없습니다
+Ui_strings_bin_restored_1	{0}, {1}개를 복원하지 못했습니다: {2}
+Ui_strings_bin_unavailable_1	휴지통을 사용할 수 없습니다
+Ui_strings_close_pane_1	창 닫기
+Ui_strings_disk_1	{1} 중 {0} 사용 가능
+Ui_strings_drive_kind_1	USB 드라이브
+Ui_strings_drive_kind_2	CD 드라이브
+Ui_strings_filter_unavailable_1	Miller 열에서는 필터 표시줄을 사용할 수 없습니다
+Ui_strings_folder_error_1	서버에 연결되지 않았습니다. 먼저 연결하세요.
+Ui_strings_folder_error_10	연결 시간이 초과되었습니다. 서버를 확인하세요.
+Ui_strings_folder_error_11	TLS 연결에 실패했습니다.
+Ui_strings_folder_error_12	서버 지문이 변경되었습니다.
+Ui_strings_folder_error_13	연결에 실패했습니다. 서버를 확인하세요.
+Ui_strings_folder_error_14	압축 파일이 손상되었거나 지원되지 않는 형식입니다.
+Ui_strings_folder_error_15	암호화된 압축 파일입니다. 비밀번호를 입력하세요.
+Ui_strings_folder_error_16	압축 파일의 항목 수가 탐색 한도를 초과합니다.
+Ui_strings_folder_error_17	이 압축 파일은 사용 중입니다.
+Ui_strings_folder_error_18	이 위치는 아직 사용할 수 없습니다.
+Ui_strings_folder_error_19	이 폴더에 접근할 권한이 없습니다.
+Ui_strings_folder_error_2	SFTP 전송은 아직 구현되지 않았습니다.
+Ui_strings_folder_error_20	이 폴더의 경로가 너무 깁니다.
+Ui_strings_folder_error_21	이 폴더를 찾을 수 없습니다.
+Ui_strings_folder_error_22	이 네트워크 경로를 찾을 수 없습니다.
+Ui_strings_folder_error_23	네트워크 연결을 사용할 수 없습니다.
+Ui_strings_folder_error_24	서버가 응답하지 않습니다.
+Ui_strings_folder_error_25	이 폴더를 불러오지 못했습니다.
+Ui_strings_folder_error_3	인증에 실패했습니다. 자격 증명을 확인하세요.
+Ui_strings_folder_error_4	SSH 키 파일이 없거나 지정되지 않았습니다.
+Ui_strings_folder_error_5	SSH 키 암호가 없거나 올바르지 않습니다.
+Ui_strings_folder_error_6	지원되지 않는 SSH 키 형식입니다.
+Ui_strings_folder_error_7	SSH 키 파일이 올바르지 않습니다.
+Ui_strings_folder_error_8	SSH 키 인증에 실패했습니다. 사용자와 키를 확인하세요.
+Ui_strings_folder_error_9	연결할 수 없습니다. 네트워크, 호스트 및 포트를 확인하세요.
+Ui_strings_folder_failed_1	"{0}" 폴더를 열지 못했습니다: {1}
+Ui_strings_home_sections_1	즐겨찾기
+Home_Recent	최근 방문
+Home_RemoveRecent	최근 방문에서 제거
+Home_ClearRecent	최근 방문 기록 지우기
+Ui_strings_home_size_1	{1} 중 {0} 사용 가능
+Ui_strings_log_failed_1	작업 기록을 읽지 못했습니다
+Ui_strings_menu_1	밀도
+Ui_strings_menu_2	좁게
+Ui_strings_menu_3	보통
+Ui_strings_menu_4	넓게
+Ui_strings_menu_5	텍스트 크기
+Ui_strings_menu_6	작게
+Ui_strings_menu_7	크게
+Ui_strings_move_to_recycle_bin_1	휴지통으로 이동
+Ui_strings_new_tab_1	새 탭
+Ui_strings_open_failed_1	"{0}"을(를) 열지 못했습니다: {1}
+Ui_strings_pane_arrangement_1	가로
+Ui_strings_pane_arrangement_2	세로
+Ui_strings_pane_arrangement_3	격자
+Ui_strings_pane_grip_1	창 이동
+Ui_strings_pane_path_error_1	폴더를 찾을 수 없습니다: {0}
+Ui_strings_pane_view_1	창 보기
+Ui_strings_pdf_corrupt_1	이 PDF를 표시할 수 없습니다. 암호로 보호되었거나 손상되었을 수 있습니다.
+Ui_strings_pdf_drawing_1	{0}페이지 렌더링 중
+Ui_strings_pdf_loading_1	문서 읽는 중…
+Ui_strings_pdf_pages_1	페이지
+Ui_strings_pdf_reloading_1	다시 불러오는 중…
+Ui_strings_pdf_too_large_1	이 문서는 미리 보기 한도인 100 MB를 초과합니다.
+Ui_strings_pdf_unavailable_1	PDF 미리 보기 구성 요소를 사용할 수 없습니다.
+Ui_strings_quick_look_csv_footer_1	…{0}+행(처음 {1}행 표시)
+Ui_strings_quick_look_csv_footer_2	{0}+행 · {1}
+Ui_strings_quick_look_csv_footer_3	{0}행
+Ui_strings_quick_look_more_items_1	…항목 {0}개 더 있음
+Ui_strings_quick_look_title_with_name_1	빠른 보기 — {0}
+Ui_strings_recent_folders_category_1	최근 폴더
+Ui_strings_rename_error_1	파일 또는 폴더 이름을 입력하세요
+Ui_strings_rename_error_10	원래 이름으로 복원하지 못했습니다. 항목은 {0}에 보존됩니다
+Ui_strings_rename_error_11	이름을 바꾸지 못했습니다: 오류 {0}
+Ui_strings_rename_error_2	이름에 다음 문자를 포함할 수 없습니다: \\ / : * ? " < > |
+Ui_strings_rename_error_3	'{0}'은(는) 예약된 장치 이름입니다
+Ui_strings_rename_error_4	이름은 마침표로 끝날 수 없습니다
+Ui_strings_rename_error_5	이름이 너무 깁니다
+Ui_strings_rename_error_6	'{0}' 이름이 이미 존재합니다
+Ui_strings_rename_error_7	액세스가 거부되었습니다
+Ui_strings_rename_error_8	파일이 사용 중입니다
+Ui_strings_rename_error_9	항목이 더 이상 존재하지 않습니다
+Ui_strings_selected_1	{0}개 선택됨
+Ui_strings_sidebar_local_disks_1	로컬 디스크
+Ui_strings_tab_menu_1	탭 닫기
+Ui_strings_tab_menu_2	다른 탭 닫기
+Ui_strings_tab_menu_3	오른쪽 탭 닫기
+Ui_strings_tab_menu_4	새 창으로 이동
+Ui_strings_tab_menu_5	탭 복제
+Ui_strings_tray_menu_1	표시(&S)
+Ui_strings_tray_menu_2	종료(&X)
+Ui_strings_view_button_1	보기(Ctrl+1…4 / Ctrl+휠)
+Ui_strings_view_coming_1	{0} 보기는 아직 사용할 수 없습니다.
+Ui_strings_view_name_1	Miller 열
+Ui_strings_view_name_2	보통 아이콘
+Ui_strings_write_refusal_1	이 작업은 아직 지원되지 않습니다
+Ui_workspaces_workspace_confirm_1	작업 영역을 삭제할까요?
+Ui_workspaces_workspace_confirm_2	작업 영역을 덮어쓸까요?
+Ui_workspaces_workspace_confirm_3	"{0}"을(를) 삭제합니다. 실행 취소할 수 없습니다.
+Ui_workspaces_workspace_confirm_4	"{0}" 작업 영역이 이미 있습니다. 덮어쓸까요?
+Ui_workspaces_workspace_empty_1	저장된 워크스페이스가 없습니다
+Ui_workspaces_workspace_menu_actions_1	이름 바꾸기…
+Ui_workspaces_workspace_menu_actions_2	삭제…
+Ui_workspaces_workspace_name_dialog_1	작업 영역 이름 바꾸기
+Ui_workspaces_workspace_name_dialog_2	탭 구성 저장
+Text_EnterAWorkspaceName	작업 영역 이름 입력
+Text_ItemsRestored	항목 {0}개를 복원했습니다
+Text_ItemsRestored_Few	항목 {0}개를 복원했습니다
+Text_LocalDrives	로컬 드라이브
+Text_CloudDrives	클라우드 드라이브
+Text_SystemTheme	시스템 테마
+Text_LightTheme	밝은 테마
+Text_DarkTheme	어두운 테마
+Text_SystemLanguage	시스템 언어
+Text_English	영어
+Text_Korean	한국어
+Text_Japanese	일본어
+Text_SimplifiedChinese	중국어(간체)
+Text_ItemPermanentlyDeleted	항목 {0}개를 영구 삭제했습니다
+Text_TraditionalChinese	중국어(번체)
+Text_German	독일어
+Text_Spanish	스페인어
+Text_French	프랑스어
+Text_BrazilianPortuguese	포르투갈어(브라질)
+Text_Remix	Remix
+Text_Phosphor	Phosphor
+Text_Tabler	Tabler
+Text_GeneralSettings	일반 설정
+Text_AppearanceSettings	모양 설정
+Text_ItemsPermanentlyDeleted	항목 {0}개를 영구 삭제했습니다
+Text_ItemsPermanentlyDeleted_Few	항목 {0}개를 영구 삭제했습니다
+Text_BrowsingSettings	탐색 설정
+Text_SidebarSettings	사이드바 설정
+Text_ToolsSettings	도구 설정
+Text_ShortcutSettings	바로 가기 키 설정
+Text_AdvancedSettings	고급 설정
+Text_Tab	탭 {0}개
+Text_Tabs	탭 {0}개
+Text_Tabs_Few	탭 {0}개
+Text_AlwaysAvailableOnThisDevice	이 장치에 항상 유지
+Text_Location	위치
+Text_Tags	태그
+Text_Item	항목 {0}개
+Text_FileFolder	파일 폴더
+Text_Loading	불러오는 중…
+Text_ThisFolderIsEmpty	이 폴더는 비어 있습니다
+Text_NoItemsMatchTheFilter	필터와 일치하는 항목이 없습니다
+Text_BackAltLeftArrow	뒤로(Alt+Left Arrow)
+Text_ForwardAltRightArrow	앞으로(Alt+Right Arrow)
+Text_UpAltUpArrow	위로(Alt+Up Arrow)
+Text_RefreshF	새로 고침(F5)
+Text_MissingMediaComponents	시스템에 미디어 구성 요소가 없습니다
+Text_UnsupportedMediaOrMissingCodec	지원되지 않는 미디어이거나 코덱이 없습니다
+Text_GraphicsDeviceUnavailableForVideo	동영상에 사용할 그래픽 장치를 이용할 수 없습니다
+Text_ImageCopied	이미지를 복사했습니다.
+Text_AutoCollapseClickToKeepOpen	자동 접기(클릭하여 열린 상태 유지)
+Text_KeepOpenClickToAutoCollapse	열린 상태 유지(클릭하여 자동 접기)
+Text_CopyingTheImageFailedTryAgain	이미지를 복사하지 못했습니다. 다시 시도하세요.
+Text_ExportingThePdfFailedTryAgain	PDF를 내보내지 못했습니다. 다시 시도하세요.
+Text_ThePreviousCopyOrExportIsStillRunning	이전 복사 또는 내보내기가 진행 중입니다. 잠시 기다려 주세요.
+Text_ExportingPdf	PDF 내보내는 중…
+Text_CopyingImage	이미지 복사 중…
+Text_AWorkspaceWithThatNameAlreadyExists	같은 이름의 작업 영역이 이미 있습니다
+Text_AnnotationTools	주석 도구
+Text_SavedLabels	저장된 레이블
+Text_NoSavedLabels	(저장된 레이블 없음)
+Text_CopyImage	이미지 복사
+Text_ExportPdf	PDF 내보내기
+Text_CustomColour	사용자 지정 색
+Text_ToolSettingsDragGroupsToReorder	도구 설정: 그룹을 끌어 순서 변경
+Text_DragGroupsToReorderInsideThePanel	그룹을 끌어 순서 변경(패널 안에서)
+Text_OrderSaved	순서를 저장했습니다
+Text_OrderNotSavedTryAgain	순서를 저장하지 못했습니다. 다시 시도하세요
+Text_WorkspaceNoLongerExists	작업 영역이 더 이상 존재하지 않습니다
+Text_SelectText	텍스트 선택
+Text_Hand	손 도구
+Text_Pen	펜
+Text_Rectangle	사각형
+Text_Highlighter	형광펜
+Text_Text	텍스트
+Text_MosaicRectangle	모자이크 사각형
+Text_MosaicBrush	모자이크 브러시
+Text_BlackRedactionRectangle	검은색 가림 사각형
+Text_BlackRedactionBrush	검은색 가림 브러시
+Text_CouldnTRestoreWorkspace	작업 영역을 복원하지 못했습니다
+Text_Image	이미지
+Text_Text_2	텍스트
+Text_Pdf	PDF
+Text_Media	미디어
+Text_Hex	16진수
+Text_Archive	압축 파일
+Text_Markdown	Markdown
+Text_CsvTsv	CSV / TSV
+Text_Office	Office
+Text_AudioDeviceUnavailable	오디오 장치를 사용할 수 없습니다
+Text_CouldnTWriteWorkspaces	작업 영역을 기록하지 못했습니다
+Text_FileUnavailableOrInUse	파일을 사용할 수 없거나 사용 중입니다
+Text_MediaFileIsEmpty	미디어 파일이 비어 있습니다
+Text_CannotPlayMedia	미디어를 재생할 수 없습니다
+Text_ClearUnpinnedItems	고정되지 않은 항목 지우기
+Text_CloseShelf	선반 닫기
+Text_DropFilesHere	여기에 파일 놓기
+Text_Pin	고정
+Text_Unpin	고정 해제
+Text_ShelfIsFullItemsMaximum	선반이 가득 찼습니다(최대 50개)
+Text_AddToShelf	선반에 추가
+Text_Restored	복원됨
+Text_UpOneLevel	한 수준 위로
+Text_ToggleFilterBar	필터 표시줄 전환
+Text_CopyAsPath	경로로 복사
+Text_ClearSelection	선택 해제
+Text_InvertSelection	선택 반전
+Text_MillerColumns	Miller 열
+Text_DetailsView	자세히 보기
+Text_ListView	목록 보기
+Text_IconView	아이콘 보기
+Text_ToggleSplitView	분할 뷰 토글
+Text_Deleted	삭제됨
+Text_TogglePreview	미리 보기 전환
+Text_AutoFitColumns	컬럼 자동 맞춤
+Text_OpenSelectionInNewTabs	선택 항목을 새 탭에서 열기
+Text_OpenTerminal	터미널 열기
+Text_OpenSettings	설정 열기
+Text_KeyboardShortcuts	모든 단축키
+Text_OpenHelp	도움말 열기
+Text_OpenWorkspace	작업 영역 열기
+Text_ToggleShelf	선반 표시 전환
+Text_MoveShelfItemsHere	선반 항목을 여기로 이동
+Text_	{0} "{1}"
+Text_CopyShelfItemsHere	선반 항목을 여기에 복사
+Text_ClearShelf	선반 비우기
+Text_OpenCommandPalette	명령 팔레트 열기
+Text_MoreTools	도구 더 보기
+Text_OpenViewMenu	보기 메뉴 열기
+Text_OpenSortMenu	정렬 메뉴 열기
+Text_OpenNewMenu	새로 만들기 메뉴 열기
+Text_SwitchPaneBackwards	이전 키보드 영역
+Text_Checkboxes	확인란
+Text_ConfirmDeletion	삭제 확인
+Text_PreviewFolderInfo	폴더 정보 미리 보기
+Text_ItemRestored	항목 {0}개를 복원했습니다
+Text_OpenPreviewByDefault	기본적으로 미리 보기 열기
+Text_FavoritesTree	즐겨찾기 트리
+Text_SaveShelf	선반 저장
+Text_ContextMenu	컨텍스트 메뉴
+Text_MinimizeToTray	알림 영역으로 최소화
+Text_GitIntegration	Git 통합
+Text_HexPreview	16진수 미리 보기
+Text_FileHashes	파일 해시
+Text_ShellExtensions	셸 확장 프로그램
+Text_ShellExtras	Shell 추가 기능
+Ui_workspaces_workspace_save_item_1	탭 구성 저장…
+Username	사용자명
+View	보기
+ViewMode_List	리스트
+Workspace_AddPane	창 추가
+Workspace_PaletteTitle	워크스페이스
+Workspace_Restore	복원
+Unit_B	B
+Unit_KB	KB
+Unit_MB	MB
+Unit_GB	GB
+Unit_TB	TB
+Unit_PB	PB
+Unit_PerSecond	{0}/초
+Connection_HostRequired	호스트를 입력해야 합니다
+Connection_PortRange	포트는 1–65535 범위여야 합니다
+Connection_SftpKeyOnly	SSH 키 인증은 SFTP에서만 지원됩니다
+Connection_FingerprintInvalid	서버 SHA-256 지문이 올바르지 않습니다
+Connection_DetailsInvalid	연결 정보가 올바르지 않습니다
+Connection_ShareInvalid	공유 경로가 올바르지 않습니다
+Connection_ReadOnly	일부 연결을 불러올 수 없습니다. 다시 시작할 때까지 연결 목록은 읽기 전용입니다.
+Connection_ProtocolInvalid	연결 프로토콜이 올바르지 않습니다
+
+# M9.11 native onboarding; legacy copy, Polish authored locally.
+Settings_ThemeSystem	시스템
+Settings_ThemeLight	라이트
+Settings_ThemeDark	다크
+Settings_KeysShelf	선반
+Settings_ExplorerTakeover	새 파일 탐색기 창 가져오기
+Settings_ExplorerTakeoverNote	OrielFolder를 기본 파일 관리자로 설정하고 압축 파일을 여는 앱으로 등록합니다. 시스템 열기 및 저장 대화 상자와 다른 앱에서 여는 새 파일 탐색기 창을 가져오고 선택 항목을 유지합니다. 켜면 Windows 기본 앱이 열립니다. .zip, .rar, .7z에 OrielFolder를 선택하세요. 기본 창을 닫아도 시스템 트레이에서 실행되며 앱을 종료하면 창을 가져오지 않습니다.
+Settings_ExplorerTakeoverPartial	일부만 켜져 있습니다. 고급 설정에서 ‘복구’를 눌러 나머지도 켜세요.
+Settings_DefaultFMDevDisabled	Dev에서는 기본 파일 연결을 변경할 수 없습니다.
+Settings_ArchiveAssoc	OrielFolder로 압축 파일 열기
+Settings_ArchiveAssocOpen	Windows 기본 앱 열기…
+Settings_ArchiveAssocChecking	압축 파일 등록 상태 확인 중…
+Settings_ArchiveAssocOn	압축 파일을 여는 앱으로 등록되어 있습니다.
+Settings_ArchiveAssocOff	압축 파일을 여는 앱으로 등록되어 있지 않습니다.
+Settings_ArchiveAssocOpenFailed	등록했지만 Windows 기본 앱을 열 수 없습니다. 설정에서 직접 열어 주세요.
+Settings_ShortcutsNone	(없음)
+Settings_OnboardingTitle	소개
+Settings_OnboardingReplay	소개 다시 보기
+Onboarding_WelcomeTitle	OrielFolder
+Onboarding_WelcomeSubtitle	파일 탐색기를 새롭게 상상하다.
+Onboarding_MillerTitle	Miller 열
+Onboarding_MillerBody	계단식 열 보기로 폴더 안을 탐색하세요.\n→ 키로 들어가고 ← 키로 돌아갑니다.
+Onboarding_ThisPC	내 PC
+Onboarding_Projects	프로젝트
+Onboarding_Notes	메모
+Onboarding_Readme	README.md
+Onboarding_MainSource	window.rs
+Onboarding_AppSource	main.rs
+Onboarding_Assets	assets
+Onboarding_TabsTitle	탭 & 분리
+Onboarding_TabsBody	여러 폴더를 탭으로 열어두고,\n탭을 바깥으로 드래그하면 새 창으로 분리됩니다.
+Onboarding_ShelfTitle	선반 및 분할 보기
+Onboarding_ShelfBody	파일을 선반(오른쪽 가장자리)에 잠시 보관하고,\n분할 보기를 열어 한 창에서 폴더 간에 이동하세요.
+Onboarding_Source	원본
+Onboarding_Destination	대상
+Onboarding_ThemeTitle	테마 선택
+Onboarding_ThemeBody	언제든 설정에서 변경할 수 있습니다.
+Onboarding_ShortcutsTitle	유용한 단축키
+Onboarding_LegacyImport	이전 버전에서 설정 가져오기…
+Onboarding_LegacyHint	먼저 이전 버전의 설정 → 설정 내보내기에서 파일을 내보내세요.
+Onboarding_Done	시작하기
+Onboarding_Next	다음
+Onboarding_ThemeHint	시스템은 Windows 설정을 따릅니다.
+Onboarding_PageDot	{0}페이지: {1}
+Onboarding_DefaultFMNote	폴더, 압축 파일, 열기 및 저장 대화 상자에 OrielFolder를 사용합니다. 초기 설정을 마치면 적용되고 Windows 기본 앱이 열립니다. 압축 파일에 OrielFolder를 선택하세요.
+Onboarding_BackForward	뒤로 / 앞으로
+
+# M9.12 navigation; non-en/zh-Hans temporarily use English.
+Nav_PopupEmpty	폴더가 없습니다
+Nav_TerminalNeedsFolder	터미널을 시작하려면 파일 시스템 폴더를 여세요.
+Nav_NotCached	이 폴더는 오프라인 탐색용으로 캐시되지 않았습니다.
+Settings_AnimationsDesc	Miller 열의 슬라이드 및 스크롤, 알림, 선반, 홈 카드 그림자, 단추에 마우스를 올릴 때의 페이드, 설정 및 시작 안내 전환 효과입니다. 이 설정이나 Windows 애니메이션 효과를 끄면 즉시 전환됩니다.
+Settings_Title	설정
+Settings_NavGroupSettings	설정
+Settings_NavGroupAdvanced	고급
+Settings_NavGeneral	일반
+Settings_NavRecommended	추천 설정
+Settings_RecommendedIntro	다른 설정 페이지와 같은 스위치입니다. 언제든지 끌 수 있습니다.
+Settings_RecommendedShelfName	임시 보관함
+Settings_RecommendedTrayName	백그라운드에서 실행
+Settings_RecommendedPreview	다음 실행부터 선택한 파일의 미리 보기를 옆에 표시합니다.
+Settings_RecommendedLayout	창 안에 여러 창을 배치하는 방식을 선택합니다.
+Settings_RecommendedShelf	여러 폴더의 파일을 모아 한 번에 복사하거나 이동합니다.
+Settings_RecommendedTakeover	폴더, 압축 파일, 열기 및 저장 대화 상자에 OrielFolder를 사용합니다. 켜면 Windows 기본 앱이 열립니다. 압축 파일에 OrielFolder를 선택하세요.
+Settings_RecommendedTray	창을 닫은 후에도 알림 영역에서 앱을 다시 열 수 있습니다.
+Settings_RecommendedAutostart	Windows에 로그인할 때 앱을 시작합니다.
+Settings_RecommendedQuickLook	파일을 선택하고 스페이스바를 누르면 미리 볼 수 있습니다.
+Settings_RecommendedIndex	파일 이름을 기억해 다음 검색이 빨라집니다.
+Settings_RecommendedTags	폴더를 색으로 구분해 쉽게 찾을 수 있습니다.
+Settings_NavAppearance	모양
+Settings_NavBrowsing	탐색
+Settings_NavTools	도구
+Settings_NavShortcuts	단축키
+Settings_NavAdvanced	고급
+Settings_NavAbout	정보
+Settings_SidebarHome	홈
+Settings_SidebarFavorites	즐겨찾기
+Settings_SidebarCloud	클라우드
+Settings_SidebarNetwork	네트워크
+Settings_SidebarRecycleBin	휴지통
+Settings_SidebarFavoritesTree	즐겨찾기 트리 보기
+Settings_GalleryLight	라이트
+Settings_GalleryDark	다크
+Settings_GalleryNord	Nord
+Settings_GalleryOrange	주황
+Settings_AutoFit	컬럼 너비 자동 조정
+Settings_AlignmentContent	내용 컬럼을 왼쪽에 정렬
+Settings_Layout	창 레이아웃
+Settings_StartupHome	홈
+Settings_StartupRestore	마지막 세션 복원
+Settings_StartupPath	사용자 지정 경로
+Settings_StartupView	보기
+Settings_DefaultPreview	미리 보기 창
+Settings_Autostart	시작 시 실행
+Settings_Backup	설정 백업
+Settings_BackupExport	설정 내보내기…
+Settings_BackupImport	설정 가져오기…
+Backup_ConfirmTitle	설정 가져오기
+Backup_ConfirmCancel	취소
+Settings_ZipEncoding	이전 ZIP 파일 이름 인코딩
+Settings_ZipKorean	한국어 (CP949)
+Settings_ZipSimplified	중국어 간체 (GBK)
+Settings_ZipTraditional	중국어 번체 (Big5)
+Settings_Shelf	파일 선반
+Settings_RemoveFolder	제거
+Settings_Theme	테마
+Settings_ThemeNord	Nord
+Settings_ThemeOneDark	One Dark
+Settings_ThemeMonokai	Monokai
+Settings_AccentReset	초기화
+Settings_Density	파일 간격
+Settings_ListColumnWidth	리스트 뷰 아이템 너비
+Settings_IconPack	아이콘 팩
+Settings_IconPackSystem	시스템
+Settings_Animations	애니메이션
+Settings_KeysNavigation	탐색
+Settings_KeysSelection	선택
+Settings_KeysView	보기
+Settings_KeysHelp	도움말
+Settings_KeysSave	저장
+Settings_KeysCancel	취소
+Settings_KeysReplace	바꾸기
+Settings_ShortcutsSaved	단축키가 저장되었습니다
+Settings_GitIntegration	Git 상태 통합
+Settings_GitDetected	Git {0} 감지됨
+Settings_FileHash	파일 해시
+Settings_AdvancedCopyPath	경로 복사
+Settings_DefaultFMRepair	복구
+Settings_LicensesFonts	폰트
+Uia_Preview	미리보기
+Uia_GitBar	Git 상태
+Uia_Cut	잘라내기
+Text_SystemIcons	시스템 아이콘
+Settings_NavGroupBrowser	탐색
+Settings_NavOpenSource	오픈 소스 라이선스
+Settings_LaterStep	추후 제공 예정
+Settings_SidebarHomeDescription	사이드바에 홈을 표시합니다.
+Settings_SidebarFavoritesDescription	사이드바에 즐겨찾기를 표시합니다.
+Settings_SidebarDrives	로컬 드라이브
+Settings_SidebarDrivesDescription	사이드바에 로컬 드라이브를 표시합니다.
+Settings_SidebarCloudDescription	사이드바에 클라우드 드라이브를 표시합니다.
+Settings_SidebarNetworkDescription	사이드바에 네트워크 위치를 표시합니다.
+Settings_SidebarRecycleBinDescription	사이드바에 휴지통을 표시합니다.
+Settings_SidebarFavoritesTreeDescription	즐겨찾기를 펼칠 수 있는 폴더 트리로 표시합니다.
+Settings_GalleryTitle	컨트롤 갤러리
+Settings_GalleryToggle	토글 스위치
+Settings_GalleryDisabledToggle	사용할 수 없는 토글 스위치
+Settings_GalleryCombo	콤보 상자
+Settings_GallerySlider	슬라이더
+Settings_GalleryRadio	테마 카드
+Settings_GalleryButton	단추
+Settings_GalleryAccentButton	강조 단추
+Settings_GalleryDangerButton	위험 작업 단추
+Settings_GalleryDisabledButton	사용할 수 없는 단추
+Settings_GalleryTextBox	텍스트 상자
+Settings_GalleryInfo	정보
+Settings_GalleryWarning	경고
+Settings_GalleryHyperlink	하이퍼링크
+Settings_GallerySwatch	색 견본
+Settings_GalleryTooltip	도구 설명이 있는 컨트롤
+Settings_GalleryInfoDescription	이 메시지는 컨트롤 갤러리 전용입니다.
+Settings_GalleryWarningDescription	갤러리 값은 메모리에만 유지되며 저장되지 않습니다.
+Settings_GalleryTooltipDescription	마우스를 올리면 공통 도구 설명을 표시합니다. 이 컨트롤은 설정을 변경하지 않습니다.
+Settings_GalleryText	예제 텍스트
+Settings_GalleryDracula	Dracula
+Settings_GalleryApple	사과
+Settings_GalleryApricot	살구
+Settings_GalleryBanana	바나나
+Settings_GalleryBlueberry	블루베리
+Settings_GalleryCherry	체리
+Settings_GalleryCoconut	코코넛
+Settings_GalleryGrape	포도
+Settings_GalleryLemon	레몬
+Settings_GalleryMango	망고
+Settings_GalleryPeach	복숭아
+Settings_GalleryPear	배
+Settings_Language	언어
+Settings_SystemLanguageNote	시스템 메뉴와 대화 상자는 Windows 언어를 따릅니다.
+Language_System	시스템 기본값
+Language_English	English
+Language_Korean	한국어
+Language_Japanese	日本語
+Language_ChineseSimplified	简体中文
+Language_ChineseTraditional	繁體中文
+Language_German	Deutsch
+Language_Spanish	Español
+Language_French	Français
+Language_Portuguese	Português (Brasil)
+Settings_DefaultView	기본 폴더 보기
+Settings_DefaultViewNote	홈에서 폴더를 열 때 기억된 다른 보기가 없으면 사용합니다.
+Settings_FollowLastView	마지막 폴더 보기 사용
+Settings_NextColumn	다음 열을 불러올 때 적용됩니다. 수동으로 조정한 열 너비는 유지됩니다.
+Settings_FolderAlignment	폴더를 연 후 정렬
+Settings_NextOpen	다음에 폴더를 열 때 적용됩니다.
+Settings_AlignmentNone	자동으로 이동하지 않음
+Settings_AlignmentParent	상위 폴더 열을 왼쪽에 정렬
+Settings_LayoutClassic	클래식
+Settings_LayoutTiled	바둑판식
+Settings_LayoutFloating	플로팅
+Settings_LiveAllWindows	모든 기본 창에 즉시 적용됩니다.
+Settings_Live	즉시 적용됩니다.
+Settings_Restart	다음 시작 시 적용됩니다.
+Settings_LeftStartup	기본 창 닫기 및 열기
+Settings_ClearTabsHome	탭을 닫고 홈 열기
+Settings_KeepTabsHome	탭을 유지하고 홈 열기
+Settings_RightStartup	분할 보기 · 오른쪽 시작 위치
+Settings_StartupPathLabel	경로
+Settings_StartupPathNote	사용자 지정 경로에만 적용됩니다. 폴더를 사용할 수 없으면 홈을 엽니다.
+Settings_PickStartupFolder	…
+Settings_InvalidStartupPath	이 경로를 저장하지 않았습니다. 주소에서 사용자 이름과 암호를 제거하세요.
+Settings_PreviewZoom	미리 보기 확대/축소 보조 키
+Settings_ModifierCtrl	Ctrl
+Settings_ModifierAlt	Alt
+Settings_ModifierShift	Shift
+Settings_ShelfSave	선반 항목 저장
+Settings_NextExit	다음 종료 시 항목을 저장하고 다음 시작 시 복원합니다.
+Settings_SkipOfficeTemporary	복사 시 Office 임시 파일 제외
+Settings_NextCopy	다음 복사 작업에 적용됩니다.
+Settings_AutostartDescription	Windows 로그인 시 {0}를 시작합니다.
+Settings_AutostartReading	시작 상태 읽는 중…
+Settings_AutostartWorking	시작 등록 업데이트 중…
+Settings_AutostartOn	Windows 로그인 시 시작이 활성화되었습니다.
+Settings_AutostartOff	Windows 로그인 시 시작이 비활성화되었습니다.
+Settings_AutostartUser	사용자가 비활성화했습니다. 작업 관리자 > 시작 앱에서 활성화하세요.
+Settings_AutostartPolicyOff	정책에 의해 비활성화되어 이 컨트롤로 변경할 수 없습니다.
+Settings_AutostartPolicyOn	정책에 의해 활성화되어 이 컨트롤로 변경할 수 없습니다.
+Settings_AutostartUnavailable	시작 등록을 사용할 수 없습니다.
+Settings_AutostartFailed	시작 등록을 변경하지 못했습니다. 현재 상태를 표시합니다.
+Settings_NextCloseStart	기본 창을 닫거나 시작할 때 적용됩니다.
+Settings_BackupLater	이동 가능한 환경 설정과 이름이 있는 작업 영역입니다. 가져온 작업 영역은 병합됩니다.
+Backup_Ready	구성 파일을 내보내거나 가져올 준비가 되었습니다.
+Backup_Working	처리 중…
+Backup_Exported	{0}(으)로 내보냈습니다
+Backup_Imported	환경 설정 {0}개를 가져왔습니다. 안전 사본: {1}
+Backup_Failed	실패: {0}
+Backup_TooLarge	구성 파일이 8 MiB를 초과합니다.
+Backup_NotJson	올바른 UTF-8 JSON 파일이 아닙니다.
+Backup_WrongFormat	지원되지 않는 구성 형식입니다.
+Backup_WrongVersion	지원되지 않는 구성 버전입니다.
+Backup_InvalidValue	환경 설정 이름, 형식 또는 값이 올바르지 않습니다.
+Backup_InvalidWorkspace	저장된 작업 영역 또는 탭이 올바르지 않습니다.
+Backup_WriteFailed	구성을 기록하지 못했습니다.
+Backup_SafetyFailed	안전 사본을 만들지 못했습니다. 아무것도 가져오지 않았습니다.
+Backup_DialogFailed	파일 또는 확인 대화 상자를 열지 못했습니다.
+Backup_JsonFilter	JSON 구성 파일(*.json)
+Backup_ConfirmHeading	구성 가져오기 검토
+Backup_ConfirmBody	환경 설정 {0}개와 작업 영역 {1}개를 가져옵니다. 포함된 환경 설정은 덮어쓰고 작업 영역은 병합만 합니다.
+Backup_ConfirmImport	가져오기
+Backup_Ignored	무시됨(더 이상 지원되지 않음): {0}
+Backup_Adjusted	조정됨: {0}
+Backup_ShowDetails	세부 정보 표시
+Backup_HideDetails	세부 정보 숨기기
+Settings_Checkboxes	확인란으로 선택
+Settings_MillerClick	Miller 열 동작
+Settings_ClickSingle	한 번 클릭하여 펼치기
+Settings_ClickDouble	두 번 클릭하여 열기
+Settings_ZipEncodingNote	열린 압축 파일을 즉시 다시 디코딩합니다. UTF-8 파일 이름은 변경되지 않습니다.
+Settings_ZipAutomatic	자동(시스템 인코딩)
+Settings_ZipJapanese	일본어(CP932)
+Settings_ZipWestern	서유럽 언어(CP1252)
+Settings_QuickLook	빠른 보기
+Settings_NextKey	다음 키 입력부터 적용됩니다.
+Settings_ConfirmDelete	삭제 확인
+Settings_NextDelete	끄면 Delete 키를 누를 때 묻지 않고 휴지통으로 이동합니다. 영구 삭제(Shift+Delete)하거나 휴지통으로 이동할 수 없는 항목을 삭제할 때는 계속 확인합니다.
+Settings_UndoHistory	실행 취소 기록 크기
+Settings_Undo10	10
+Settings_Undo20	20
+Settings_Undo50	50
+Settings_Undo100	100
+Settings_NextContextMenu	다음에 앱 상황에 맞는 메뉴를 열 때 적용됩니다.
+Settings_AppContextMenus	앱 상황에 맞는 메뉴 표시
+Settings_AppContextMenusNote	끄면 OrielFolder 자체 오른쪽 클릭 메뉴를 숨깁니다.
+Settings_Index	영구 인덱스
+Settings_IndexEnabled	영구 인덱스 사용
+Settings_IndexRoots	인덱싱할 폴더
+Settings_IndexExcluded	제외된 경로
+Settings_IndexPathsNote	폴더를 변경하면 인덱스 서비스가 다시 시작됩니다.
+Settings_IndexEnvOverride	이 Dev 프로세스에서는 ORIEL_INDEX_ROOTS가 이 폴더 설정보다 우선합니다.
+Settings_AddFolder	폴더 추가…
+Settings_IndexRebuild	지금 다시 빌드
+Settings_IndexRebuildNote	모든 루트 폴더를 다시 검색합니다.
+Settings_IndexIdle	인덱스: 대기 중
+Settings_IndexBuilding	인덱스: 빌드 중(항목 {0}개)
+Settings_IndexReady	인덱스: 준비됨(항목 {0}개)
+Settings_IndexDisabled	인덱스: 비활성화됨
+Settings_IndexError	인덱스: 오류
+Settings_PickerFailed	폴더 선택기를 열지 못했습니다.
+Settings_AskCopilot	Copilot에 질문
+Settings_ProductIcon	앱 아이콘
+Settings_ProductBlue	OrielFolder · 파란색(기본값)
+Settings_ProductClassic	OrielFolder · 클래식
+Settings_ProductIconNote	창과 알림 영역 아이콘은 즉시 업데이트됩니다. 작업 표시줄과 시작에 고정된 아이콘은 바로 가기를 따르며 이 설정으로 변경되지 않습니다.
+Settings_ThemeSolarized	Solarized Light
+Settings_ThemeDracula	Dracula
+Settings_ThemeTokyoNight	Tokyo Night
+Settings_ThemeCatppuccin	Catppuccin
+Settings_ThemeGruvbox	Gruvbox
+Settings_AccentOverrideBadge	사용자 지정 강조 색
+Settings_CustomAccent	사용자 지정 강조 색
+Settings_AccentSV	채도 및 밝기
+Settings_AccentHue	색조
+Settings_AccentCurrent	현재 테마의 강조 색
+Settings_AccentCustom	사용자 지정
+Settings_IconFontScale	아이콘 및 글꼴 크기
+Settings_IconPackRemix	Remix
+Settings_IconPackPhosphor	Phosphor
+Settings_IconPackTabler	Tabler
+Settings_FolderCustomIcons	사용자 지정 폴더 아이콘(desktop.ini)
+Settings_FolderTags	폴더 색 태그
+Settings_TagNamesNote	이름의 앞뒤 공백을 제거하고 Unicode 문자 40개로 제한합니다. 비워 두면 기본 이름을 사용합니다.
+Settings_TagNameFailed	색 태그 이름을 저장하지 못했습니다.
+Settings_TagNameInvalid	색 태그 이름에 제어 문자를 포함할 수 없습니다.
+Settings_TagsView	범주 보기
+Settings_FontSegoe	Segoe UI Variable
+Settings_FontInter	Inter
+Settings_FontGeist	Geist
+Settings_FontNoto	Noto Sans SC(Source Han Sans)
+Settings_FontPretendard	Pretendard
+Settings_FontArial	Arial
+Settings_FontVerdana	Verdana
+Settings_FontCalibri	Calibri
+Settings_FontCascadia	Cascadia Code
+Settings_FontConsolas	Consolas
+Settings_FontCourier	Courier New
+Settings_FontMalgun	Malgun Gothic
+Settings_FontYaHei	Microsoft YaHei UI
+Settings_FontYuGothic	Yu Gothic UI
+Settings_KeysEdit	편집
+Settings_KeysResetAll	모두 초기화
+Settings_KeysDiscard	버리기
+Settings_KeysConfirm	확인
+Settings_KeysRecord	바로 가기 키 기록
+Settings_KeysEditButton	편집
+Settings_KeysRemove	바로 가기 키 제거
+Settings_ShortcutsResetOne	이 명령의 바로 가기 키를 기본값으로 초기화
+Settings_KeysWaiting	키를 누르세요…
+Settings_KeysFixed	변경할 수 없음
+Settings_KeysReserved	{0} — 시스템 예약
+Settings_KeysStructural	{0} — 변경할 수 없음
+Settings_KeysConflict	{0}은(는) “{1}”에 할당되어 있습니다
+Settings_KeysResetPrompt	모든 바로 가기 키를 기본값으로 초기화할까요? 저장하면 변경 사항이 적용됩니다.
+Settings_KeysDiscardPrompt	저장하지 않은 바로 가기 키 변경 사항을 버릴까요?
+Settings_KeysLeavePrompt	저장하지 않은 바로 가기 키 변경 사항이 있습니다. 나가기 전에 저장할까요?
+Settings_KeysSaveFailed	바로 가기 키를 저장하지 못했습니다. 편집 내용은 유지됩니다. 다시 시도하세요.
+Settings_KeysSaving	저장 중…
+Settings_AccentRestoreTitle	강조 색 복원
+Settings_AccentRestoreNote	사용자 지정 강조 색을 끄고 선택한 색을 유지합니다.
+Settings_TagsCategoriesTitle	색 범주
+Settings_TagsCategoriesNote	새 탭에서 모든 색 범주를 엽니다.
+Crash_PreviousUncleanLogs	이전 세션이 예기치 않게 종료되었습니다 — 로그 폴더 열기
+Crash_PreviousUncleanDumps	이전 세션이 예기치 않게 종료되었습니다 — 크래시 덤프 폴더 열기
+Settings_DefaultTerminal	기본 터미널
+Settings_TerminalWT	Windows Terminal
+Settings_TerminalPowerShell	Windows PowerShell
+Settings_TerminalCmd	명령 프롬프트
+Settings_NextTerminal	다음에 터미널을 열 때 적용됩니다.
+Settings_GitChecking	Git 확인 중…
+Settings_GitNotInstalled	Git를 찾을 수 없습니다.
+Settings_HexPreview	16진수 미리 보기
+Settings_NextPreview	다음에 미리 보기를 열 때 적용됩니다.
+Settings_IsolatedThumbs	축소판 격리(권장)
+Settings_IsolatedThumbsHybrid	축소판 격리는 자동으로 관리됩니다.
+Settings_AdvancedLogs	로그
+Settings_AdvancedDumps	크래시 덤프
+Settings_OpenLogs	로그 폴더 열기
+Settings_OpenDumps	크래시 덤프 폴더 열기
+Settings_DefaultFMChecking	기본 파일 관리자 확인 중…
+Settings_DefaultFMOn	OrielFolder가 기본 파일 관리자입니다.
+Settings_DefaultFMOff	OrielFolder는 기본 파일 관리자가 아닙니다.
+Settings_DefaultFMRepairNote	누락된 등록 항목을 추가하거나 남아 있는 빈 항목을 삭제합니다.
+Settings_DefaultFMRegPanel	레지스트리 파일 내보내기
+Settings_DefaultFMRegNote	.reg 파일을 내보내 폴더 연결을 수동으로 설정하거나 복원합니다.
+Settings_DefaultFMExportSet	기본값 설정 .reg 내보내기…
+Settings_DefaultFMExportRestoreReg	복원 .reg 내보내기…
+Settings_AdvancedData	앱 데이터
+Settings_OpenData	데이터 폴더 열기
+Settings_AdvancedDataNote	설정 및 캐시 파일을 새 탭에서 엽니다.
+Settings_AdvancedPathCopied	경로를 복사했습니다.
+Settings_AdvancedActionFailed	작업을 완료하지 못했습니다. 자세한 내용은 로그를 확인하세요.
+Settings_DefaultFMExported	레지스트리 파일을 내보냈습니다.
+Settings_DefaultFMRegFilter	레지스트리 파일(*.reg)
+Settings_AboutVersion	버전 {0}
+Settings_VersionCopied	버전 정보를 복사했습니다.
+Settings_OnboardingDisabled	시작 안내를 다시 표시하지 않음
+Settings_OnboardingDisabledNote	소개도 완료로 표시합니다.
+Settings_LicensesLoading	라이선스 불러오는 중…
+Settings_LicensesFailed	라이선스 파일을 불러올 수 없습니다. 라이선스 폴더를 열어 설치 내용을 확인하세요.
+Settings_LicensesCrates	Rust 크레이트({0})
+Settings_LicensesNative	네이티브 구성 요소
+Settings_LicensesIcons	아이콘 팩
+Settings_LicensesData	데이터
+Settings_LicenseTextLoading	라이선스 본문 불러오는 중…
+Settings_LicenseTextFailed	이 라이선스 본문을 읽을 수 없습니다.
+Settings_UnknownBuild	알 수 없는 빌드
+Settings_VersionInformation	버전 정보
+Settings_VersionInformationNote	문제를 보고할 때 이 정보를 포함하세요.
+Settings_LicensesTitle	라이선스
+Settings_LicensesNote	이 앱과 함께 배포되는 타사 라이선스 본문입니다.
+Settings_AboutDataNote	설정, 로그 및 캐시가 있는 폴더입니다.
+Settings_OpenFolder	폴더 열기
+Uia_Hidden	숨김
+Uia_CommandBar	명령 모음
+Uia_Address	주소
+Uia_BreadcrumbOverflow	상위 폴더 더 보기
+Uia_StatusBar	상태 표시줄
+Uia_NavigationPane	탐색 창
+Uia_Palette	명령 팔레트
+Uia_Page	{0}/{1}페이지
+Uia_ImageDimensions	{0} × {1}픽셀
+Uia_PreviousPage	이전 페이지
+Uia_NextPage	다음 페이지
+Uia_ZoomOut	축소
+Uia_ZoomIn	확대
+Uia_FitPage	페이지에 맞추기
+Uia_ActualSize	실제 크기
+Uia_PageThumbnails	페이지 축소판
+Uia_Play	재생
+Uia_PlaybackPosition	재생 위치
+Uia_Increase	{0} 증가
+Uia_Decrease	{0} 감소
+Uia_GitClean	변경 없음
+Uia_GitIgnored	무시됨
+Uia_GitRenamed	이름 변경됨
+Uia_GitAdded	추가됨
+Uia_GitConflicted	충돌
+Uia_PreviousItem	이전 항목
+Uia_NextItem	다음 항목
+Uia_EmptyCell	비어 있음
+Settings_UpdateTitle	업데이트
+Settings_UpdateAutoCheck	자동으로 업데이트 확인
+Settings_UpdateAutoCheckNote	매시간 update.json만 읽어 확인합니다. 기기나 사용자 식별 정보는 전송하지 않습니다.
+Settings_UpdateCheck	업데이트 확인
+Settings_UpdateDownloadInstall	다운로드 및 설치
+Settings_UpdateDownload	다운로드
+Settings_UpdateCancel	취소
+Settings_UpdateRetry	다시 시도
+Settings_UpdateOpenFolder	폴더 열기
+Settings_UpdateConfirmInstall	설치 및 다시 시작
+Settings_UpdateStatusUnchecked	아직 확인하지 않았습니다.
+Settings_UpdateStatusChecking	업데이트 확인 중…
+Settings_UpdateStatusUpToDate	최신 버전({0})입니다.
+Settings_UpdateStatusAvailable	새 버전 {0}을(를) 사용할 수 있습니다.
+Settings_UpdateStatusDownloading	버전 {0} 다운로드 중… {1}%
+Settings_UpdateStatusVerifying	버전 {0} 검증 중…
+Settings_UpdateStatusDownloaded	버전 {0} 다운로드가 완료되었습니다.
+Settings_UpdateStatusLaunching	버전 {0} 설치 프로그램 시작 중…
+Settings_UpdateStatusCheckFailed	확인 실패: {0}
+Settings_UpdateStatusDownloadFailed	다운로드 실패: {0}
+Settings_UpdateStatusVerifyFailed	검증 실패: {0}
+Settings_UpdateStatusPendingIncomplete	이전 {0} 업데이트가 완료되지 않았습니다. 로그: {1}
+Settings_UpdateStatusDevUnconfigured	Dev 빌드에는 업데이트 소스가 설정되지 않았습니다.
+Settings_UpdateConfirmPrompt	{0}을(를) 종료하고 버전 {1}을(를) 설치한 뒤 자동으로 다시 엽니다.
+Settings_UpdateErrNetwork	네트워크 요청에 실패했습니다.
+Settings_UpdateErrManifest	업데이트 매니페스트가 올바르지 않습니다.
+Settings_UpdateErrPolicy	허용되지 않는 업데이트 URL입니다.
+Settings_UpdateErrHttp	서버가 HTTP {0}을(를) 반환했습니다.
+Settings_UpdateErrSize	다운로드한 파일 크기가 일치하지 않습니다.
+Settings_UpdateErrHash	SHA-256 체크섬이 일치하지 않습니다.
+Settings_UpdateErrUnsigned	설치 파일에 서명이 없습니다.
+Settings_UpdateErrSigInvalid	설치 파일 서명이 유효하지 않습니다.
+Settings_UpdateErrUntrustedSigner	설치 파일 서명자가 일치하지 않습니다.
+Settings_UpdateErrIo	설치 파일을 저장하거나 실행할 수 없습니다.
+Settings_UpdateNotifyTitle	{0} 업데이트 가능
+Settings_UpdateNotifyBody	새 버전 {0}을(를) 사용할 수 있습니다. 클릭하여 정보 페이지를 엽니다.
+Settings_UpdateCompletedTitle	{0} 업데이트 완료
+Settings_UpdateCompletedBody	버전 {0}(으)로 업데이트되었습니다.
+FileDialog_TitleSave	다른 이름으로 저장
+FileDialog_TitleOpen	열기
+FileDialog_TitlePickFolder	폴더 선택
+FileDialog_CurrentFolder	현재 폴더
+FileDialog_CurrentFolderTip	OrielFolder에서 활성 폴더로 이동
+FileDialog_NoActiveWindow	열려 있는 OrielFolder 창이 없습니다.
+FileDialog_NewFolder	새 폴더
+FileDialog_NewFolderPlaceholder	폴더 이름
+FileDialog_NativeDialog	Windows 대화 상자
+FileDialog_NativeDialogTip	Windows 파일 대화 상자에서 계속
+FileDialog_FileName	파일 이름
+FileDialog_SaveAsType	저장 형식
+FileDialog_FileType	파일 형식
+FileDialog_Save	저장
+FileDialog_Open	열기
+FileDialog_SelectFolder	폴더 선택
+FileDialog_Cancel	취소
+FileDialog_OverwriteTitle	파일 바꾸기
+FileDialog_OverwriteBody	‘{0}’이(가) 이미 있습니다. 바꾸시겠습니까?
+FileDialog_FileNotFound	‘{0}’ 파일을 찾을 수 없습니다.
+FileDialog_PathNotFound	‘{0}’ 경로를 찾을 수 없습니다.
+FileDialog_InvalidFileName	올바른 파일 이름을 입력하세요.
+Settings_FileDialogTakeoverChecking	열기 및 저장 대화 상자 확인 중…
+Settings_FileDialogTakeoverOn	OrielFolder에서 열기 및 저장 대화 상자를 관리합니다.
+Settings_FileDialogTakeoverOff	OrielFolder에서 열기 및 저장 대화 상자를 관리하지 않습니다.
+Settings_FileDialogTakeoverConflict	다른 앱에서 열기 및 저장 대화 상자를 관리합니다.
+Settings_FileDialogTakeoverOwner	{0}에서 열기 및 저장 대화 상자를 관리합니다.
+Settings_FileDialogTakeoverSwitch	{0}(으)로 전환
+Settings_FileDialogTakeoverConfirmPrompt	이제 {0}에서 {1} 대신 시스템의 열기 및 저장 대화 상자를 관리합니다. 언제든지 {1} 설정에서 다시 전환할 수 있습니다.
+Settings_FileDialogTakeoverConfirm	전환
+Settings_FileDialogTakeoverFailed	파일 대화 상자 설정을 변경하지 못했습니다.
+ArchivePasswordExtract	암호화된 압축 파일입니다. 비밀번호를 입력하면 압축 풀기를 시작합니다.
+ArchivePasswordName	압축 파일 비밀번호
+ArchivePasswordAction	압축 풀기
+ArchivePasswordChecking	확인 중…
+ArchivePasswordWrong	비밀번호가 올바르지 않습니다. 다시 시도하세요.

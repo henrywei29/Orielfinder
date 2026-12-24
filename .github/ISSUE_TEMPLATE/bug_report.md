@@ -1,6 +1,6 @@
 ---
 name: Bug Report
-about: Report a bug to help us improve Orielfolder
+about: Report a bug to help us improve OrielFolder
 title: "[Bug] "
 labels: bug
 assignees: ''
@@ -30,9 +30,8 @@ If applicable, add screenshots to help explain the issue.
 
 ## Environment
 
-- **Orielfolder version**: [e.g. 1.0.1]
+- **OrielFolder version**: [e.g. 2.0.4]
 - **Windows version**: [e.g. Windows 11 23H2]
-- **Architecture**: [x64 / ARM64]
 
 ## Additional Context
 

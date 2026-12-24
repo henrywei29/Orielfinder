@@ -1,0 +1,1261 @@
+# Key<TAB>text; empty translations use English.
+AuthMethodLabel	認証方式
+AuthPassword	パスワード
+BatchRename_Digits	桁数
+BatchRename_Find	検索
+BatchRename_Numbering	連番
+BatchRename_Pattern	パターン
+BatchRename_Prefix	接頭辞
+BatchRename_Preview	プレビュー
+BatchRename_Replace	置換
+BatchRename_ReplacePlaceholder	置換するテキスト
+BatchRename_Suffix	接尾辞
+BatchRename_UseRegex	正規表現を使用
+Cancel	キャンセル
+CloudStatus_Local	ローカルで利用可能
+CloudStatus_Online	オンラインのみ
+CloudStorage	クラウドストレージ
+Cmd_Group_GoToSettings	設定に移動
+Cmd_StateOff	オフ
+Cmd_StateOn	オン
+ColumnCloudStatus	状態
+CommandPalette_Actions	アクション
+CommandPalette_Placeholder	コマンドを入力または検索...
+CommandPalette_Tabs	タブ
+CompressToZip	ZIPに圧縮
+Connect	接続
+ConnectToServer	サーバーに接続
+Copy	コピー
+CopyPath	パスをコピー
+Cut	切り取り
+DateModified	更新日時
+Delete	削除
+Details	詳細
+DevicesAndDrives	デバイスとドライブ
+DisconnectDrive	切断
+DiskCleanup	ディスク クリーンアップ
+DragAddToFavorites	お気に入りに追加
+Drive_LocalDisk	ローカル ディスク
+Drive_Network	ネットワーク ドライブ
+DuplicateSuffix	 - コピー
+Eject	取り出す
+Error_AccessDenied	アクセスが拒否されました
+Error_Disconnected	サーバー接続が切断されました
+Error_NetworkPath	ネットワークパスにアクセスできません: {0}
+ExtraLargeIcons	特大アイコン
+ExtractHere	ここに展開
+Favorites	お気に入り
+FileType_File	ファイル
+FileType_Folder	フォルダー
+FilterAll	すべて
+FilterError	エラー
+FolderItemCount	{0}個の項目
+FolderItemCount_Few	{0}個の項目
+GitStatus_Untracked	未追跡
+Git_Deleted	削除済み
+Git_Modified	変更済み
+GroupBy	グループ化
+Group_Empty	空 (0 B)
+Group_Folders	フォルダー
+Group_Huge	巨大 (> 1 GB)
+Group_Large	大 (< 1 GB)
+Group_LastMonth	先月
+Group_LastWeek	先週
+Group_Medium	中 (< 128 MB)
+Group_Older	かなり前
+Group_Small	小 (< 1 MB)
+Group_ThisMonth	今月初め
+Group_ThisWeek	今週初め
+Group_Tiny	極小 (< 16 KB)
+Group_Today	今日
+Group_Unknown	不明
+Group_Yesterday	昨日
+Help_AddressBar	アドレスバーにフォーカス
+Help_BackForward	戻る / 進む
+Help_CloseTab	タブを閉じる
+Help_ColumnNav	カラム間の移動
+Help_Edit	編集
+Help_Help	ヘルプ
+Help_Navigation	ナビゲーション
+Help_NewTab	新しいタブ
+Help_NewWindow	新しいウィンドウ
+Help_NextTab	次のタブ
+Help_PasteShortcut	ショートカットとして貼り付け
+Help_PermanentDelete	完全に削除
+Help_Selection	選択
+Help_Settings	設定
+Help_ToggleHidden	隠しファイル切替
+Home	ホーム
+HomeSearch	ホーム検索
+Host	ホスト
+Icons	アイコン
+InvertSelection	選択の反転
+KnownFolder_Desktop	デスクトップ
+KnownFolder_Documents	ドキュメント
+KnownFolder_Downloads	ダウンロード
+KnownFolder_Music	ミュージック
+KnownFolder_Pictures	ピクチャ
+KnownFolder_Videos	ビデオ
+Label_OpenContainingFolder	保存場所を開く
+Language_Polish	Polski
+LargeIcons	大アイコン
+LogMore	... 他{0}件
+LogRedo	やり直し
+Log_Clear	クリア
+Log_Empty	まだ操作履歴はありません。
+Log_Yesterday	昨日 {0}
+Move	移動
+Name	名前
+Network	ネットワーク
+NetworkBrowse	ネットワーク参照
+NetworkLocations	ネットワークの場所
+New	新規作成
+NewFolder	新しいフォルダー
+NewTextDocument	テキスト ドキュメント
+None	なし
+OK	OK
+Op_ArchiveCorrupted	アーカイブが破損しています
+Op_ArchiveDiskFull	ディスクの空き容量がありません
+Op_ArchiveEntryNotFound	その項目はアーカイブ内にありません
+Op_ArchiveMissingVolume	分割アーカイブの一部が見つかりません
+Op_ArchiveNotFound	アーカイブファイルが見つかりません
+Op_ArchivePasswordRequired	このアーカイブにはパスワードが必要です
+Op_ArchivePermissionDenied	そのフォルダーへの書き込み権限がありません
+Op_ArchiveTooLarge	このアーカイブを展開する空き容量が足りません
+Op_ArchiveUnsafePath	アーカイブに安全でないファイルパスが含まれています
+Op_ArchiveUnsupported	このアーカイブ形式はサポートされていません
+Op_ExtractFailed	アーカイブを展開できませんでした
+Op_PathNotFoundShort	パスが見つかりません
+Op_Rename	「{0}」を「{1}」に名前変更
+Open	開く
+OpenTerminal	ターミナルを開く
+OperationCancelled	操作がキャンセルされました
+Overwrite	上書き
+Paste	貼り付け
+Port	ポート
+Preview_Album	アルバム
+Preview_ArchiveError	アーカイブを読み取れません
+Preview_ArchiveFiles	{0}ファイル、{1}フォルダー
+Preview_Artist	アーティスト
+Preview_BytesShowing	{1}バイト中最初の{0}バイトを表示
+Preview_CannotReadArchive	アーカイブを読み取れません
+Preview_Compressed	圧縮サイズ
+Preview_Duration	再生時間
+Preview_EmptyFile	[空のファイル]
+Preview_ErrorReadingArchive	アーカイブの読み取りエラー
+Preview_Git	Git
+Preview_HashCalculating	計算中...
+Preview_Original	元のサイズ
+Preview_Resolution	解像度
+Preview_Truncated	[プレビュー省略...]
+Progress_Pause	一時停止
+Properties	プロパティ
+Protocol	プロトコル
+QuickLook_CopyText	テキストをコピー
+QuickLook_Rotate	回転
+QuickLook_RotationSaved	保存しました
+QuickLook_SaveRotation	回転を保存
+QuickLook_Title	クイックルック
+RecycleBin_Emptied	ごみ箱を空にしました
+RecycleBin_Empty	ごみ箱を空にする
+RecycleBin_EmptyState	ごみ箱は空です
+Refresh	更新
+Register	登録
+RemotePath	リモートパス
+RemoveConnection	接続を削除
+Rename	名前の変更
+Retry	再試行
+RunAsAdmin	管理者として実行
+Save	保存
+Search_NoResults	結果が見つかりません
+Select	選択
+SelectAll	すべて選択
+Settings_CopilotMenu	Copilotメニュー
+Settings_DefaultFMExportRestore	復元
+Settings_Font	フォント
+Settings_RecycleBin	ごみ箱
+Settings_ShowExtensions	ファイル拡張子を表示
+Settings_ShowHiddenFiles	隠しファイルを表示
+Settings_ShowThumbnails	サムネイルを表示
+Settings_SidebarNav	サイドバー
+Settings_ViewIcon	アイコン
+Settings_WindowPosition	ウィンドウ位置を記憶
+ShelfCopyHere	ここにコピー
+ShelfGoToSource	元のフォルダへ移動
+ShelfMoveHere	ここに移動
+ShelfPinnedKept	ピン留め項目を保持しました
+ShelfRemove	削除
+Shortcut_EqualizeColumns	列幅を均等化
+Shortcut_Fullscreen	全画面
+Shortcut_NavigateBack	戻る
+Shortcut_NavigateForward	進む
+Shortcut_NewWindow	新しいウィンドウ
+Shortcut_PrevTab	前のタブ
+Shortcut_SaveWorkspace	ワークスペース保存
+Shortcut_Search	検索
+Shortcut_SwitchPane	次のキーボード操作領域
+Shortcut_ToggleExtensions	ファイル拡張子の表示切替
+Shortcuts_CommandPalette	コマンドパレット
+Shortcuts_IconPack	アイコンパック
+Shortcuts_Language	言語
+Shortcuts_QuickLook	クイックルック
+Shortcuts_Tab	タブ
+Shortcuts_Theme	テーマ
+Shortcuts_Window	ウィンドウ
+Shortcuts_Workspace	ワークスペース
+ShowColumns	列を表示
+Size	サイズ
+SmallIcons	小アイコン
+SshKeyBrowse	参照…
+Tag_Blue	青
+Tag_Gray	グレー
+Tag_Green	緑
+Tag_Orange	オレンジ
+Tag_Purple	紫
+Tag_Red	赤
+Tag_Yellow	黄
+Text_archive_1	ファイルの種類が変更されました
+Text_archive_2	ファイルが変更されました
+Text_archive_3	ファイルが選択されていません
+Text_archive_4	圧縮する項目がありません
+Text_archive_5	アーカイブを読み取れませんでした（{0}）
+Text_archive_6	無効なディレクトリ エントリです
+Text_archive_7	展開に失敗しました（{0}）
+Text_archive_8	展開する項目がありません
+Text_chord_1	無効なキー：{0}
+Text_chord_2	無効な修飾キー：{0}
+Text_chord_3	修飾キーが重複しています：{0}
+Text_edit_ops_1	読み取り可能なアーカイブ項目がありません
+Text_error_1	SFTP 転送はまだ実装されていません
+Text_error_10	サーバーに接続できませんでした。ホストとポートを確認してください。
+Text_error_11	サーバーのホスト名を解決できませんでした
+Text_error_12	TLS 接続に失敗しました
+Text_error_13	サーバーのフィンガープリントが変更されました
+Text_error_14	接続がキャンセルされました
+Text_error_15	接続情報が無効です
+Text_error_16	接続または資格情報を保存できませんでした
+Text_error_2	認証に失敗しました。ユーザー名とパスワードを確認してください。
+Text_error_3	SSH キー ファイルを選択してください
+Text_error_4	SSH キー ファイルが見つかりません
+Text_error_5	SSH キーのパスフレーズが未入力か、正しくありません
+Text_error_6	この SSH キーの種類または形式はサポートされていません
+Text_error_7	SSH キー ファイルが無効です
+Text_error_8	SSH キー認証に失敗しました。ユーザー名とキーを確認してください。
+Text_error_9	リモート フォルダーが見つかりません
+Text_model_1	再度信頼する
+Text_model_10	SSH キー
+Text_model_11	キーのパスフレーズ（省略可）
+Text_model_12	表示名（省略可）
+Text_model_13	接続を保存
+Text_model_14	接続を編集
+Text_model_2	以前の SHA-256
+Text_model_3	新しい SHA-256
+Text_model_4	接続「{0}」を削除しますか？保存された資格情報も削除されます。
+Text_model_5	{0} に接続
+Text_model_6	キーのパスフレーズ
+Text_model_7	パスワードを保存する
+Text_model_8	明示的 FTPS
+Text_model_9	暗黙的 FTPS
+Text_naming_1	_マーク済み
+Text_network_1	ネットワークの場所から切断しました
+Text_network_10	有効な UNC パスを入力してください
+Text_network_11	UNC パス
+Text_network_12	ネットワーク コンピューター / 共有
+Text_network_13	ネットワーク コンピューターを選択し、ダブルクリックして共有を表示します。UNC パスも入力できます。
+Text_network_2	ネットワークの場所から切断できませんでした
+Text_network_3	ネットワーク コンピューターを検索中…
+Text_network_4	共有を検索中…
+Text_network_5	共有フォルダが見つかりません
+Text_network_6	{0}個の共有フォルダが見つかりました
+Text_network_7	このネットワーク パスが見つかりません。
+Text_network_8	ネットワーク コンピューターが見つかりません
+Text_network_9	{0}台のコンピュータが見つかりました
+Text_ops_1	アーカイブ項目を利用できません
+Text_remote_1	{0}（リモート操作、元に戻せません）
+Text_remote_2	接続を削除…
+Text_remote_3	切断
+Text_remote_4	保存中…
+Text_remote_5	削除中…
+Text_remote_6	接続中…
+Toast_ArchiveReadOnly	アーカイブは読み取り専用です
+Toast_Connected	{0}に接続しました
+Toast_NetworkRootReadOnly	共有フォルダーを開いてください — ここには保存できません
+Toast_NothingToRedo	やり直す項目がありません
+Toast_NothingToUndo	元に戻す項目がありません
+Tooltip_Log	操作ログ
+Type	種類
+Ui_batch_ops_open_batch_rename_1	リモート項目は個別に名前を変更してください
+Ui_help_new_1	キーボード ショートカット
+Ui_help_new_2	いずれかのキーを押すか、クリックして閉じます
+Ui_help_new_3	ファイルまたはフォルダーを開く
+Ui_help_new_4	親フォルダーへ移動
+Ui_help_new_5	最初 / 最後の項目へ移動
+Ui_help_new_6	元に戻す / やり直し
+Ui_help_new_7	ウィンドウとタブ
+Ui_help_new_8	次 / 前のタブ
+Ui_ink_ink_exported_1	エクスポートしました：{0}
+Ui_ink_ink_group_1	移動
+Ui_ink_ink_group_2	ブラシ
+Ui_ink_ink_group_3	図形
+Ui_ink_ink_group_4	色
+Ui_ink_ink_group_5	太さ
+Ui_ink_ink_group_6	不透明度
+Ui_ink_ink_group_7	ラベル
+Ui_ink_ink_reveal_1	フォルダーに表示
+Ui_menu_cmd_1	お気に入りから削除
+Ui_menu_cmd_10	選択解除
+Ui_menu_cmd_11	元に戻す
+Ui_menu_cmd_12	サーバーに接続…
+Ui_menu_cmd_13	ネットワークを参照…
+Ui_menu_cmd_14	接続を編集…
+Ui_menu_cmd_15	接続を削除…
+Ui_menu_cmd_16	フォーマット…
+Ui_menu_cmd_2	新しいタブで開く
+Ui_menu_cmd_3	プログラムから開く
+Ui_menu_cmd_4	エクスプローラーで開く
+Ui_menu_cmd_5	その他のオプションを確認
+Ui_menu_cmd_6	ターミナルで開く
+Ui_menu_cmd_7	フォルダーに展開…
+Ui_menu_cmd_8	昇順
+Ui_menu_cmd_9	降順
+Ui_menu_color_labels_1	カラー ラベル
+Ui_menu_plain_path_copied_1	パスをコピーしました
+Ui_menu_shell_action_failed_1	操作に失敗しました：{0}
+Ui_menu_shell_menu_busy_1	Windows メニューを開けません
+Ui_menu_shell_menu_failed_1	Windows メニューでエラーが発生しました
+Ui_menu_sub_1	並べ替え
+Ui_menu_sub_2	カラー ラベル
+Ui_menu_terminal_failed_1	ターミナルを開けません（{0}）
+Ui_mod_flyout_1	リポジトリ
+Ui_mod_flyout_2	他 {0} ファイル
+Ui_mod_flyout_4	\n…他 {0} 件
+Ui_mod_text_1	変更なし
+Ui_mod_text_2	{0}件の変更
+Ui_mod_text_3	ステージ済みの追加
+Ui_ocr_ocr_notice_1	OCR 認識言語がインストールされていません。
+Ui_ocr_ocr_notice_2	このページの文字認識を完了できませんでした。
+Ui_ocr_ocr_running_1	文字を認識中…
+Ui_office_office_failure_1	Word が実行中です。閉じてから再試行してください。
+Ui_office_office_failure_2	Excel が実行中です。閉じてから再試行してください。
+Ui_office_office_failure_3	PowerPoint が実行中です。閉じてから再試行してください。
+Ui_office_office_failure_4	Office のレイアウトをプレビューできません。対応する Office アプリがインストールされているか確認するか、PDF として保存してプレビューしてください。
+Ui_office_office_failure_5	この古い Office 文書を安全に変換できませんでした。対応する Office アプリを閉じて再試行するか、DOCX/XLSX/PPTX として保存してください。
+Ui_office_office_failure_6	この文書には安全に処理できない外部リソースまたはリンクが含まれています。PDF として保存してプレビューしてください。
+Ui_office_office_failure_7	この文書をプレビューできませんでした。アクセスできないか、パスワードで保護されているか、破損している可能性があります。
+Ui_office_office_progress_1	文書をコピー中…
+Ui_office_office_progress_10	文書を準備中：{0}/5 ステップ完了 · {1}
+Ui_office_office_progress_2	文書をコピー中、{0}/{1} バイト
+Ui_office_office_progress_3	文書のリンクを確認中…
+Ui_office_office_progress_4	前の Office プレビューの完了を待機中…
+Ui_office_office_progress_5	Office を起動中…
+Ui_office_office_progress_6	Office で文書を開いています…
+Ui_office_office_progress_7	文書を開きました。PDF を生成中…
+Ui_office_office_progress_8	PDF を生成中、{0} バイト書き込み済み
+Ui_office_office_progress_9	プレビュー ファイルの準備ができました。ページを表示中…
+Ui_ops_batch_case_1	大文字と小文字を区別する
+Ui_ops_batch_checking_1	フォルダーを確認中…
+Ui_ops_batch_conflict_1	重複または無効な名前があります
+Ui_ops_batch_duplicate_1	他の新しい名前と重複しています
+Ui_ops_batch_exists_1	同じ名前の項目が存在します
+Ui_ops_batch_fields_1	開始値
+Ui_ops_batch_fields_2	増分
+Ui_ops_batch_hints_1	拡張子を含む名前全体が対象です。正規表現の置換では $1、${name} を使用できます
+Ui_ops_batch_hints_2	ファイル：接頭辞 + 名前 + 接尾辞 + 拡張子、フォルダー：接頭辞 + 名前 + 接尾辞
+Ui_ops_batch_hints_3	{name} 元の名前（拡張子なし）  {n} 番号  {ext} 拡張子
+Ui_ops_batch_invalid_pattern_1	正規表現が無効です
+Ui_ops_batch_mixed_parents_1	同じフォルダー内の項目のみまとめて名前を変更できます
+Ui_ops_batch_nothing_1	変更される名前がありません
+Ui_ops_batch_ready_1	{0} 項目の名前を変更します
+Ui_ops_batch_tabs_1	検索と置換
+Ui_ops_batch_tabs_2	接頭辞と接尾辞
+Ui_ops_cancel_all_1	すべてキャンセル
+Ui_ops_cancelling_1	キャンセル中…
+Ui_ops_clipboard_done_1	コピーしました：{0}
+Ui_ops_clipboard_done_2	{0} 項目をコピーしました
+Ui_ops_clipboard_done_3	切り取りました：{0}
+Ui_ops_clipboard_done_4	{0} 項目を切り取りました
+Ui_ops_clipboard_failed_1	クリップボード操作に失敗しました
+Ui_ops_columns_autofit_1	列幅を自動調整しました
+Ui_ops_columns_equalized_1	列幅を均等にしました
+Ui_ops_conflict_apply_all_1	すべての競合に適用する
+Ui_ops_conflict_counter_1	競合 {0} / {1}
+Ui_ops_conflict_existing_1	既存の項目
+Ui_ops_conflict_message_1	この場所には同じ名前の項目が既に存在します：
+Ui_ops_conflict_options_1	統合
+Ui_ops_conflict_options_2	両方のフォルダーを統合し、同名ファイルは個別に確認します
+Ui_ops_conflict_options_3	既存の項目を置き換えます（ごみ箱に移動します）
+Ui_ops_conflict_options_4	両方保持
+Ui_ops_conflict_options_5	新しい項目の名前に連番を付けます
+Ui_ops_conflict_options_6	スキップ
+Ui_ops_conflict_options_7	この項目を変更せずに残します
+Ui_ops_conflict_permanent_1	注意：この場所にはごみ箱がないため、置き換えられる項目は完全に削除されます。
+Ui_ops_conflict_source_1	コピー元
+Ui_ops_conflict_title_1	同じ名前の項目が既に存在します
+Ui_ops_delete_confirm_1	この操作は元に戻せません。
+Ui_ops_delete_confirm_2	「{0}」
+Ui_ops_delete_confirm_3	これらの {0} 項目
+Ui_ops_delete_confirm_4	{0}を完全に削除しますか？
+Ui_ops_delete_confirm_5	{0}をごみ箱に移動しますか？
+Ui_ops_delete_confirm_6	{0}をごみ箱に移動できません。完全に削除しますか？
+Ui_ops_describe_1	圧縮先
+Ui_ops_describe_2	展開
+Ui_ops_drop_copy_1	%1 にコピー
+Ui_ops_drop_into_selected_1	選択した項目の中には移動できません
+Ui_ops_drop_invalid_1	ここにはドロップできません
+Ui_ops_drop_link_1	%1 にリンクを作成
+Ui_ops_drop_move_1	%1 に移動
+Ui_ops_op_description_1	複製
+Ui_ops_op_description_2	ショートカットの作成
+Ui_ops_op_description_3	一括名前変更
+Ui_ops_op_description_4	{0}「{1}」
+Ui_ops_op_description_5	{0} {1} 項目
+Ui_ops_op_texts_1	一部の項目が完了しませんでした
+Ui_ops_op_texts_2	フォルダーを自分自身にコピーできません
+Ui_ops_op_texts_3	項目が変更されているため、元に戻しませんでした
+Ui_ops_op_texts_4	フォルダーが空でないため、元に戻しませんでした
+Ui_ops_panel_resume_1	再開
+Ui_ops_panel_title_1	ファイル操作
+Ui_ops_paste_failed_1	貼り付けに失敗しました
+Ui_ops_path_copied_1	パスをクリップボードにコピーしました
+Ui_ops_redoing_1	やり直しています: {0}
+Ui_ops_remaining_1	残り {0} 秒
+Ui_ops_remaining_2	残り{0}分
+Ui_ops_remaining_3	残り {0} 時間
+Ui_ops_shortcut_suffix_1	 - ショートカット
+Ui_ops_toast_completed_1	完了: {0} — Ctrl+Zで元に戻す
+Ui_ops_toast_completed_2	完了: {0}
+Ui_ops_toast_failed_1	{0}に失敗しました\n{1}
+Ui_ops_toast_partial_1	{0}：一部の項目が完了しませんでした\n{1}
+Ui_ops_toast_redone_1	やり直しました: {0}
+Ui_ops_toast_undone_1	元に戻しました: {0}
+Ui_ops_undoing_1	元に戻しています: {0}
+Ui_ops_waiting_answer_1	競合への回答を待機中…
+Ui_paint_tooltip_label_1	分割表示
+Ui_palette_palette_category_1	表示
+Ui_palette_palette_category_2	シェルフ
+Ui_palette_palette_not_available_1	現在の状況では利用できません
+Ui_preview_preview_archive_encrypted_1	暗号化されたアーカイブです。先に開いてパスワードを入力してください。
+Ui_preview_preview_empty_1	ファイルを選択するとプレビューが表示されます
+Ui_preview_preview_font_fallback_1	このフォント ファイルを読み込めなかったため、サンプルにはシステム フォントを使用します。
+Ui_preview_preview_media_loading_1	メディアを開いています…
+Ui_preview_preview_rows_1	作成日
+Ui_preview_preview_rows_2	更新日
+Ui_preview_preview_rows_3	ビット レート
+Ui_preview_preview_rows_4	最終コミット
+Ui_preview_preview_toggle_1	プレビュー ウィンドウ
+Ui_preview_preview_zoom_fit_1	全体表示
+Ui_preview_quick_look_tips_1	開く
+Ui_preview_quick_look_tips_2	新しいタブで開く
+Ui_preview_quick_look_toasts_1	回転を保存しました
+Ui_preview_quick_look_toasts_2	回転を保存できませんでした
+Ui_preview_quick_look_toasts_3	テキストをコピーしました
+Ui_preview_quick_look_toasts_4	コピーに失敗しました
+Ui_search_search_corpus_cap_1	 · 検索対象の上限に達しました：1000000 項目
+Ui_search_search_limited_1	検索完了：{0} 件見つかりました（表示上限：10000 件）
+Ui_search_search_placeholder_1	このページでは検索できません
+Ui_search_search_placeholder_2	検索（kind: size: ext: date: content:）
+Ui_search_search_status_1	検索中... {0} 件見つかりました（{1} フォルダー）
+Ui_search_search_status_2	検索完了：{0} 件見つかりました
+Ui_search_search_title_1	検索結果
+Ui_search_search_tooltip_1	入力してこのフォルダーとサブフォルダーを検索\nEnter / Down：結果に移動 · Ctrl+Enter：最初の列のルート\nEsc / 空欄で Enter：キャンセルして復元\n例：kind:doc size:>1mb ext:pdf date:thisyear content:budget
+Ui_shortcuts_setting_shortcut_1	オン
+Ui_shortcuts_setting_shortcut_2	オフ
+Ui_strings_archive_entry_error_1	アーカイブ項目が見つかりません
+Ui_strings_archive_properties_1	アーカイブ項目のプロパティ
+Ui_strings_archive_properties_2	サイズ（バイト）
+Ui_strings_archive_properties_3	圧縮サイズ（バイト）
+Ui_strings_archive_properties_4	更新日
+Ui_strings_archive_properties_5	パス
+Ui_strings_archive_staging_1	アーカイブ項目を展開中…
+Ui_strings_arrangement_tooltip_1	ウィンドウを配置
+Ui_strings_bin_delete_dialog_1	この項目を完全に削除しますか？
+Ui_strings_bin_delete_dialog_2	「{0}」を完全に削除します。この操作は元に戻せません。
+Ui_strings_bin_delete_dialog_3	{0}個の項目を完全に削除しますか？
+Ui_strings_bin_delete_dialog_4	これらの項目を完全に削除します。この操作は元に戻せません。
+Ui_strings_bin_deleted_1	{0}、{1} 項目を削除できませんでした：{2}
+Ui_strings_bin_emptied_1	ごみ箱を空にできませんでした（エラー 0x{0}）
+Ui_strings_bin_empty_dialog_1	ごみ箱を空にしますか？
+Ui_strings_bin_empty_dialog_2	ごみ箱内のすべての項目を完全に削除します。この操作は元に戻せません。
+Ui_strings_bin_failed_1	ごみ箱にアクセスできません
+Ui_strings_bin_headers_2	元の場所
+Ui_strings_bin_headers_3	削除日時
+Ui_strings_bin_items_1	{0} / {1} 項目
+Ui_strings_bin_location_missing_1	元の場所が見つかりません：{0}
+Ui_strings_bin_menu_1	完全に削除
+Ui_strings_bin_menu_2	元の場所を開く
+Ui_strings_bin_names_1	、
+Ui_strings_bin_no_match_1	一致する項目がありません
+Ui_strings_bin_properties_failed_1	プロパティを表示できません
+Ui_strings_bin_restored_1	{0}、{1} 項目を復元できませんでした：{2}
+Ui_strings_bin_unavailable_1	ごみ箱を利用できません
+Ui_strings_close_pane_1	ウィンドウを閉じる
+Ui_strings_disk_1	{1}のうち{0}空き
+Ui_strings_drive_kind_1	USB ドライブ
+Ui_strings_drive_kind_2	CD ドライブ
+Ui_strings_filter_unavailable_1	Miller 列ではフィルター バーを利用できません
+Ui_strings_folder_error_1	サーバーに接続していません。先に接続してください。
+Ui_strings_folder_error_10	接続がタイムアウトしました。サーバーを確認してください。
+Ui_strings_folder_error_11	TLS 接続に失敗しました。
+Ui_strings_folder_error_12	サーバーのフィンガープリントが変更されました。
+Ui_strings_folder_error_13	接続に失敗しました。サーバーを確認してください。
+Ui_strings_folder_error_14	アーカイブが破損しているか、サポートされていない形式です。
+Ui_strings_folder_error_15	暗号化されたアーカイブです。パスワードを入力してください。
+Ui_strings_folder_error_16	アーカイブ内の項目数が閲覧上限を超えています。
+Ui_strings_folder_error_17	このアーカイブは使用中です。
+Ui_strings_folder_error_18	この場所はまだ利用できません。
+Ui_strings_folder_error_19	このフォルダーにアクセスする権限がありません。
+Ui_strings_folder_error_2	SFTP 転送はまだ実装されていません。
+Ui_strings_folder_error_20	このフォルダーのパスが長すぎます。
+Ui_strings_folder_error_21	このフォルダーが見つかりませんでした。
+Ui_strings_folder_error_22	このネットワーク パスが見つかりませんでした。
+Ui_strings_folder_error_23	ネットワーク接続を利用できません。
+Ui_strings_folder_error_24	サーバーが応答していません。
+Ui_strings_folder_error_25	このフォルダーを読み込めませんでした。
+Ui_strings_folder_error_3	認証に失敗しました。資格情報を確認してください。
+Ui_strings_folder_error_4	SSH キー ファイルが見つからないか、指定されていません。
+Ui_strings_folder_error_5	SSH キーのパスフレーズが未入力か、正しくありません。
+Ui_strings_folder_error_6	サポートされていない SSH キーの種類または形式です。
+Ui_strings_folder_error_7	SSH キー ファイルが無効です。
+Ui_strings_folder_error_8	SSH キー認証に失敗しました。ユーザーとキーを確認してください。
+Ui_strings_folder_error_9	接続できません。ネットワーク、ホスト、ポートを確認してください。
+Ui_strings_folder_failed_1	フォルダー「{0}」を開けませんでした：{1}
+Ui_strings_home_sections_1	お気に入り
+Home_Recent	最近アクセスした場所
+Home_RemoveRecent	最近アクセスした場所から削除
+Home_ClearRecent	最近アクセスした場所をクリア
+Ui_strings_home_size_1	{1}のうち{0}空き
+Ui_strings_log_failed_1	操作ログを読み取れませんでした
+Ui_strings_menu_1	密度
+Ui_strings_menu_2	コンパクト
+Ui_strings_menu_3	標準
+Ui_strings_menu_4	ゆったり
+Ui_strings_menu_5	テキスト サイズ
+Ui_strings_menu_6	小さく
+Ui_strings_menu_7	大きく
+Ui_strings_move_to_recycle_bin_1	ごみ箱に移動
+Ui_strings_new_tab_1	新しいタブ
+Ui_strings_open_failed_1	「{0}」を開けませんでした：{1}
+Ui_strings_pane_arrangement_1	横に並べる
+Ui_strings_pane_arrangement_2	縦に並べる
+Ui_strings_pane_arrangement_3	グリッド
+Ui_strings_pane_grip_1	ウィンドウを移動
+Ui_strings_pane_path_error_1	フォルダーが見つかりません：{0}
+Ui_strings_pane_view_1	ウィンドウの表示
+Ui_strings_pdf_corrupt_1	この PDF を表示できませんでした。パスワードで保護されているか、破損している可能性があります。
+Ui_strings_pdf_drawing_1	ページ {0} を描画中
+Ui_strings_pdf_loading_1	文書を読み込み中…
+Ui_strings_pdf_pages_1	ページ
+Ui_strings_pdf_reloading_1	再読み込み中…
+Ui_strings_pdf_too_large_1	この文書はプレビューの上限の 100 MB を超えています。
+Ui_strings_pdf_unavailable_1	PDF プレビュー コンポーネントを利用できません。
+Ui_strings_quick_look_csv_footer_1	…{0}+ 行（先頭 {1} 行を表示）
+Ui_strings_quick_look_csv_footer_2	{0}+ 行 · {1}
+Ui_strings_quick_look_csv_footer_3	{0} 行
+Ui_strings_quick_look_more_items_1	…他 {0} 項目
+Ui_strings_quick_look_title_with_name_1	クイックルック — {0}
+Ui_strings_recent_folders_category_1	最近使ったフォルダー
+Ui_strings_rename_error_1	ファイルまたはフォルダーの名前を入力してください
+Ui_strings_rename_error_10	元の名前に戻せませんでした。項目は {0} に保持されています
+Ui_strings_rename_error_11	名前を変更できませんでした：エラー {0}
+Ui_strings_rename_error_2	名前には次の文字を使用できません：\\ / : * ? " < > |
+Ui_strings_rename_error_3	「{0}」は予約済みのデバイス名です
+Ui_strings_rename_error_4	名前の末尾にピリオドは使用できません
+Ui_strings_rename_error_5	名前が長すぎます
+Ui_strings_rename_error_6	名前「{0}」は既に存在します
+Ui_strings_rename_error_7	アクセスが拒否されました
+Ui_strings_rename_error_8	ファイルは使用中です
+Ui_strings_rename_error_9	項目は既に存在しません
+Ui_strings_selected_1	{0}個選択
+Ui_strings_sidebar_local_disks_1	ローカル ディスク
+Ui_strings_tab_menu_1	タブを閉じる
+Ui_strings_tab_menu_2	他のタブを閉じる
+Ui_strings_tab_menu_3	右側のタブを閉じる
+Ui_strings_tab_menu_4	新しいウィンドウに移動
+Ui_strings_tab_menu_5	タブを複製
+Ui_strings_tray_menu_1	表示(&S)
+Ui_strings_tray_menu_2	終了(&X)
+Ui_strings_view_button_1	表示（Ctrl+1…4 / Ctrl+ホイール）
+Ui_strings_view_coming_1	{0}表示はまだ利用できません。
+Ui_strings_view_name_1	Miller 列
+Ui_strings_view_name_2	中アイコン
+Ui_strings_write_refusal_1	この操作はまだサポートされていません
+Ui_workspaces_workspace_confirm_1	ワークスペースを削除しますか？
+Ui_workspaces_workspace_confirm_2	ワークスペースを上書きしますか？
+Ui_workspaces_workspace_confirm_3	「{0}」を削除します。この操作は元に戻せません。
+Ui_workspaces_workspace_confirm_4	「{0}」というワークスペースが既に存在します。上書きしますか？
+Ui_workspaces_workspace_empty_1	保存されたワークスペースはありません
+Ui_workspaces_workspace_menu_actions_1	名前の変更…
+Ui_workspaces_workspace_menu_actions_2	削除…
+Ui_workspaces_workspace_name_dialog_1	ワークスペースの名前を変更
+Ui_workspaces_workspace_name_dialog_2	タブ構成を保存
+Text_EnterAWorkspaceName	ワークスペース名を入力
+Text_ItemsRestored	{0} 項目を復元しました
+Text_ItemsRestored_Few	{0} 項目を復元しました
+Text_LocalDrives	ローカル ドライブ
+Text_CloudDrives	クラウド ドライブ
+Text_SystemTheme	システムのテーマ
+Text_LightTheme	ライト テーマ
+Text_DarkTheme	ダーク テーマ
+Text_SystemLanguage	システムの言語
+Text_English	英語
+Text_Korean	韓国語
+Text_Japanese	日本語
+Text_SimplifiedChinese	簡体字中国語
+Text_ItemPermanentlyDeleted	{0} 項目を完全に削除しました
+Text_TraditionalChinese	繁体字中国語
+Text_German	ドイツ語
+Text_Spanish	スペイン語
+Text_French	フランス語
+Text_BrazilianPortuguese	ポルトガル語（ブラジル）
+Text_Remix	Remix
+Text_Phosphor	Phosphor
+Text_Tabler	Tabler
+Text_GeneralSettings	全般設定
+Text_AppearanceSettings	外観設定
+Text_ItemsPermanentlyDeleted	{0} 項目を完全に削除しました
+Text_ItemsPermanentlyDeleted_Few	{0} 項目を完全に削除しました
+Text_BrowsingSettings	閲覧設定
+Text_SidebarSettings	サイドバー設定
+Text_ToolsSettings	ツール設定
+Text_ShortcutSettings	ショートカット設定
+Text_AdvancedSettings	詳細設定
+Text_Tab	{0} タブ
+Text_Tabs	タブ{0}個
+Text_Tabs_Few	タブ{0}個
+Text_AlwaysAvailableOnThisDevice	このデバイス上で常に保持する
+Text_Location	場所
+Text_Tags	タグ
+Text_Item	{0} 項目
+Text_FileFolder	ファイル フォルダー
+Text_Loading	読み込み中…
+Text_ThisFolderIsEmpty	このフォルダーは空です
+Text_NoItemsMatchTheFilter	フィルターに一致する項目がありません
+Text_BackAltLeftArrow	戻る（Alt+Left Arrow）
+Text_ForwardAltRightArrow	進む（Alt+Right Arrow）
+Text_UpAltUpArrow	上へ（Alt+Up Arrow）
+Text_RefreshF	最新の情報に更新（F5）
+Text_MissingMediaComponents	システムにメディア コンポーネントがありません
+Text_UnsupportedMediaOrMissingCodec	未対応のメディア、またはコーデックがありません
+Text_GraphicsDeviceUnavailableForVideo	動画に使用するグラフィックス デバイスを利用できません
+Text_ImageCopied	画像をコピーしました。
+Text_AutoCollapseClickToKeepOpen	自動で折りたたむ（クリックで開いたままにする）
+Text_KeepOpenClickToAutoCollapse	開いたままにする（クリックで自動で折りたたむ）
+Text_CopyingTheImageFailedTryAgain	画像のコピーに失敗しました。再試行してください。
+Text_ExportingThePdfFailedTryAgain	PDF のエクスポートに失敗しました。再試行してください。
+Text_ThePreviousCopyOrExportIsStillRunning	前のコピーまたはエクスポートが実行中です。お待ちください。
+Text_ExportingPdf	PDF をエクスポート中…
+Text_CopyingImage	画像をコピー中…
+Text_AWorkspaceWithThatNameAlreadyExists	同じ名前のワークスペースが既に存在します
+Text_AnnotationTools	注釈ツール
+Text_SavedLabels	保存済みラベル
+Text_NoSavedLabels	（保存済みラベルなし）
+Text_CopyImage	画像をコピー
+Text_ExportPdf	PDF をエクスポート
+Text_CustomColour	ユーザー設定の色
+Text_ToolSettingsDragGroupsToReorder	ツール設定：グループをドラッグして並べ替え
+Text_DragGroupsToReorderInsideThePanel	グループをドラッグして並べ替え（パネル内）
+Text_OrderSaved	順序を保存しました
+Text_OrderNotSavedTryAgain	順序を保存できませんでした。再試行してください
+Text_WorkspaceNoLongerExists	ワークスペースは既に存在しません
+Text_SelectText	テキストを選択
+Text_Hand	手のひらツール
+Text_Pen	ペン
+Text_Rectangle	四角形
+Text_Highlighter	蛍光ペン
+Text_Text	テキスト
+Text_MosaicRectangle	モザイク（四角形）
+Text_MosaicBrush	モザイク ブラシ
+Text_BlackRedactionRectangle	黒塗り（四角形）
+Text_BlackRedactionBrush	黒塗りブラシ
+Text_CouldnTRestoreWorkspace	ワークスペースを復元できませんでした
+Text_Image	画像
+Text_Text_2	テキスト
+Text_Pdf	PDF
+Text_Media	メディア
+Text_Hex	16 進数
+Text_Archive	アーカイブ
+Text_Markdown	Markdown
+Text_CsvTsv	CSV / TSV
+Text_Office	Office
+Text_AudioDeviceUnavailable	オーディオ デバイスを利用できません
+Text_CouldnTWriteWorkspaces	ワークスペースを書き込めませんでした
+Text_FileUnavailableOrInUse	ファイルを利用できないか、使用中です
+Text_MediaFileIsEmpty	メディア ファイルは空です
+Text_CannotPlayMedia	メディアを再生できません
+Text_ClearUnpinnedItems	ピン留めされていない項目をクリア
+Text_CloseShelf	シェルフを閉じる
+Text_DropFilesHere	ここにファイルをドロップ
+Text_Pin	ピン留め
+Text_Unpin	ピン留めを外す
+Text_ShelfIsFullItemsMaximum	シェルフがいっぱいです（最大 50 項目）
+Text_AddToShelf	シェルフに追加
+Text_Restored	復元済み
+Text_UpOneLevel	1 つ上の階層へ
+Text_ToggleFilterBar	フィルター バーの表示を切り替え
+Text_CopyAsPath	パスのコピー
+Text_ClearSelection	選択を解除
+Text_InvertSelection	選択の反転
+Text_MillerColumns	Miller 列
+Text_DetailsView	詳細表示
+Text_ListView	一覧表示
+Text_IconView	アイコン表示
+Text_ToggleSplitView	分割ビュー切替
+Text_Deleted	削除済み
+Text_TogglePreview	プレビューの表示を切り替え
+Text_AutoFitColumns	列幅を自動調整
+Text_OpenSelectionInNewTabs	選択項目を新しいタブで開く
+Text_OpenTerminal	ターミナルを開く
+Text_OpenSettings	設定を開く
+Text_KeyboardShortcuts	すべてのショートカット
+Text_OpenHelp	ヘルプを開く
+Text_OpenWorkspace	ワークスペースを開く
+Text_ToggleShelf	シェルフ表示切替
+Text_MoveShelfItemsHere	シェルフ項目をここに移動
+Text_	{0}「{1}」
+Text_CopyShelfItemsHere	シェルフ項目をここにコピー
+Text_ClearShelf	シェルフをクリア
+Text_OpenCommandPalette	コマンド パレットを開く
+Text_MoreTools	その他のツール
+Text_OpenViewMenu	表示メニューを開く
+Text_OpenSortMenu	並べ替えメニューを開く
+Text_OpenNewMenu	新規作成メニューを開く
+Text_SwitchPaneBackwards	前のキーボード操作領域
+Text_Checkboxes	チェック ボックス
+Text_ConfirmDeletion	削除の確認
+Text_PreviewFolderInfo	フォルダー情報をプレビュー
+Text_ItemRestored	{0} 項目を復元しました
+Text_OpenPreviewByDefault	既定でプレビューを開く
+Text_FavoritesTree	お気に入りのツリー
+Text_SaveShelf	シェルフを保存
+Text_ContextMenu	コンテキストメニュー
+Text_MinimizeToTray	通知領域に最小化
+Text_GitIntegration	Git 統合
+Text_HexPreview	16 進数プレビュー
+Text_FileHashes	ファイル ハッシュ
+Text_ShellExtensions	シェル拡張
+Text_ShellExtras	Shell 拡張機能
+Ui_workspaces_workspace_save_item_1	タブ構成を保存…
+Username	ユーザー名
+View	表示
+ViewMode_List	リスト
+Workspace_AddPane	ペインを追加
+Workspace_PaletteTitle	ワークスペース
+Workspace_Restore	復元
+Unit_B	B
+Unit_KB	KB
+Unit_MB	MB
+Unit_GB	GB
+Unit_TB	TB
+Unit_PB	PB
+Unit_PerSecond	{0}/秒
+Connection_HostRequired	ホストは必須です
+Connection_PortRange	ポートは 1–65535 の範囲で指定してください
+Connection_SftpKeyOnly	SSH キー認証は SFTP のみ対応しています
+Connection_FingerprintInvalid	サーバーの SHA-256 フィンガープリントが無効です
+Connection_DetailsInvalid	接続情報が無効です
+Connection_ShareInvalid	共有パスが無効です
+Connection_ReadOnly	一部の接続を読み込めませんでした。再起動するまで接続一覧は読み取り専用です。
+Connection_ProtocolInvalid	接続プロトコルが無効です
+
+# M9.11 native onboarding; legacy copy, Polish authored locally.
+Settings_ThemeSystem	システム
+Settings_ThemeLight	ライト
+Settings_ThemeDark	ダーク
+Settings_KeysShelf	シェルフ
+Settings_ExplorerTakeover	新しいエクスプローラー ウィンドウを引き継ぐ
+Settings_ExplorerTakeoverNote	OrielFolder を既定のファイル マネージャーに設定し、圧縮ファイルを開くアプリとして登録します。システムの「開く」と「保存」のダイアログと、他のアプリが開くエクスプローラー ウィンドウを引き継ぎ、選択状態を保ちます。有効にすると Windows の「既定のアプリ」が開きます。.zip、.rar、.7z に OrielFolder を選んでください。メイン ウィンドウを閉じても通知領域で動作し、アプリを終了すると引き継ぎを停止します。
+Settings_ExplorerTakeoverPartial	一部のみ有効です。詳細設定の「修復」で残りを有効にできます。
+Settings_DefaultFMDevDisabled	Dev では既定のファイル関連付けを変更できません。
+Settings_ArchiveAssoc	OrielFolder で圧縮ファイルを開く
+Settings_ArchiveAssocOpen	Windows の既定のアプリを開く…
+Settings_ArchiveAssocChecking	圧縮ファイルの登録状態を確認中…
+Settings_ArchiveAssocOn	圧縮ファイルを開くアプリとして登録済みです。
+Settings_ArchiveAssocOff	圧縮ファイルを開くアプリとして未登録です。
+Settings_ArchiveAssocOpenFailed	登録は完了しましたが、既定のアプリを開けませんでした。Windows の設定から手動で開いてください。
+Settings_ShortcutsNone	（未設定）
+Settings_OnboardingTitle	紹介
+Settings_OnboardingReplay	紹介をもう一度見る
+Onboarding_WelcomeTitle	OrielFolder
+Onboarding_WelcomeSubtitle	ファイルエクスプローラーを、再構築する。
+Onboarding_MillerTitle	ミラーカラム
+Onboarding_MillerBody	階段状に並ぶ列表示でフォルダーをたどれます。\n→ で次の階層へ進み、← で戻ります。
+Onboarding_ThisPC	PC
+Onboarding_Projects	プロジェクト
+Onboarding_Notes	メモ
+Onboarding_Readme	README.md
+Onboarding_MainSource	window.rs
+Onboarding_AppSource	main.rs
+Onboarding_Assets	assets
+Onboarding_TabsTitle	タブ & 切り離し
+Onboarding_TabsBody	複数のフォルダをタブで開き、\nタブを外にドラッグして別ウィンドウへ分離。
+Onboarding_ShelfTitle	シェルフと分割表示
+Onboarding_ShelfBody	ファイルをシェルフ（右端）に一時保管し、\n分割表示で 1 つのウィンドウ内のフォルダー間を移動できます。
+Onboarding_Source	コピー元
+Onboarding_Destination	コピー先
+Onboarding_ThemeTitle	テーマを選択
+Onboarding_ThemeBody	設定からいつでも変更できます。
+Onboarding_ShortcutsTitle	便利なショートカット
+Onboarding_LegacyImport	旧バージョンから設定をインポート…
+Onboarding_LegacyHint	先に旧バージョンで「設定 → 設定をエクスポート」からファイルを書き出してください。
+Onboarding_Done	使い始める
+Onboarding_Next	次へ
+Onboarding_ThemeHint	システムは Windows の設定に従います。
+Onboarding_PageDot	ページ {0}: {1}
+Onboarding_DefaultFMNote	フォルダー、圧縮ファイル、「開く」と「保存」のダイアログに OrielFolder を使います。初期設定の完了時に適用され、Windows の「既定のアプリ」が開きます。圧縮ファイルに OrielFolder を選んでください。
+Onboarding_BackForward	戻る / 進む
+
+# M9.12 navigation; non-en/zh-Hans temporarily use English.
+Nav_PopupEmpty	フォルダーがありません
+Nav_TerminalNeedsFolder	ターミナルを起動するにはファイル システムのフォルダーを開いてください。
+Nav_NotCached	このフォルダーはオフライン移動用にキャッシュされていません。
+Settings_AnimationsDesc	Miller 列のスライドインとスクロール、通知、シェルフ、ホームのカードの影、ボタンのホバー時のフェード、設定と初期ガイドの切り替え効果です。この設定または Windows のアニメーション効果をオフにすると、すぐに切り替わります。
+Settings_Title	設定
+Settings_NavGroupSettings	設定
+Settings_NavGeneral	一般
+Settings_NavRecommended	おすすめ設定
+Settings_RecommendedIntro	他の設定ページと同じスイッチです。いつでもオフにできます。
+Settings_RecommendedShelfName	一時置き場
+Settings_RecommendedTrayName	バックグラウンドで実行
+Settings_RecommendedPreview	次回の起動時から、選んだファイルを横にプレビューします。
+Settings_RecommendedLayout	ウィンドウ内のペインの並べ方を選びます。
+Settings_RecommendedShelf	別々のフォルダーにあるファイルを集めて、まとめてコピーや移動ができます。
+Settings_RecommendedTakeover	フォルダー、圧縮ファイル、「開く」と「保存」のダイアログに OrielFolder を使います。有効にすると Windows の「既定のアプリ」が開くので、圧縮ファイルに OrielFolder を選んでください。
+Settings_RecommendedTray	ウィンドウを閉じても通知領域からアプリを開けます。
+Settings_RecommendedAutostart	Windows にサインインするとアプリが起動します。
+Settings_RecommendedQuickLook	ファイルを選んでスペースキーを押すとプレビューできます。
+Settings_RecommendedIndex	ファイル名を記憶して次回の検索を速くします。
+Settings_RecommendedTags	フォルダーを色分けして見つけやすくします。
+Settings_NavAppearance	外観
+Settings_NavBrowsing	ブラウズ
+Settings_NavTools	ツール
+Settings_NavShortcuts	ショートカット
+Settings_NavAbout	情報
+Settings_SidebarHome	ホーム
+Settings_SidebarFavorites	お気に入り
+Settings_SidebarCloud	クラウド
+Settings_SidebarNetwork	ネットワーク
+Settings_SidebarRecycleBin	ごみ箱
+Settings_SidebarFavoritesTree	お気に入りツリー表示
+Settings_GalleryLight	ライト
+Settings_GalleryDark	ダーク
+Settings_GalleryNord	Nord
+Settings_GalleryOrange	オレンジ
+Settings_AutoFit	列幅の自動調整
+Settings_AlignmentContent	内容の列を左に揃える
+Settings_Layout	ペインの配置
+Settings_StartupHome	ホーム
+Settings_StartupRestore	前回のセッションを復元
+Settings_StartupPath	カスタムパス
+Settings_StartupView	表示
+Settings_DefaultPreview	プレビュー ウィンドウ
+Settings_Autostart	スタートアップ時に起動
+Settings_Backup	設定バックアップ
+Settings_BackupExport	設定を書き出す…
+Settings_BackupImport	設定を読み込む…
+Backup_ConfirmTitle	設定を読み込む
+Backup_ConfirmCancel	キャンセル
+Settings_ZipEncoding	従来の ZIP ファイル名の文字コード
+Settings_ZipKorean	韓国語（CP949）
+Settings_ZipSimplified	簡体字中国語（GBK）
+Settings_ZipTraditional	繁体字中国語（Big5）
+Settings_QuickLook	クイックルック
+Settings_Shelf	ファイル シェルフ
+Settings_RemoveFolder	削除
+Settings_Theme	テーマ
+Settings_ThemeNord	Nord
+Settings_ThemeOneDark	One Dark
+Settings_ThemeMonokai	Monokai
+Settings_AccentReset	リセット
+Settings_Density	ファイル間隔
+Settings_ListColumnWidth	リストビュー項目の幅
+Settings_IconPack	アイコンパック
+Settings_IconPackSystem	システム
+Settings_Animations	アニメーション
+Settings_KeysNavigation	ナビゲーション
+Settings_KeysEdit	編集
+Settings_KeysSelection	選択
+Settings_KeysView	表示
+Settings_KeysHelp	ヘルプ
+Settings_KeysSave	保存
+Settings_KeysCancel	キャンセル
+Settings_KeysEditButton	編集
+Settings_KeysReplace	置換
+Settings_ShortcutsSaved	ショートカットを保存しました
+Settings_GitIntegration	Git ステータス統合
+Settings_GitDetected	Git {0} 検出済み
+Settings_FileHash	ファイルハッシュ
+Settings_AdvancedCopyPath	パスをコピー
+Settings_DefaultFMRepair	修復
+Settings_LicensesFonts	フォント
+Uia_Preview	プレビュー
+Uia_GitBar	Git の状態
+Uia_Cut	切り取り
+Text_SystemIcons	システム アイコン
+Settings_NavGroupBrowser	閲覧
+Settings_NavGroupAdvanced	詳細設定
+Settings_NavAdvanced	詳細設定
+Settings_NavOpenSource	オープンソース ライセンス
+Settings_LaterStep	今後の段階で対応予定
+Settings_SidebarHomeDescription	サイドバーにホームを表示します。
+Settings_SidebarFavoritesDescription	サイドバーにお気に入りを表示します。
+Settings_SidebarDrives	ローカル ドライブ
+Settings_SidebarDrivesDescription	サイドバーにローカル ドライブを表示します。
+Settings_SidebarCloudDescription	サイドバーにクラウド ドライブを表示します。
+Settings_SidebarNetworkDescription	サイドバーにネットワークの場所を表示します。
+Settings_SidebarRecycleBinDescription	サイドバーにごみ箱を表示します。
+Settings_SidebarFavoritesTreeDescription	お気に入りを展開可能なフォルダー ツリーとして表示します。
+Settings_GalleryTitle	コントロール ギャラリー
+Settings_GalleryToggle	トグル スイッチ
+Settings_GalleryDisabledToggle	無効なトグル スイッチ
+Settings_GalleryCombo	コンボ ボックス
+Settings_GallerySlider	スライダー
+Settings_GalleryRadio	テーマ カード
+Settings_GalleryButton	ボタン
+Settings_GalleryAccentButton	アクセント ボタン
+Settings_GalleryDangerButton	危険な操作のボタン
+Settings_GalleryDisabledButton	無効なボタン
+Settings_GalleryTextBox	テキスト ボックス
+Settings_GalleryInfo	情報
+Settings_GalleryWarning	警告
+Settings_GalleryHyperlink	ハイパーリンク
+Settings_GallerySwatch	色見本
+Settings_GalleryTooltip	ツールヒント付きコントロール
+Settings_GalleryInfoDescription	このメッセージはコントロール ギャラリー専用です。
+Settings_GalleryWarningDescription	ギャラリーの値はメモリ内に保持され、保存されません。
+Settings_GalleryTooltipDescription	ポイントすると共通のツールヒントを表示します。このコントロールは設定を変更しません。
+Settings_GalleryText	サンプル テキスト
+Settings_GalleryDracula	Dracula
+Settings_GalleryApple	リンゴ
+Settings_GalleryApricot	アプリコット
+Settings_GalleryBanana	バナナ
+Settings_GalleryBlueberry	ブルーベリー
+Settings_GalleryCherry	サクランボ
+Settings_GalleryCoconut	ココナッツ
+Settings_GalleryGrape	ブドウ
+Settings_GalleryLemon	レモン
+Settings_GalleryMango	マンゴー
+Settings_GalleryPeach	モモ
+Settings_GalleryPear	ナシ
+Settings_Language	言語
+Settings_SystemLanguageNote	システム メニューとダイアログは Windows の言語に従います。
+Language_System	システムの既定
+Language_English	English
+Language_Korean	한국어
+Language_Japanese	日本語
+Language_ChineseSimplified	简体中文
+Language_ChineseTraditional	繁體中文
+Language_German	Deutsch
+Language_Spanish	Español
+Language_French	Français
+Language_Portuguese	Português (Brasil)
+Settings_DefaultView	既定のフォルダー表示
+Settings_DefaultViewNote	ホームからフォルダーを開く際、他の表示が記憶されていない場合に使用します。
+Settings_FollowLastView	前回のフォルダー表示を使用
+Settings_NextColumn	次の列を読み込むときに適用します。手動で調整した列幅は保持します。
+Settings_FolderAlignment	フォルダーを開いた後の配置
+Settings_NextOpen	次にフォルダーを開くときに適用します。
+Settings_AlignmentNone	自動で移動しない
+Settings_AlignmentParent	親フォルダーの列を左端に配置
+Settings_LayoutClassic	クラシック
+Settings_LayoutTiled	タイル
+Settings_LayoutFloating	フローティング
+Settings_LiveAllWindows	すべてのメイン ウィンドウにすぐに適用します。
+Settings_Live	すぐに適用します。
+Settings_Restart	次回の起動時に適用します。
+Settings_LeftStartup	メインウィンドウの終了と起動
+Settings_ClearTabsHome	タブを閉じてホームを開く
+Settings_KeepTabsHome	タブを保持してホームを開く
+Settings_RightStartup	分割表示 · 右側の開始場所
+Settings_StartupPathLabel	パス
+Settings_StartupPathNote	カスタム パスの場合のみ使用します。フォルダーを利用できない場合はホームを開きます。
+Settings_PickStartupFolder	…
+Settings_InvalidStartupPath	このパスは保存されませんでした。アドレスからユーザー名とパスワードを削除してください。
+Settings_PreviewZoom	プレビュー拡大縮小の修飾キー
+Settings_ModifierCtrl	Ctrl
+Settings_ModifierAlt	Alt
+Settings_ModifierShift	Shift
+Settings_ShelfSave	シェルフの項目を保存
+Settings_NextExit	次回の終了時に項目を保存し、次回の起動時に復元します。
+Settings_SkipOfficeTemporary	コピー時に Office 一時ファイルを除外
+Settings_NextCopy	次のコピー操作に適用します。
+Settings_AutostartDescription	Windows へのサインイン時に {0} を起動します。
+Settings_AutostartReading	スタートアップの状態を読み取り中…
+Settings_AutostartWorking	スタートアップの登録を更新中…
+Settings_AutostartOn	Windows サインイン時の起動は有効です。
+Settings_AutostartOff	Windows サインイン時の起動は無効です。
+Settings_AutostartUser	ユーザーにより無効にされています。タスク マネージャーの「スタートアップ アプリ」で有効にしてください。
+Settings_AutostartPolicyOff	ポリシーにより無効になっているため、このコントロールでは変更できません。
+Settings_AutostartPolicyOn	ポリシーにより有効になっているため、このコントロールでは変更できません。
+Settings_AutostartUnavailable	スタートアップの登録を利用できません。
+Settings_AutostartFailed	スタートアップの登録を変更できませんでした。現在の状態を表示しています。
+Settings_NextCloseStart	メイン ウィンドウを閉じるときと起動するときに適用します。
+Settings_BackupLater	持ち運び可能な設定と名前付きワークスペースです。インポートしたワークスペースは統合します。
+Backup_Ready	設定ファイルをエクスポートまたはインポートできます。
+Backup_Working	処理中…
+Backup_Exported	{0} にエクスポートしました
+Backup_Imported	{0} 件の設定をインポートしました。安全用コピー：{1}
+Backup_Failed	失敗：{0}
+Backup_TooLarge	設定ファイルが 8 MiB を超えています。
+Backup_NotJson	このファイルは有効な UTF-8 JSON ではありません。
+Backup_WrongFormat	この設定形式はサポートされていません。
+Backup_WrongVersion	この設定バージョンはサポートされていません。
+Backup_InvalidValue	設定の名前、型、または値が無効です。
+Backup_InvalidWorkspace	保存されたワークスペースまたはタブが無効です。
+Backup_WriteFailed	設定を書き込めませんでした。
+Backup_SafetyFailed	安全用コピーを作成できませんでした。何もインポートしていません。
+Backup_DialogFailed	ファイルまたは確認ダイアログを開けませんでした。
+Backup_JsonFilter	JSON 設定ファイル（*.json）
+Backup_ConfirmHeading	設定のインポート内容を確認
+Backup_ConfirmBody	{0} 件の設定と {1} 個のワークスペースをインポートします。含まれる設定は上書きし、ワークスペースは統合のみ行います。
+Backup_ConfirmImport	インポート
+Backup_Ignored	無視しました（サポート終了）：{0}
+Backup_Adjusted	調整しました：{0}
+Backup_ShowDetails	詳細を表示
+Backup_HideDetails	詳細を非表示
+Settings_Checkboxes	チェック ボックスで選択
+Settings_MillerClick	Miller 列の動作
+Settings_ClickSingle	シングルクリックで展開
+Settings_ClickDouble	ダブルクリックで開く
+Settings_ZipEncodingNote	開いているアーカイブをすぐに再デコードします。UTF-8 のファイル名は変更しません。
+Settings_ZipAutomatic	自動（システムの文字コード）
+Settings_ZipJapanese	日本語（CP932）
+Settings_ZipWestern	西ヨーロッパ言語（CP1252）
+Settings_NextKey	次のキー入力から適用します。
+Settings_ConfirmDelete	削除の確認
+Settings_NextDelete	オフにすると、Delete キーで確認せずにごみ箱に移動します。完全に削除する場合（Shift+Delete）や、ごみ箱に移動できない項目は引き続き確認します。
+Settings_UndoHistory	元に戻す履歴の件数
+Settings_Undo10	10
+Settings_Undo20	20
+Settings_Undo50	50
+Settings_Undo100	100
+Settings_NextContextMenu	次にアプリのコンテキスト メニューを開くときに適用します。
+Settings_AppContextMenus	アプリのコンテキスト メニューを表示
+Settings_AppContextMenusNote	オフにすると OrielFolder 独自の右クリック メニューを非表示にします。
+Settings_Index	永続インデックス
+Settings_IndexEnabled	永続インデックスを有効にする
+Settings_IndexRoots	インデックス対象のフォルダー
+Settings_IndexExcluded	除外するパス
+Settings_IndexPathsNote	フォルダーを変更するとインデックス サービスを再起動します。
+Settings_IndexEnvOverride	この Dev プロセスでは ORIEL_INDEX_ROOTS がこれらのフォルダーより優先されます。
+Settings_AddFolder	フォルダーを追加…
+Settings_IndexRebuild	今すぐ再構築
+Settings_IndexRebuildNote	すべてのルート フォルダーを再スキャンします。
+Settings_IndexIdle	インデックス：待機中
+Settings_IndexBuilding	インデックス：構築中（{0} 項目）
+Settings_IndexReady	インデックス：準備完了（{0} 項目）
+Settings_IndexDisabled	インデックス：無効
+Settings_IndexError	インデックス：エラー
+Settings_PickerFailed	フォルダー選択ダイアログを開けませんでした。
+Settings_AskCopilot	Copilot に質問
+Settings_ProductIcon	アプリのアイコン
+Settings_ProductBlue	OrielFolder · ブルー（既定）
+Settings_ProductClassic	OrielFolder · クラシック
+Settings_ProductIconNote	ウィンドウと通知領域のアイコンはすぐに更新します。タスク バーとスタートにピン留めしたアイコンはショートカットに由来するため、この設定では変更しません。
+Settings_ThemeSolarized	Solarized Light
+Settings_ThemeDracula	Dracula
+Settings_ThemeTokyoNight	Tokyo Night
+Settings_ThemeCatppuccin	Catppuccin
+Settings_ThemeGruvbox	Gruvbox
+Settings_AccentOverrideBadge	カスタム アクセント
+Settings_CustomAccent	カスタム アクセント カラー
+Settings_AccentSV	彩度と明度
+Settings_AccentHue	色相
+Settings_AccentCurrent	現在のテーマのアクセント
+Settings_AccentCustom	カスタム
+Settings_IconFontScale	アイコンとフォントのサイズ
+Settings_IconPackRemix	Remix
+Settings_IconPackPhosphor	Phosphor
+Settings_IconPackTabler	Tabler
+Settings_FolderCustomIcons	カスタム フォルダー アイコン（desktop.ini）
+Settings_FolderTags	フォルダーのカラー タグ
+Settings_TagNamesNote	名前の前後の空白は削除され、最大 40 Unicode 文字に制限されます。空欄の場合は既定の名前を使用します。
+Settings_TagNameFailed	カラー タグの名前を保存できませんでした。
+Settings_TagNameInvalid	カラー タグの名前に制御文字は使用できません。
+Settings_TagsView	分類を表示
+Settings_FontSegoe	Segoe UI Variable
+Settings_FontInter	Inter
+Settings_FontGeist	Geist
+Settings_FontNoto	Noto Sans SC（源ノ角ゴシック）
+Settings_FontPretendard	Pretendard
+Settings_FontArial	Arial
+Settings_FontVerdana	Verdana
+Settings_FontCalibri	Calibri
+Settings_FontCascadia	Cascadia Code
+Settings_FontConsolas	Consolas
+Settings_FontCourier	Courier New
+Settings_FontMalgun	Malgun Gothic
+Settings_FontYaHei	Microsoft YaHei UI
+Settings_FontYuGothic	Yu Gothic UI
+Settings_KeysResetAll	すべてリセット
+Settings_KeysDiscard	破棄
+Settings_KeysConfirm	確認
+Settings_KeysRecord	ショートカットを記録
+Settings_KeysRemove	ショートカットを削除
+Settings_ShortcutsResetOne	このコマンドのショートカットを既定に戻す
+Settings_KeysWaiting	キーを押してください…
+Settings_KeysFixed	変更できません
+Settings_KeysReserved	{0} — システム予約済み
+Settings_KeysStructural	{0} — 変更できません
+Settings_KeysConflict	{0} は「{1}」に割り当てられています
+Settings_KeysResetPrompt	すべてのショートカットを既定に戻しますか？変更は保存時に適用されます。
+Settings_KeysDiscardPrompt	未保存のショートカットの変更を破棄しますか？
+Settings_KeysLeavePrompt	ショートカットに未保存の変更があります。移動する前に保存しますか？
+Settings_KeysSaveFailed	ショートカットを保存できませんでした。編集内容は保持しています。再試行してください。
+Settings_KeysSaving	保存中…
+Settings_AccentRestoreTitle	テーマのアクセントを復元
+Settings_AccentRestoreNote	カスタム アクセントをオフにし、選択した色は保持します。
+Settings_TagsCategoriesTitle	色の分類
+Settings_TagsCategoriesNote	すべての色の分類を新しいタブで開きます。
+Crash_PreviousUncleanLogs	前回のセッションが予期せず終了しました — ログ フォルダーを開く
+Crash_PreviousUncleanDumps	前回のセッションが予期せず終了しました — クラッシュ ダンプ フォルダーを開く
+Settings_DefaultTerminal	既定のターミナル
+Settings_TerminalWT	Windows Terminal
+Settings_TerminalPowerShell	Windows PowerShell
+Settings_TerminalCmd	コマンド プロンプト
+Settings_NextTerminal	次にターミナルを開くときに適用します。
+Settings_GitChecking	Git を確認中…
+Settings_GitNotInstalled	Git が見つかりませんでした。
+Settings_HexPreview	16 進数プレビュー
+Settings_NextPreview	次にプレビューを開くときに適用します。
+Settings_IsolatedThumbs	サムネイルの分離（推奨）
+Settings_IsolatedThumbsHybrid	サムネイルの分離は自動管理されます。
+Settings_AdvancedLogs	ログ
+Settings_AdvancedDumps	クラッシュ ダンプ
+Settings_OpenLogs	ログ フォルダーを開く
+Settings_OpenDumps	クラッシュ ダンプ フォルダーを開く
+Settings_DefaultFMChecking	既定のファイル マネージャーを確認中…
+Settings_DefaultFMOn	OrielFolder は既定のファイル マネージャーです。
+Settings_DefaultFMOff	OrielFolder は既定のファイル マネージャーではありません。
+Settings_DefaultFMRepairNote	不足している登録を追加するか、残っている空の登録を削除します。
+Settings_DefaultFMRegPanel	レジストリ ファイルのエクスポート
+Settings_DefaultFMRegNote	.reg ファイルをエクスポートし、フォルダーの関連付けを手動で設定または復元します。
+Settings_DefaultFMExportSet	既定に設定する .reg をエクスポート…
+Settings_DefaultFMExportRestoreReg	復元用 .reg をエクスポート…
+Settings_AdvancedData	アプリのデータ
+Settings_OpenData	データ フォルダーを開く
+Settings_AdvancedDataNote	設定とキャッシュのファイルを新しいタブで開きます。
+Settings_AdvancedPathCopied	パスをコピーしました。
+Settings_AdvancedActionFailed	操作を完了できませんでした。詳細はログを確認してください。
+Settings_DefaultFMExported	レジストリ ファイルをエクスポートしました。
+Settings_DefaultFMRegFilter	レジストリ ファイル（*.reg）
+Settings_AboutVersion	バージョン {0}
+Settings_VersionCopied	バージョン情報をコピーしました。
+Settings_OnboardingDisabled	初期ガイドを今後表示しない
+Settings_OnboardingDisabledNote	紹介も完了済みにします。
+Settings_LicensesLoading	ライセンスを読み込み中…
+Settings_LicensesFailed	ライセンス ファイルを読み込めません。ライセンス フォルダーを開いてインストール内容を確認してください。
+Settings_LicensesCrates	Rust クレート（{0}）
+Settings_LicensesNative	ネイティブ コンポーネント
+Settings_LicensesIcons	アイコン パック
+Settings_LicensesData	データ
+Settings_LicenseTextLoading	ライセンス本文を読み込み中…
+Settings_LicenseTextFailed	このライセンス本文を読み取れません。
+Settings_UnknownBuild	不明なビルド
+Settings_VersionInformation	バージョン情報
+Settings_VersionInformationNote	問題を報告する際はこの情報を添えてください。
+Settings_LicensesTitle	ライセンス
+Settings_LicensesNote	このアプリに同梱されているサードパーティのライセンス本文です。
+Settings_AboutDataNote	設定、ログ、キャッシュを格納するフォルダーです。
+Settings_OpenFolder	フォルダーを開く
+Uia_Hidden	非表示
+Uia_CommandBar	コマンド バー
+Uia_Address	アドレス
+Uia_BreadcrumbOverflow	その他の親フォルダー
+Uia_StatusBar	ステータス バー
+Uia_NavigationPane	ナビゲーション ウィンドウ
+Uia_Palette	コマンド パレット
+Uia_Page	{0} / {1} ページ
+Uia_ImageDimensions	{0} × {1} ピクセル
+Uia_PreviousPage	前のページ
+Uia_NextPage	次のページ
+Uia_ZoomOut	縮小
+Uia_ZoomIn	拡大
+Uia_FitPage	ページ全体を表示
+Uia_ActualSize	実際のサイズ
+Uia_PageThumbnails	ページのサムネイル
+Uia_Play	再生
+Uia_PlaybackPosition	再生位置
+Uia_Increase	{0}を増やす
+Uia_Decrease	{0}を減らす
+Uia_GitClean	変更なし
+Uia_GitIgnored	無視
+Uia_GitRenamed	名前変更済み
+Uia_GitAdded	追加済み
+Uia_GitConflicted	競合
+Uia_PreviousItem	前の項目
+Uia_NextItem	次の項目
+Uia_EmptyCell	空
+Settings_UpdateTitle	アップデート
+Settings_UpdateAutoCheck	自動的にアップデートを確認する
+Settings_UpdateAutoCheckNote	1時間ごとに update.json のみを読み込みます。端末やユーザーの識別情報は送信されません。
+Settings_UpdateCheck	アップデートを確認
+Settings_UpdateDownloadInstall	ダウンロードしてインストール
+Settings_UpdateDownload	ダウンロード
+Settings_UpdateCancel	キャンセル
+Settings_UpdateRetry	再試行
+Settings_UpdateOpenFolder	フォルダーを開く
+Settings_UpdateConfirmInstall	インストールして再起動
+Settings_UpdateStatusUnchecked	未確認です。
+Settings_UpdateStatusChecking	アップデートを確認中…
+Settings_UpdateStatusUpToDate	最新バージョン（{0}）です。
+Settings_UpdateStatusAvailable	新しいバージョン {0} が利用可能です。
+Settings_UpdateStatusDownloading	バージョン {0} をダウンロード中… {1}%
+Settings_UpdateStatusVerifying	バージョン {0} を検証中…
+Settings_UpdateStatusDownloaded	バージョン {0} をダウンロードしました。
+Settings_UpdateStatusLaunching	バージョン {0} のインストーラーを起動中…
+Settings_UpdateStatusCheckFailed	確認に失敗しました：{0}
+Settings_UpdateStatusDownloadFailed	ダウンロードに失敗しました：{0}
+Settings_UpdateStatusVerifyFailed	検証に失敗しました：{0}
+Settings_UpdateStatusPendingIncomplete	前回の {0} へのアップデートが完了していません。ログ：{1}
+Settings_UpdateStatusDevUnconfigured	Dev ビルドでは更新元が設定されていません。
+Settings_UpdateConfirmPrompt	{0} を終了してバージョン {1} をインストールし、完了後に自動で再起動します。
+Settings_UpdateErrNetwork	ネットワーク要求に失敗しました。
+Settings_UpdateErrManifest	更新マニフェストが無効です。
+Settings_UpdateErrPolicy	更新 URL は許可されていません。
+Settings_UpdateErrHttp	サーバーが HTTP {0} を返しました。
+Settings_UpdateErrSize	ダウンロードしたファイルサイズが一致しません。
+Settings_UpdateErrHash	SHA-256 チェックサムが一致しません。
+Settings_UpdateErrUnsigned	インストーラーに署名がありません。
+Settings_UpdateErrSigInvalid	インストーラーの署名が無効です。
+Settings_UpdateErrUntrustedSigner	インストーラーの署名者が一致しません。
+Settings_UpdateErrIo	インストーラーの保存または起動に失敗しました。
+Settings_UpdateNotifyTitle	{0} のアップデートがあります
+Settings_UpdateNotifyBody	バージョン {0} が利用可能です。クリックしてバージョン情報を開きます。
+Settings_UpdateCompletedTitle	{0} をアップデートしました
+Settings_UpdateCompletedBody	バージョン {0} にアップデートしました。
+FileDialog_TitleSave	名前を付けて保存
+FileDialog_TitleOpen	開く
+FileDialog_TitlePickFolder	フォルダーの選択
+FileDialog_CurrentFolder	現在のフォルダー
+FileDialog_CurrentFolderTip	OrielFolder で開いているフォルダーに移動
+FileDialog_NoActiveWindow	OrielFolder のウィンドウが開いていません。
+FileDialog_NewFolder	新しいフォルダー
+FileDialog_NewFolderPlaceholder	フォルダー名
+FileDialog_NativeDialog	標準ダイアログ
+FileDialog_NativeDialogTip	Windows のファイルダイアログで続ける
+FileDialog_FileName	ファイル名
+FileDialog_SaveAsType	ファイルの種類
+FileDialog_FileType	ファイルの種類
+FileDialog_Save	保存
+FileDialog_Open	開く
+FileDialog_SelectFolder	フォルダーを選択
+FileDialog_Cancel	キャンセル
+FileDialog_OverwriteTitle	ファイルの上書き
+FileDialog_OverwriteBody	「{0}」は既に存在します。上書きしますか？
+FileDialog_FileNotFound	ファイル「{0}」が見つかりません。
+FileDialog_PathNotFound	パス「{0}」が見つかりません。
+FileDialog_InvalidFileName	有効なファイル名を入力してください。
+Settings_FileDialogTakeoverChecking	「開く」と「保存」のダイアログを確認中…
+Settings_FileDialogTakeoverOn	「開く」と「保存」のダイアログを引き継いでいます。
+Settings_FileDialogTakeoverOff	「開く」と「保存」のダイアログを引き継いでいません。
+Settings_FileDialogTakeoverConflict	別のアプリが「開く」と「保存」のダイアログを管理しています。
+Settings_FileDialogTakeoverOwner	{0} が「開く」と「保存」のダイアログを管理しています。
+Settings_FileDialogTakeoverSwitch	{0} に切り替える
+Settings_FileDialogTakeoverConfirmPrompt	システムの「開く」と「保存」のダイアログは、今後 {0} が {1} に代わって管理します。{1} の設定でいつでも元に戻せます。
+Settings_FileDialogTakeoverConfirm	切り替える
+Settings_FileDialogTakeoverFailed	ファイルダイアログの設定を変更できませんでした。
+ArchivePasswordExtract	暗号化されたアーカイブです。パスワードを入力すると展開を開始します。
+ArchivePasswordName	アーカイブのパスワード
+ArchivePasswordAction	展開
+ArchivePasswordChecking	確認中…
+ArchivePasswordWrong	パスワードが違います。もう一度お試しください。

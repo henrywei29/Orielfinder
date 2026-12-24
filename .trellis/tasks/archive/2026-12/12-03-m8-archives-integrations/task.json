@@ -1,0 +1,130 @@
+{
+  "id": "m8-archives-integrations",
+  "name": "m8-archives-integrations",
+  "title": "M8 压缩包与外部集成",
+  "description": "Rewrite M8 per docs/development-plan.md: virtual-location routing, ZIP browse / read / write (own code + miniz_oxide), compress / extract (non-ZIP via OtterZip native engine), ZIP name encoding, archive entries out (copy / drag / open / preview), FTP / FTPS / SFTP, network / UNC / WSL, cloud badges, Git status, Listary endpoint + plugin, default file manager (Dev disabled). Budgets and steps in prd.md.",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P0",
+  "creator": "developer",
+  "assignee": "developer",
+  "createdAt": "2026-12-03",
+  "completedAt": "2026-12-05",
+  "branch": "rewrite/v2",
+  "base_branch": "rewrite/v2",
+  "worktree_path": null,
+  "commit": "1fc6bab",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "docs/development-plan.md",
+    "docs/spec/07-archives.md",
+    "docs/spec/10-integrations.md",
+    "docs/spec/90-checklist.md",
+    "docs/spec/91-known-issues.md"
+  ],
+  "notes": "M8.1 (b776efe), M8.2 (82b13ae), M8.3 (1d8dc15), M8.4 (8781af8), M8.8 cloud drives + sync badges committed (5d49dbb, manual check passed; 55 files; check.ps1 1114 passed 0 warnings; Dev build 5,381,632 B; PE imports unchanged; cold start 127 ms vs base 135-142; PR-M8-4/5; Syncing/PendingUpload -> 未来方向). M8.5-M8.7 committed together as a9aea12 (user, 2026-12-04; 91 files). Overnight run details (patches in D:\\codex\\m8-night): M8.5 remote core done 2026-12-04 02:16 (Codex Work, 3 rounds; check.ps1 exit 0, 1150 passed 0 warnings; exe 8,413,184 B, first frame 168-174 vs 150 ms -> night-decisions Q1; PR-M8-6/7). M8.6 remote file ops done 2026-12-04 05:30 by the watchdog session (Codex Work, 3 rounds + diag; check.ps1 exit 0, 1177 passed 0 warnings; exe 8,579,584 B; FTPS data-channel close fixed; PR-M8-8/9). M8.7 network/UNC/WSL done 2026-12-04 10:10 (Codex Work R1+R2/R2b, desktop acceptance by watchdog, user live decision on exit: UI/state/instance released <=200 ms via exit_released, WNet rundown in background; user manual check -> R3 SMB server-root bookmark fix; check.ps1 exit 0, 1208 passed 0 warnings; exe 8,736,256 B; first frame 155 vs 132.6 ms <=200 budget (Q1 = C); PR-M8-10/11). M8.6 manual check OK (drag-out stays 未来方向, FTPS cancel = PR-M8-8). M8.9 Git status committed a78c14f 2026-12-04, manual check passed (step session m8-9-git, hub-supervised; Codex Work R1 + R2: Miller Git loop on an invalid .git, linked-worktree detection; check.ps1 exit 0, 1234 passed 0 warnings; exe 8,895,488 B; close with git status running 151-165 ms to exit_released; warm badges <= 247 ms; first frame 128 vs 127 ms; PR-M8-12/13; patch D:\\codex\\m8-night\\m8.9.patch; manual D:\\codex\\m8-manual9). M8.10 Listary/default FM committed 1fc6bab 2026-12-04, manual check passed (Antigravity Codex Work R1-R3; closeout by the Claude watchdog after Antigravity's quota: smoke-script fix, smoke 4 + perf, manual package; check.ps1 exit 0, 1254 passed 0 warnings; exe 8,899,584 B; Listary max 703 us; first frame 143.2 vs 162.6 ms; FolderContextLauncher -> 未来方向; no new PR-M8; patch D:\\codex\\m8-night\\m8.10.patch; manual D:\\codex\\m8-manual10 + plugin D:\\codex\\m8-listary). M8.11 acceptance closeout authorised by the user on 2026-12-05; other manual items confirmed OK. First launch after boot remains unmeasured. PR-M8-14/15 and quantitative measurement gaps retained. Full documents remain under D:\\codex; Git stores only this task status and report references.",
+  "meta": {
+    "m89_round2": {
+      "status": "Four requested desktop-smoke fixes implemented and checked, uncommitted; final optimized Dev build exit 0; R2 desktop recheck pending",
+      "base": "a9aea12 on rewrite/v2",
+      "notes": "build/m89-tmp/m8.9-codex-notes.md, Round 2; original 16369 report bytes preserved",
+      "files": "build/m89-tmp/r2-files-changed.txt: five code/test files",
+      "tests": "26 suites, 639 passed, 0 failed, 3 existing ignored, 2 explicit existing sandbox exclusions; Git service 18/18 and Git UI 8/8 pass; existing internal cloud/remote skips remain documented",
+      "regression": "Miller-style broken-marker fixture: red 58 Git spawns, green 2 across 15 cycles / at least 3 s; real linked-worktree absolute/relative gitdir and commondir; failure cooldown/expiry/invalidation; actual toast and badge Dev event fields",
+      "checks": "fmt, workspace/all-target Clippy -D warnings, touched-crate tests, app release-feature check and tools/build-dev.ps1 exit 0, zero Rust warnings; Dev EXE 8895488 bytes; PE import set identical to Round 1 (27 static DLLs, no added/removed static functions)",
+      "handoff": "No GUI launch, D:/codex writes or Git mutation; all task build/test commands finished; protected thumbs preserved; build/m89-target retained; Trellis metadata/journal synchronized manually because Python launch was denied earlier",
+      "desktop_evidence": "Round 2 brief supplies R1 check.ps1 1226 passed/0 failed/15 ignored, successful views/toggle/watcher/exit smoke; no new GUI or badge-latency measurement by Codex"
+    },
+    "m89_round1": {
+      "status": "All eight deliverables implemented and checked, uncommitted; final optimized Dev build exit 0; desktop acceptance pending",
+      "base": "a9aea12 on rewrite/v2",
+      "notes": "build/m89-tmp/m8.9-codex-notes.md",
+      "files": "build/m89-tmp/files-changed.txt",
+      "tests": "build/m89-tmp/test-results.json: 26 suites, 631 passed, 0 failed, 3 existing ignored, 2 explicit sandbox exclusions; existing cloud HKCU/12 remote-server internal skips documented; 13 Git service and 5 Git UI tests pass",
+      "checks": "fmt, workspace/all-target Clippy -D warnings, release-feature check and tools/build-dev.ps1: exit 0, zero warnings; final Dev EXE 8886272 bytes; 27 static DLLs, no added static DLL/Git API imports against available older Dev reference",
+      "exit": "Detached workers never joined; creation-time kill-on-close Job assignment; timeout/shutdown TerminateProcess and parent-without-cleanup Job backstop tested; actual GUI exit_released remains desktop pending",
+      "handoff": "No GUI smoke or Git mutation; protected thumbs unchanged; build/m89-target retained for Hub; Python denied, metadata synchronized manually"
+    },
+    "m87_round3": {
+      "status": "SMB bookmark registration fixed and checked, uncommitted; R1/R2b accepted and preserved",
+      "cause": "UNC validation required a share separator and rejected bare server roots already supported by M8.7",
+      "notes": "build/m87-tmp/m8.7-r3-notes.md",
+      "files": "build/m87-tmp/r3-files-changed.json",
+      "checks": "fmt, workspace/all-target Clippy -D warnings, release-feature check, tools/build-dev.ps1: exit 0, zero warnings; core/UI/app tests 620 passed, 0 failed, 2 existing ignored; private-HKCU fixture attempted and denied 0x80070005, explicitly excluded",
+      "dev_exe_bytes": 8736256,
+      "hook_evidence": "build/m87-tmp/r3-optimized-20261204-111036-49244/summary.json",
+      "behavior": "Original Folder/Home register hooks produce network_bookmark ok and one SMB/445 bookmark; uppercase re-registration after process restart preserves one record and ID; busy same-UI-turn Submit regression and Home-to-Miller pass",
+      "handoff": "build/m87-target retained for Hub checks/manual confirmation; no Git mutation or protected thumbs edit; stop at M8.7"
+    },
+    "m87_round2": {
+      "status": "implemented and checked, uncommitted; acceptance partial: normal desktop and early-startup close edge pending",
+      "decision": "build/m87-codex-brief-r2b.md: WNet in-process, release existing instance/state/windows before native rundown",
+      "notes": "build/m87-tmp/m8.7-r2-notes.md",
+      "files": "build/m87-tmp/r2-files-changed.json",
+      "checks": "fmt, workspace/all-target Clippy -D warnings, release-feature check and tools/build-dev.ps1 exit 0; zero Rust warnings; touched tests 741 passed, 0 failed, 3 existing ignored, 3 explicit sandbox exclusions",
+      "dev_exe_bytes": 8734720,
+      "event": "exit_released",
+      "measurements": "25 optimized ready-window close/relaunch pairs; max release 53.693 ms; all exit 0; no IPC forwarding or state/sharing errors; 15 WNet cases relaunched while old process handle still unsignaled",
+      "open_points": "Normal desktop R2b acceptance and 3 excluded Win32 tests; immediate software-first-frame close 199.484-242.871 ms (existing graphics/OLE interval) remains open",
+      "cleanup": "6 r2 probe EXE/PDB files removed; build/m87-target retained for Hub checks"
+    },
+    "m87_round1": {
+      "status": "implemented, uncommitted; desktop acceptance pending",
+      "notes": "build/m87-tmp/m8.7-notes.md",
+      "files": "build/m87-tmp/files-changed.json",
+      "checks": "fmt and workspace/all-target Clippy pass, zero warnings; touched crate tests 630 passed, 0 failed, 3 existing ignored with 2 explicitly excluded Win32-5-blocked tests; final tools/build-dev.ps1 exit 0, Dev EXE 8731648 B; 27 static imports unchanged, added netapi32 delay import",
+      "desktop_pending": "private HKCU and localhost/127.0.0.1 tests; dialog/sidebar/Home/shortcut smoke; dead-UNC frame p99 and hung native enumeration exit; paired startup and 5-run local nav; full check.ps1 by hub"
+    },
+    "m811_acceptance": {
+      "status": "user_accepted_with_known_issues_and_deferred_measurements",
+      "accepted_on": "2026-12-05",
+      "accepted_code_commit": "1fc6bab",
+      "baseline_code_commit": "e201614",
+      "manual_confirmation": "用户确认除开机首次启动外其余人工项目均OK，并要求删除缓存、提交验收。",
+      "document_policy": "用户明确选择文档仅留在D:\\codex；Git仅提交任务状态、验收结论和报告引用。",
+      "reports": {
+        "notes": "D:\\codex\\m8-acc\\m8.11-notes.md",
+        "checklist": "D:\\codex\\m8-acc\\m8-checklist.md",
+        "measurements": "D:\\codex\\m8-acc\\acceptance-summary.json",
+        "verification": "D:\\codex\\m8-acc\\verification-final.json",
+        "cleanup": "D:\\codex\\m8-acc\\cleanup-approved-result.json",
+        "evidence_map": "D:\\codex\\m8-acc\\evidence-map.json",
+        "manual_steps": "D:\\codex\\m8-manual811\\手动检查步骤.md",
+        "handoff": "D:\\codex\\m8-acc\\Trellis同步记录.md"
+      },
+      "verified_results": {
+        "workspace_checks": "Claude两次check均79组、1254通过、0失败、15忽略、0警告；本次核实原日志。",
+        "paired_startup": "base/head各60次；head首屏中位130.54ms、键盘176.44ms、WS29.76MiB，退出码均0。",
+        "busy_exit": "9场景各5次，均退出0；非WNet最大112.2ms，网络释放符合既定200ms口径。",
+        "archives": "10k压缩/解压中位2.028/13.098s；ZIP10k/100k绘制保守上界最大25.231/114.922ms。",
+        "remote": "修正辅助脚本后四协议各5次均1000项无错误，列表就绪最大104.2ms；1GiB FTP/SFTP测试通过。",
+        "cross_feature": "全新隔离目录复验，两个窗口、复制内容正确、解压成功、Git/云状态正常，错误0、退出0。"
+      },
+      "retained_issues": [
+        "PR-M8-14：普通5k暖导航p95=18.910/17.652ms超过16ms；不以窄对照达标覆盖原失败。",
+        "PR-M8-15：Listary优化构建13次回复max1178us超过1000us，median100us。",
+        "已有PR-M8-1至PR-M8-13及07#25文档旧名问题按原记录保留；本次未修改产品代码。"
+      ],
+      "unverified_measurements": [
+        "开机后首次启动≤1秒未实测；-Boot是demo.cmd参数，不是单独文件，不能写成已通过。",
+        "缓存ZIP内导航已测列表就绪，但严格16ms呈现完成目标未取得有效证据。",
+        "UNC错误展示2002.906ms、UI回复最大10.09ms有效；精确帧p99未取得有效证据。"
+      ],
+      "cleanup": {
+        "approved_on": "2026-12-05",
+        "reviewed_targets": 511,
+        "removed_targets": 511,
+        "remaining_targets": 0,
+        "approved_logical_bytes": 20634919317,
+        "preserved": "手动包app/work/session-data/session-profile及验收报告、日志、截图和证据均保留。"
+      },
+      "product_code_changed": false,
+      "documentation_installer_executed": false
+    }
+  }
+}

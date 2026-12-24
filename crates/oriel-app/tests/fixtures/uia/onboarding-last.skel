@@ -1,0 +1,5 @@
+Window "Introduction"
+  Pane "Handy Shortcuts"
+  List "Introduction" {Selection}
+    ListItem "*Handy Shortcuts*" {SelectionItem,Invoke}
+  Button "*" {Invoke}

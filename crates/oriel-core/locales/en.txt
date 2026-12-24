@@ -1,0 +1,1262 @@
+# Key<TAB>text; empty translations use English.
+AuthMethodLabel	Authentication
+AuthPassword	Password
+BatchRename_Digits	Digits
+BatchRename_Find	Find
+BatchRename_Numbering	Numbering
+BatchRename_Pattern	Pattern
+BatchRename_Prefix	Prefix
+BatchRename_Preview	Preview
+BatchRename_Replace	Replace
+BatchRename_ReplacePlaceholder	Replace with
+BatchRename_Suffix	Suffix
+BatchRename_UseRegex	Use regular expressions
+Cancel	Cancel
+CloudStatus_Local	Available locally
+CloudStatus_Online	Online only
+CloudStorage	Cloud storage
+Cmd_Group_GoToSettings	Go to Settings
+Cmd_StateOff	OFF
+Cmd_StateOn	ON
+ColumnCloudStatus	Status
+CommandPalette_Actions	Actions
+CommandPalette_Placeholder	Type a command or search...
+CommandPalette_Tabs	Tabs
+CompressToZip	Compress to ZIP
+Connect	Connect
+ConnectToServer	Connect to Server
+Copy	Copy
+CopyPath	Copy path
+Cut	Cut
+DateModified	Date modified
+Delete	Delete
+Details	Details
+DevicesAndDrives	Devices and drives
+DisconnectDrive	Disconnect
+DiskCleanup	Disk Cleanup
+DragAddToFavorites	Add to Favorites
+Drive_LocalDisk	Local Disk
+Drive_Network	Network Drive
+DuplicateSuffix	 - Copy
+Eject	Eject
+Error_AccessDenied	Access denied
+Error_Disconnected	Server connection lost
+Error_NetworkPath	Cannot access network path: {0}
+ExtraLargeIcons	Extra large icons
+ExtractHere	Extract here
+Favorites	Favorites
+FileType_File	File
+FileType_Folder	Folder
+FilterAll	All
+FilterError	Errors
+FolderItemCount	{0} items
+FolderItemCount_Few	{0} items
+GitStatus_Untracked	untracked
+Git_Deleted	deleted
+Git_Modified	modified
+GroupBy	Group by
+Group_Empty	Empty (0 B)
+Group_Folders	Folders
+Group_Huge	Huge (> 1 GB)
+Group_Large	Large (< 1 GB)
+Group_LastMonth	Last month
+Group_LastWeek	Last week
+Group_Medium	Medium (< 128 MB)
+Group_Older	A long time ago
+Group_Small	Small (< 1 MB)
+Group_ThisMonth	Earlier this month
+Group_ThisWeek	Earlier this week
+Group_Tiny	Tiny (< 16 KB)
+Group_Today	Today
+Group_Unknown	Unknown
+Group_Yesterday	Yesterday
+Help_AddressBar	Focus address bar
+Help_BackForward	Back / Forward
+Help_CloseTab	Close tab
+Help_ColumnNav	Move between columns
+Help_Edit	Edit
+Help_Help	Help
+Help_Navigation	Navigation
+Help_NewTab	New tab
+Help_NewWindow	New window
+Help_NextTab	Next tab
+Help_PasteShortcut	Paste as shortcut
+Help_PermanentDelete	Permanently delete
+Help_Selection	Selection
+Help_Settings	Settings
+Help_ToggleHidden	Toggle hidden files
+Home	Home
+HomeSearch	Search Home
+Host	Host
+Icons	Icons
+InvertSelection	Invert selection
+KnownFolder_Desktop	Desktop
+KnownFolder_Documents	Documents
+KnownFolder_Downloads	Downloads
+KnownFolder_Music	Music
+KnownFolder_Pictures	Pictures
+KnownFolder_Videos	Videos
+Label_OpenContainingFolder	Open containing folder
+Language_Polish	Polski
+LargeIcons	Large icons
+LogMore	... and {0} more
+LogRedo	Redo
+Log_Clear	Clear
+Log_Empty	No actions yet.
+Log_Yesterday	Yesterday {0}
+Move	Move
+Name	Name
+Network	Network
+NetworkBrowse	Browse Network
+NetworkLocations	Network locations
+New	New
+NewFolder	New folder
+NewTextDocument	Text Document
+None	None
+OK	OK
+Op_ArchiveCorrupted	The archive is damaged
+Op_ArchiveDiskFull	The disk is full
+Op_ArchiveEntryNotFound	That item is not in the archive
+Op_ArchiveMissingVolume	A part of this split archive is missing
+Op_ArchiveNotFound	The archive file was not found
+Op_ArchivePasswordRequired	This archive needs a password
+Op_ArchivePermissionDenied	No permission to write to that folder
+Op_ArchiveTooLarge	Not enough space to extract this archive
+Op_ArchiveUnsafePath	The archive contains an unsafe file path
+Op_ArchiveUnsupported	This archive format is not supported
+Op_ExtractFailed	Could not extract the archive
+Op_PathNotFoundShort	Path not found
+Op_Rename	Rename '{0}' to '{1}'
+Open	Open
+OpenTerminal	Open terminal
+OperationCancelled	Operation cancelled
+Overwrite	Overwrite
+Paste	Paste
+Port	Port
+Preview_Album	Album
+Preview_ArchiveError	Cannot read archive
+Preview_ArchiveFiles	{0} files, {1} folders
+Preview_Artist	Artist
+Preview_BytesShowing	Showing first {0} bytes of {1} bytes
+Preview_CannotReadArchive	Cannot read archive
+Preview_Compressed	Compressed
+Preview_Duration	Duration
+Preview_EmptyFile	[Empty file]
+Preview_ErrorReadingArchive	Error reading archive
+Preview_Git	Git
+Preview_HashCalculating	Calculating...
+Preview_Original	Original
+Preview_Resolution	Resolution
+Preview_Truncated	[Preview truncated...]
+Progress_Pause	Pause
+Properties	Properties
+Protocol	Protocol
+QuickLook_CopyText	Copy text
+QuickLook_Rotate	Rotate
+QuickLook_RotationSaved	Saved
+QuickLook_SaveRotation	Save rotation
+QuickLook_Title	Quick Look
+RecycleBin_Emptied	Recycle Bin emptied
+RecycleBin_Empty	Empty Recycle Bin
+RecycleBin_EmptyState	Recycle Bin is empty
+Refresh	Refresh
+Register	Register
+RemotePath	Remote path
+RemoveConnection	Remove Connection
+Rename	Rename
+Retry	Retry
+RunAsAdmin	Run as administrator
+Save	Save
+Search_NoResults	No results found
+Select	Select
+SelectAll	Select all
+Settings_CopilotMenu	Copilot menu
+Settings_DefaultFMExportRestore	Restore
+Settings_Font	Font
+Settings_RecycleBin	Recycle Bin
+Settings_ShowExtensions	Show file extensions
+Settings_ShowHiddenFiles	Show hidden files
+Settings_ShowThumbnails	Show thumbnails
+Settings_SidebarNav	Sidebar
+Settings_ViewIcon	Icon
+Settings_WindowPosition	Remember window position
+ShelfCopyHere	Copy here
+ShelfGoToSource	Go to source folder
+ShelfMoveHere	Move here
+ShelfPinnedKept	Pinned items kept
+ShelfRemove	Remove
+Shortcut_EqualizeColumns	Equalize columns
+Shortcut_Fullscreen	Fullscreen
+Shortcut_NavigateBack	Back
+Shortcut_NavigateForward	Forward
+Shortcut_NewWindow	New window
+Shortcut_PrevTab	Previous tab
+Shortcut_SaveWorkspace	Save workspace
+Shortcut_Search	Search
+Shortcut_SwitchPane	Next keyboard region
+Shortcut_ToggleExtensions	Toggle file extensions
+Shortcuts_CommandPalette	Command Palette
+Shortcuts_IconPack	Icon Pack
+Shortcuts_Language	Language
+Shortcuts_QuickLook	Quick Look
+Shortcuts_Tab	Tab
+Shortcuts_Theme	Theme
+Shortcuts_Window	Window
+Shortcuts_Workspace	Workspace
+ShowColumns	Show columns
+Size	Size
+SmallIcons	Small icons
+SshKeyBrowse	Browse…
+Tag_Blue	Blue
+Tag_Gray	Gray
+Tag_Green	Green
+Tag_Orange	Orange
+Tag_Purple	Purple
+Tag_Red	Red
+Tag_Yellow	Yellow
+Text_archive_1	File type changed
+Text_archive_2	File was modified
+Text_archive_3	No files selected
+Text_archive_4	No items to compress
+Text_archive_5	Could not read the archive ({0})
+Text_archive_6	Invalid directory entry
+Text_archive_7	Extraction failed ({0})
+Text_archive_8	No items to extract
+Text_chord_1	Invalid key: {0}
+Text_chord_2	Invalid modifier: {0}
+Text_chord_3	Duplicate modifier: {0}
+Text_edit_ops_1	No readable archive entries
+Text_error_1	SFTP transport is not built yet
+Text_error_10	Could not connect to the server. Check the host and port.
+Text_error_11	Could not resolve the server hostname
+Text_error_12	TLS connection failed
+Text_error_13	Server fingerprint changed
+Text_error_14	Connection cancelled
+Text_error_15	Invalid connection details
+Text_error_16	Could not save the connection or credentials
+Text_error_2	Authentication failed. Check your username and password.
+Text_error_3	Choose an SSH key file
+Text_error_4	SSH key file not found
+Text_error_5	SSH key passphrase is missing or incorrect
+Text_error_6	This SSH key type or format is not supported
+Text_error_7	Invalid SSH key file
+Text_error_8	SSH key authentication failed. Check your username and key.
+Text_error_9	Remote folder not found
+Text_model_1	Trust again
+Text_model_10	SSH key
+Text_model_11	Key passphrase (optional)
+Text_model_12	Display name (optional)
+Text_model_13	Save connection
+Text_model_14	Edit connection
+Text_model_2	Previous SHA-256
+Text_model_3	New SHA-256
+Text_model_4	Remove connection “{0}”? Saved credentials will also be removed.
+Text_model_5	Connect to {0}
+Text_model_6	Key passphrase
+Text_model_7	Remember password
+Text_model_8	FTPS explicit
+Text_model_9	FTPS implicit
+Text_naming_1	_marked
+Text_network_1	Network location disconnected
+Text_network_10	Enter a valid UNC path
+Text_network_11	UNC path
+Text_network_12	Network computers / shares
+Text_network_13	Select a network computer; double-click to view its shares. You can also enter a UNC path.
+Text_network_2	Could not disconnect the network location
+Text_network_3	Searching for network computers…
+Text_network_4	Searching for shares…
+Text_network_5	No shares found
+Text_network_6	{0} shares found
+Text_network_7	This network path was not found.
+Text_network_8	No network computers found
+Text_network_9	{0} computers found
+Text_ops_1	Archive entries unavailable
+Text_remote_1	{0} (Remote operation, cannot undo)
+Text_remote_2	Remove connection…
+Text_remote_3	Disconnect
+Text_remote_4	Saving…
+Text_remote_5	Deleting…
+Text_remote_6	Connecting…
+Toast_ArchiveReadOnly	Archive is read-only
+Toast_Connected	Connected to {0}
+Toast_NetworkRootReadOnly	Open a shared folder first — you cannot save here
+Toast_NothingToRedo	Nothing to redo
+Toast_NothingToUndo	Nothing to undo
+Tooltip_Log	Action Log
+Type	Type
+Ui_batch_ops_open_batch_rename_1	Rename remote items one at a time
+Ui_help_new_1	Keyboard shortcuts
+Ui_help_new_2	Press any key or click to close
+Ui_help_new_3	Open file or folder
+Ui_help_new_4	Go to parent folder
+Ui_help_new_5	Go to first / last item
+Ui_help_new_6	Undo / Redo
+Ui_help_new_7	Window & tabs
+Ui_help_new_8	Next / Previous tab
+Ui_ink_ink_exported_1	Exported: {0}
+Ui_ink_ink_group_1	Navigate
+Ui_ink_ink_group_2	Brushes
+Ui_ink_ink_group_3	Shapes
+Ui_ink_ink_group_4	Colour
+Ui_ink_ink_group_5	Width
+Ui_ink_ink_group_6	Opacity
+Ui_ink_ink_group_7	Labels
+Ui_ink_ink_reveal_1	Show in folder
+Ui_menu_cmd_1	Remove from Favorites
+Ui_menu_cmd_10	Select none
+Ui_menu_cmd_11	Undo
+Ui_menu_cmd_12	Connect to server…
+Ui_menu_cmd_13	Browse network…
+Ui_menu_cmd_14	Edit connection…
+Ui_menu_cmd_15	Delete connection…
+Ui_menu_cmd_16	Format…
+Ui_menu_cmd_2	Open in new tab
+Ui_menu_cmd_3	Open with
+Ui_menu_cmd_4	Open in File Explorer
+Ui_menu_cmd_5	Show more options
+Ui_menu_cmd_6	Open in Terminal
+Ui_menu_cmd_7	Extract to folder…
+Ui_menu_cmd_8	Ascending
+Ui_menu_cmd_9	Descending
+Ui_menu_color_labels_1	Colour labels
+Ui_menu_plain_path_copied_1	Path copied
+Ui_menu_shell_action_failed_1	The action failed: {0}
+Ui_menu_shell_menu_busy_1	Cannot open the Windows menu
+Ui_menu_shell_menu_failed_1	The Windows menu failed
+Ui_menu_sub_1	Sort by
+Ui_menu_sub_2	Colour labels
+Ui_menu_terminal_failed_1	Cannot open the terminal ({0})
+Ui_mod_flyout_1	Repository
+Ui_mod_flyout_2	{0} more files
+Ui_mod_flyout_4	\n… +{0} more
+Ui_mod_text_1	Clean
+Ui_mod_text_2	{0} changes
+Ui_mod_text_3	staged additions
+Ui_ocr_ocr_notice_1	No OCR recognition language is installed.
+Ui_ocr_ocr_notice_2	Text recognition for this page could not be completed.
+Ui_ocr_ocr_running_1	Recognizing text…
+Ui_office_office_failure_1	Word is running. Close it and try again.
+Ui_office_office_failure_2	Excel is running. Close it and try again.
+Ui_office_office_failure_3	PowerPoint is running. Close it and try again.
+Ui_office_office_failure_4	Office layout preview is unavailable. Make sure the corresponding Office app is installed, or save a copy as PDF to preview it.
+Ui_office_office_failure_5	This older Office document could not be converted safely. Close the corresponding Office app and try again, or save a copy as DOCX/XLSX/PPTX.
+Ui_office_office_failure_6	This document contains external resources or links that could not be processed safely. Save a copy as PDF to preview it.
+Ui_office_office_failure_7	This document could not be previewed. It may be inaccessible, password protected, or damaged.
+Ui_office_office_progress_1	Copying document…
+Ui_office_office_progress_10	Preparing document: {0}/5 steps complete · {1}
+Ui_office_office_progress_2	Copying document, {0}/{1} bytes
+Ui_office_office_progress_3	Checking document links…
+Ui_office_office_progress_4	Waiting for the previous Office preview to finish…
+Ui_office_office_progress_5	Starting Office…
+Ui_office_office_progress_6	Opening document in Office…
+Ui_office_office_progress_7	Document opened. Generating PDF…
+Ui_office_office_progress_8	Generating PDF, {0} bytes written
+Ui_office_office_progress_9	Preview file is ready. Displaying pages…
+Ui_ops_batch_case_1	Match case
+Ui_ops_batch_checking_1	Checking the folder…
+Ui_ops_batch_conflict_1	Some names are duplicates or invalid
+Ui_ops_batch_duplicate_1	Duplicate of another new name
+Ui_ops_batch_exists_1	An item with this name exists
+Ui_ops_batch_fields_1	Start
+Ui_ops_batch_fields_2	Step
+Ui_ops_batch_hints_1	Works on the full name with extension; regex replacements may use $1, ${name}
+Ui_ops_batch_hints_2	Files: prefix + name + suffix + extension; folders: prefix + name + suffix
+Ui_ops_batch_hints_3	{name} original name (no extension)  {n} number  {ext} extension
+Ui_ops_batch_invalid_pattern_1	The regular expression is invalid
+Ui_ops_batch_mixed_parents_1	Only items of one folder can be renamed together
+Ui_ops_batch_nothing_1	No names change
+Ui_ops_batch_ready_1	{0} items will be renamed
+Ui_ops_batch_tabs_1	Find & replace
+Ui_ops_batch_tabs_2	Prefix & suffix
+Ui_ops_cancel_all_1	Cancel all
+Ui_ops_cancelling_1	Cancelling…
+Ui_ops_clipboard_done_1	Copied: {0}
+Ui_ops_clipboard_done_2	Copied {0} items
+Ui_ops_clipboard_done_3	Cut: {0}
+Ui_ops_clipboard_done_4	Cut {0} items
+Ui_ops_clipboard_failed_1	Clipboard operation failed
+Ui_ops_columns_autofit_1	Columns auto-fitted
+Ui_ops_columns_equalized_1	Columns equalized
+Ui_ops_conflict_apply_all_1	Do this for all conflicts
+Ui_ops_conflict_counter_1	Conflict {0} of {1}
+Ui_ops_conflict_existing_1	Existing
+Ui_ops_conflict_message_1	An item with the same name already exists in this location:
+Ui_ops_conflict_options_1	Merge
+Ui_ops_conflict_options_2	Combine both folders; files with the same name are asked one by one
+Ui_ops_conflict_options_3	Replace the existing item (it goes to the Recycle Bin)
+Ui_ops_conflict_options_4	Keep both
+Ui_ops_conflict_options_5	The new item gets a numbered name
+Ui_ops_conflict_options_6	Skip
+Ui_ops_conflict_options_7	Leave this item unchanged
+Ui_ops_conflict_permanent_1	Note: this location has no Recycle Bin; a replaced item is deleted permanently.
+Ui_ops_conflict_source_1	Source
+Ui_ops_conflict_title_1	An item with this name already exists
+Ui_ops_delete_confirm_1	This action cannot be undone.
+Ui_ops_delete_confirm_2	'{0}'
+Ui_ops_delete_confirm_3	these {0} items
+Ui_ops_delete_confirm_4	Permanently delete {0}?
+Ui_ops_delete_confirm_5	Move {0} to the Recycle Bin?
+Ui_ops_delete_confirm_6	Can’t move {0} to the Recycle Bin. Delete permanently?
+Ui_ops_describe_1	Compress to
+Ui_ops_describe_2	Extract
+Ui_ops_drop_copy_1	Copy to %1
+Ui_ops_drop_into_selected_1	Can't put the items into one of the selected items
+Ui_ops_drop_invalid_1	Can't drop here
+Ui_ops_drop_link_1	Create link in %1
+Ui_ops_drop_move_1	Move to %1
+Ui_ops_op_description_1	Duplicate
+Ui_ops_op_description_2	Create shortcut
+Ui_ops_op_description_3	Batch rename
+Ui_ops_op_description_4	{0} "{1}"
+Ui_ops_op_description_5	{0} {1} items
+Ui_ops_op_texts_1	Some items were not completed
+Ui_ops_op_texts_2	Cannot copy a folder into itself
+Ui_ops_op_texts_3	The item changed since; not undone
+Ui_ops_op_texts_4	The folder is not empty; not undone
+Ui_ops_panel_resume_1	Resume
+Ui_ops_panel_title_1	File operations
+Ui_ops_paste_failed_1	Paste failed
+Ui_ops_path_copied_1	Path copied to clipboard
+Ui_ops_redoing_1	Redoing: {0}
+Ui_ops_remaining_1	{0} s remaining
+Ui_ops_remaining_2	{0} min remaining
+Ui_ops_remaining_3	{0} h remaining
+Ui_ops_shortcut_suffix_1	 - Shortcut
+Ui_ops_toast_completed_1	Completed: {0} — Press Ctrl+Z to undo
+Ui_ops_toast_completed_2	Completed: {0}
+Ui_ops_toast_failed_1	{0} failed\n{1}
+Ui_ops_toast_partial_1	{0}: some items were not completed\n{1}
+Ui_ops_toast_redone_1	Redone: {0}
+Ui_ops_toast_undone_1	Undone: {0}
+Ui_ops_undoing_1	Undoing: {0}
+Ui_ops_waiting_answer_1	Waiting for a conflict answer…
+Ui_paint_tooltip_label_1	Split view
+Ui_palette_palette_category_1	View
+Ui_palette_palette_category_2	Shelf
+Ui_palette_palette_not_available_1	Not available in this context
+Ui_preview_preview_archive_encrypted_1	This archive is encrypted. Open it and enter the password first.
+Ui_preview_preview_empty_1	Select a file to preview
+Ui_preview_preview_font_fallback_1	This font file could not be loaded; samples use the system font.
+Ui_preview_preview_media_loading_1	Opening media…
+Ui_preview_preview_rows_1	Created
+Ui_preview_preview_rows_2	Modified
+Ui_preview_preview_rows_3	Bitrate
+Ui_preview_preview_rows_4	Last commit
+Ui_preview_preview_toggle_1	Preview pane
+Ui_preview_preview_zoom_fit_1	Fit
+Ui_preview_quick_look_tips_1	Open
+Ui_preview_quick_look_tips_2	Open in new tab
+Ui_preview_quick_look_toasts_1	Rotation saved
+Ui_preview_quick_look_toasts_2	Could not save the rotation
+Ui_preview_quick_look_toasts_3	Text copied
+Ui_preview_quick_look_toasts_4	Copy failed
+Ui_search_search_corpus_cap_1	 · Corpus cap reached: 1000000 entries
+Ui_search_search_limited_1	Search complete: Found {0} (limit: 10000 shown)
+Ui_search_search_placeholder_1	Search unavailable on this page
+Ui_search_search_placeholder_2	Search (kind: size: ext: date: content:)
+Ui_search_search_status_1	Searching... Found {0} ({1} folders)
+Ui_search_search_status_2	Search complete: Found {0}
+Ui_search_search_title_1	Search results
+Ui_search_search_tooltip_1	Type to search this folder and its subfolders\nEnter / Down: focus results · Ctrl+Enter: first column root\nEsc / empty Enter: cancel and restore\nExample: kind:doc size:>1mb ext:pdf date:thisyear content:budget
+Ui_shortcuts_setting_shortcut_1	on
+Ui_shortcuts_setting_shortcut_2	off
+Ui_strings_archive_entry_error_1	Archive entry not found
+Ui_strings_archive_properties_1	Archive entry properties
+Ui_strings_archive_properties_2	Size (bytes)
+Ui_strings_archive_properties_3	Compressed size (bytes)
+Ui_strings_archive_properties_4	Modified
+Ui_strings_archive_properties_5	Path
+Ui_strings_archive_staging_1	Extracting archive entries…
+Ui_strings_arrangement_tooltip_1	Arrange panes
+Ui_strings_bin_delete_dialog_1	Permanently delete this item?
+Ui_strings_bin_delete_dialog_2	"{0}" will be deleted permanently. This cannot be undone.
+Ui_strings_bin_delete_dialog_3	Permanently delete {0} items?
+Ui_strings_bin_delete_dialog_4	These items will be deleted permanently. This cannot be undone.
+Ui_strings_bin_deleted_1	{0}; {1} could not be deleted: {2}
+Ui_strings_bin_emptied_1	Could not empty the Recycle Bin (error 0x{0})
+Ui_strings_bin_empty_dialog_1	Empty the Recycle Bin?
+Ui_strings_bin_empty_dialog_2	All items in the Recycle Bin will be deleted permanently. This cannot be undone.
+Ui_strings_bin_failed_1	Cannot access the Recycle Bin
+Ui_strings_bin_headers_2	Original location
+Ui_strings_bin_headers_3	Date deleted
+Ui_strings_bin_items_1	{0} of {1} items
+Ui_strings_bin_location_missing_1	Original location not found: {0}
+Ui_strings_bin_menu_1	Delete permanently
+Ui_strings_bin_menu_2	Open original location
+Ui_strings_bin_names_1	, 
+Ui_strings_bin_no_match_1	No matching items
+Ui_strings_bin_properties_failed_1	Cannot show the properties
+Ui_strings_bin_restored_1	{0}; {1} could not be restored: {2}
+Ui_strings_bin_unavailable_1	The Recycle Bin is unavailable
+Ui_strings_close_pane_1	Close pane
+Ui_strings_disk_1	{0} free of {1}
+Ui_strings_drive_kind_1	USB Drive
+Ui_strings_drive_kind_2	CD Drive
+Ui_strings_filter_unavailable_1	The filter bar is not available in Miller columns
+Ui_strings_folder_error_1	Not connected to the server. Connect first.
+Ui_strings_folder_error_10	Connection timed out. Check the server.
+Ui_strings_folder_error_11	TLS connection failed.
+Ui_strings_folder_error_12	The server fingerprint has changed.
+Ui_strings_folder_error_13	Connection failed. Check the server.
+Ui_strings_folder_error_14	The archive is damaged or uses an unsupported format.
+Ui_strings_folder_error_15	This archive is encrypted. Enter the password.
+Ui_strings_folder_error_16	The archive has more items than can be browsed.
+Ui_strings_folder_error_17	The archive is in use.
+Ui_strings_folder_error_18	This location is not available yet.
+Ui_strings_folder_error_19	You don't have permission to access this folder.
+Ui_strings_folder_error_2	SFTP transport is not built yet.
+Ui_strings_folder_error_20	This folder's path is too long.
+Ui_strings_folder_error_21	This folder couldn't be found.
+Ui_strings_folder_error_22	This network path couldn't be found.
+Ui_strings_folder_error_23	The network connection is unavailable.
+Ui_strings_folder_error_24	The server is not responding.
+Ui_strings_folder_error_25	This folder couldn't be loaded.
+Ui_strings_folder_error_3	Authentication failed. Check your credentials.
+Ui_strings_folder_error_4	SSH key file is missing or not specified.
+Ui_strings_folder_error_5	SSH key passphrase is missing or incorrect.
+Ui_strings_folder_error_6	Unsupported SSH key type or format.
+Ui_strings_folder_error_7	The SSH key file is invalid.
+Ui_strings_folder_error_8	SSH key authentication failed. Check the user and key.
+Ui_strings_folder_error_9	Cannot connect. Check the network, host and port.
+Ui_strings_folder_failed_1	Couldn't open folder "{0}": {1}
+Ui_strings_home_sections_1	Favorites
+Home_Recent	Recent
+Home_RemoveRecent	Remove from Recent
+Home_ClearRecent	Clear Recent
+Ui_strings_home_size_1	{0} free of {1}
+Ui_strings_log_failed_1	Could not read the action log
+Ui_strings_menu_1	Density
+Ui_strings_menu_2	Compact
+Ui_strings_menu_3	Comfortable
+Ui_strings_menu_4	Spacious
+Ui_strings_menu_5	Text size
+Ui_strings_menu_6	Smaller
+Ui_strings_menu_7	Larger
+Ui_strings_move_to_recycle_bin_1	Move to Recycle Bin
+Ui_strings_new_tab_1	New tab
+Ui_strings_open_failed_1	Couldn't open "{0}": {1}
+Ui_strings_pane_arrangement_1	Horizontal
+Ui_strings_pane_arrangement_2	Vertical
+Ui_strings_pane_arrangement_3	Grid
+Ui_strings_pane_grip_1	Move pane
+Ui_strings_pane_path_error_1	Folder not found: {0}
+Ui_strings_pane_view_1	Pane view
+Ui_strings_pdf_corrupt_1	This PDF could not be displayed. It may be password protected or corrupt.
+Ui_strings_pdf_drawing_1	Rendering page {0}
+Ui_strings_pdf_loading_1	Reading document…
+Ui_strings_pdf_pages_1	Pages
+Ui_strings_pdf_reloading_1	Reloading…
+Ui_strings_pdf_too_large_1	This document exceeds the 100 MB preview limit.
+Ui_strings_pdf_unavailable_1	The PDF preview component is unavailable.
+Ui_strings_quick_look_csv_footer_1	… {0}+ rows (showing first {1})
+Ui_strings_quick_look_csv_footer_2	{0}+ rows · {1}
+Ui_strings_quick_look_csv_footer_3	{0} rows
+Ui_strings_quick_look_more_items_1	… {0} more items
+Ui_strings_quick_look_title_with_name_1	Quick Look — {0}
+Ui_strings_recent_folders_category_1	Recent folders
+Ui_strings_rename_error_1	Enter a file or folder name
+Ui_strings_rename_error_10	Could not restore the original name. The item is preserved at {0}
+Ui_strings_rename_error_11	Could not rename: error {0}
+Ui_strings_rename_error_2	The name cannot contain any of the following characters: \\ / : * ? " < > |
+Ui_strings_rename_error_3	'{0}' is a reserved device name
+Ui_strings_rename_error_4	The name cannot end with a period
+Ui_strings_rename_error_5	The name is too long
+Ui_strings_rename_error_6	A file or folder with the name '{0}' already exists
+Ui_strings_rename_error_7	Access is denied
+Ui_strings_rename_error_8	The file is in use
+Ui_strings_rename_error_9	The item no longer exists
+Ui_strings_selected_1	{0} selected
+Ui_strings_sidebar_local_disks_1	Local Disks
+Ui_strings_tab_menu_1	Close tab
+Ui_strings_tab_menu_2	Close other tabs
+Ui_strings_tab_menu_3	Close tabs to the right
+Ui_strings_tab_menu_4	Move to new window
+Ui_strings_tab_menu_5	Duplicate tab
+Ui_strings_tray_menu_1	&Show
+Ui_strings_tray_menu_2	E&xit
+Ui_strings_view_button_1	View (Ctrl+1…4 / Ctrl+wheel)
+Ui_strings_view_coming_1	The {0} view is not available yet.
+Ui_strings_view_name_1	Miller columns
+Ui_strings_view_name_2	Medium icons
+Ui_strings_write_refusal_1	This operation is not supported yet
+Ui_workspaces_workspace_confirm_1	Delete workspace?
+Ui_workspaces_workspace_confirm_2	Overwrite workspace?
+Ui_workspaces_workspace_confirm_3	"{0}" will be deleted. This can't be undone.
+Ui_workspaces_workspace_confirm_4	A workspace named "{0}" already exists. Overwrite it?
+Ui_workspaces_workspace_empty_1	No saved workspaces
+Ui_workspaces_workspace_menu_actions_1	Rename…
+Ui_workspaces_workspace_menu_actions_2	Delete…
+Ui_workspaces_workspace_name_dialog_1	Rename workspace
+Ui_workspaces_workspace_name_dialog_2	Save tab layout
+Text_EnterAWorkspaceName	Enter a workspace name
+Text_ItemsRestored	{0} items restored
+Text_ItemsRestored_Few	{0} items restored
+Text_LocalDrives	Local drives
+Text_CloudDrives	Cloud drives
+Text_SystemTheme	System theme
+Text_LightTheme	Light theme
+Text_DarkTheme	Dark theme
+Text_SystemLanguage	System language
+Text_English	English
+Text_Korean	Korean
+Text_Japanese	Japanese
+Text_SimplifiedChinese	Simplified Chinese
+Text_ItemPermanentlyDeleted	{0} item permanently deleted
+Text_TraditionalChinese	Traditional Chinese
+Text_German	German
+Text_Spanish	Spanish
+Text_French	French
+Text_BrazilianPortuguese	Brazilian Portuguese
+Text_Remix	Remix
+Text_Phosphor	Phosphor
+Text_Tabler	Tabler
+Text_GeneralSettings	General settings
+Text_AppearanceSettings	Appearance settings
+Text_ItemsPermanentlyDeleted	{0} items permanently deleted
+Text_ItemsPermanentlyDeleted_Few	{0} items permanently deleted
+Text_BrowsingSettings	Browsing settings
+Text_SidebarSettings	Sidebar settings
+Text_ToolsSettings	Tools settings
+Text_ShortcutSettings	Shortcut settings
+Text_AdvancedSettings	Advanced settings
+Text_Tab	{0} tab
+Text_Tabs	{0} tabs
+Text_Tabs_Few	{0} tabs
+Text_AlwaysAvailableOnThisDevice	Always available on this device
+Text_Location	Location
+Text_Tags	Tags
+Text_Item	{0} item
+Text_FileFolder	File folder
+Text_Loading	Loading…
+Text_ThisFolderIsEmpty	This folder is empty
+Text_NoItemsMatchTheFilter	No items match the filter
+Text_BackAltLeftArrow	Back (Alt+Left Arrow)
+Text_ForwardAltRightArrow	Forward (Alt+Right Arrow)
+Text_UpAltUpArrow	Up (Alt+Up Arrow)
+Text_RefreshF	Refresh (F5)
+Text_MissingMediaComponents	System media components are missing
+Text_UnsupportedMediaOrMissingCodec	Unsupported media or missing codec
+Text_GraphicsDeviceUnavailableForVideo	Graphics device unavailable for video
+Text_ImageCopied	Image copied.
+Text_AutoCollapseClickToKeepOpen	Auto-collapse (click to keep open)
+Text_KeepOpenClickToAutoCollapse	Keep open (click to auto-collapse)
+Text_CopyingTheImageFailedTryAgain	Copying the image failed. Try again.
+Text_ExportingThePdfFailedTryAgain	Exporting the PDF failed. Try again.
+Text_ThePreviousCopyOrExportIsStillRunning	The previous copy or export is still running. Please wait.
+Text_ExportingPdf	Exporting PDF…
+Text_CopyingImage	Copying image…
+Text_AWorkspaceWithThatNameAlreadyExists	A workspace with that name already exists
+Text_AnnotationTools	Annotation tools
+Text_SavedLabels	Saved labels
+Text_NoSavedLabels	(No saved labels)
+Text_CopyImage	Copy image
+Text_ExportPdf	Export PDF
+Text_CustomColour	Custom colour
+Text_ToolSettingsDragGroupsToReorder	Tool settings: drag groups to reorder
+Text_DragGroupsToReorderInsideThePanel	Drag groups to reorder (inside the panel)
+Text_OrderSaved	Order saved
+Text_OrderNotSavedTryAgain	Order not saved, try again
+Text_WorkspaceNoLongerExists	Workspace no longer exists
+Text_SelectText	Select text
+Text_Hand	Hand
+Text_Pen	Pen
+Text_Rectangle	Rectangle
+Text_Highlighter	Highlighter
+Text_Text	Text
+Text_MosaicRectangle	Mosaic rectangle
+Text_MosaicBrush	Mosaic brush
+Text_BlackRedactionRectangle	Black redaction rectangle
+Text_BlackRedactionBrush	Black redaction brush
+Text_CouldnTRestoreWorkspace	Couldn't restore workspace
+Text_Image	Image
+Text_Text_2	Text
+Text_Pdf	PDF
+Text_Media	Media
+Text_Hex	Hex
+Text_Archive	Archive
+Text_Markdown	Markdown
+Text_CsvTsv	CSV / TSV
+Text_Office	Office
+Text_AudioDeviceUnavailable	Audio device unavailable
+Text_CouldnTWriteWorkspaces	Couldn't write workspaces
+Text_FileUnavailableOrInUse	File unavailable or in use
+Text_MediaFileIsEmpty	Media file is empty
+Text_CannotPlayMedia	Cannot play media
+Text_ClearUnpinnedItems	Clear unpinned items
+Text_CloseShelf	Close Shelf
+Text_DropFilesHere	Drop files here
+Text_Pin	Pin
+Text_Unpin	Unpin
+Text_ShelfIsFullItemsMaximum	Shelf is full (50 items maximum)
+Text_AddToShelf	Add to Shelf
+Text_Restored	Restored
+Text_UpOneLevel	Up one level
+Text_ToggleFilterBar	Toggle filter bar
+Text_CopyAsPath	Copy as path
+Text_ClearSelection	Clear selection
+Text_InvertSelection	Invert selection
+Text_MillerColumns	Miller columns
+Text_DetailsView	Details view
+Text_ListView	List view
+Text_IconView	Icon view
+Text_ToggleSplitView	Toggle split view
+Text_Deleted	Deleted
+Text_TogglePreview	Toggle preview
+Text_AutoFitColumns	Auto-fit columns
+Text_OpenSelectionInNewTabs	Open selection in new tabs
+Text_OpenTerminal	Open terminal
+Text_OpenSettings	Open settings
+Text_KeyboardShortcuts	Keyboard shortcuts
+Text_OpenHelp	Open help
+Text_OpenWorkspace	Open workspace
+Text_ToggleShelf	Toggle Shelf
+Text_MoveShelfItemsHere	Move Shelf items here
+Text_	{0} "{1}"
+Text_CopyShelfItemsHere	Copy Shelf items here
+Text_ClearShelf	Clear Shelf
+Text_OpenCommandPalette	Open command palette
+Text_MoreTools	More tools
+Text_OpenViewMenu	Open View menu
+Text_OpenSortMenu	Open Sort menu
+Text_OpenNewMenu	Open New menu
+Text_SwitchPaneBackwards	Previous keyboard region
+Text_Checkboxes	Checkboxes
+Text_ConfirmDeletion	Confirm deletion
+Text_PreviewFolderInfo	Preview folder info
+Text_ItemRestored	{0} item restored
+Text_OpenPreviewByDefault	Open preview by default
+Text_FavoritesTree	Favorites tree
+Text_SaveShelf	Save Shelf
+Text_ContextMenu	Context menu
+Text_MinimizeToTray	Minimize to tray
+Text_GitIntegration	Git integration
+Text_HexPreview	Hex preview
+Text_FileHashes	File hashes
+Text_ShellExtensions	Shell extensions
+Text_ShellExtras	Shell extras
+Ui_workspaces_workspace_save_item_1	Save tab layout…
+Username	Username
+View	View
+ViewMode_List	List
+Workspace_AddPane	Add pane
+Workspace_PaletteTitle	Workspaces
+Workspace_Restore	Restore
+Unit_B	B
+Unit_KB	KB
+Unit_MB	MB
+Unit_GB	GB
+Unit_TB	TB
+Unit_PB	PB
+Unit_PerSecond	{0}/s
+Connection_HostRequired	Host is required
+Connection_PortRange	Port must be 1–65535
+Connection_SftpKeyOnly	Only SFTP supports SSH key authentication
+Connection_FingerprintInvalid	Invalid server SHA-256 fingerprint
+Connection_DetailsInvalid	Invalid connection details
+Connection_ShareInvalid	Invalid share path
+Connection_ReadOnly	Some connections could not be loaded. The connection list is read-only until you restart.
+Connection_ProtocolInvalid	Invalid connection protocol
+
+Text_SystemIcons	System Icons
+Settings_Title	Settings
+Settings_NavGroupSettings	Settings
+Settings_NavGroupBrowser	Browser
+Settings_NavGroupAdvanced	Advanced
+Settings_NavGeneral	General
+Settings_NavRecommended	Recommended
+Settings_RecommendedIntro	These are the same switches as on the other settings pages. You can turn them off at any time.
+Settings_RecommendedShelfName	Shelf
+Settings_RecommendedTrayName	Run in background
+Settings_RecommendedPreview	Show a preview of the selected file at the side the next time you start the app.
+Settings_RecommendedLayout	Choose how panes fit together in a window.
+Settings_RecommendedShelf	Collect files from different folders to copy or move together.
+Settings_RecommendedTakeover	Use OrielFolder for folders, archives and Open and Save dialogs. When Windows Default apps opens, choose OrielFolder for archives.
+Settings_RecommendedTray	Reopen the app from the system tray after closing the main window.
+Settings_RecommendedAutostart	Start the app when you sign in to Windows.
+Settings_RecommendedQuickLook	Select a file and press Space to preview it.
+Settings_RecommendedIndex	Remember file names for faster searches next time.
+Settings_RecommendedTags	Mark folders with colors to spot them quickly.
+Settings_NavAppearance	Appearance
+Settings_NavBrowsing	Browsing
+Settings_NavTools	Tools
+Settings_NavShortcuts	Shortcuts
+Settings_NavAdvanced	Advanced
+Settings_NavAbout	About
+Settings_NavOpenSource	Open-source licenses
+Settings_LaterStep	Coming in a later step
+Settings_SidebarHome	Home
+Settings_SidebarHomeDescription	Show Home in the sidebar.
+Settings_SidebarFavorites	Favorites
+Settings_SidebarFavoritesDescription	Show favorites in the sidebar.
+Settings_SidebarDrives	Local drives
+Settings_SidebarDrivesDescription	Show local drives in the sidebar.
+Settings_SidebarCloud	Cloud
+Settings_SidebarCloudDescription	Show cloud drives in the sidebar.
+Settings_SidebarNetwork	Network
+Settings_SidebarNetworkDescription	Show network locations in the sidebar.
+Settings_SidebarRecycleBin	Recycle Bin
+Settings_SidebarRecycleBinDescription	Show the Recycle Bin in the sidebar.
+Settings_SidebarFavoritesTree	Favorites tree view
+Settings_SidebarFavoritesTreeDescription	Show favorites as an expandable folder tree.
+Settings_GalleryTitle	Control gallery
+Settings_GalleryToggle	Toggle switch
+Settings_GalleryDisabledToggle	Disabled toggle switch
+Settings_GalleryCombo	Combo box
+Settings_GallerySlider	Slider
+Settings_GalleryRadio	Theme cards
+Settings_GalleryButton	Button
+Settings_GalleryAccentButton	Accent button
+Settings_GalleryDangerButton	Danger button
+Settings_GalleryDisabledButton	Disabled button
+Settings_GalleryTextBox	Text box
+Settings_GalleryInfo	Information
+Settings_GalleryWarning	Warning
+Settings_GalleryHyperlink	Hyperlink
+Settings_GallerySwatch	Colour swatch
+Settings_GalleryTooltip	Control with a tooltip
+Settings_GalleryInfoDescription	This message is for the control gallery only.
+Settings_GalleryWarningDescription	Gallery values are kept in memory and never saved.
+Settings_GalleryTooltipDescription	Hover to show the shared tooltip. This control changes no settings.
+Settings_GalleryText	Sample text
+Settings_GalleryLight	Light
+Settings_GalleryDark	Dark
+Settings_GalleryDracula	Dracula
+Settings_GalleryNord	Nord
+Settings_GalleryApple	Apple
+Settings_GalleryApricot	Apricot
+Settings_GalleryBanana	Banana
+Settings_GalleryBlueberry	Blueberry
+Settings_GalleryCherry	Cherry
+Settings_GalleryCoconut	Coconut
+Settings_GalleryGrape	Grape
+Settings_GalleryLemon	Lemon
+Settings_GalleryMango	Mango
+Settings_GalleryOrange	Orange
+Settings_GalleryPeach	Peach
+Settings_GalleryPear	Pear
+Settings_Language	Language
+Settings_SystemLanguageNote	System menus and dialogs follow the Windows language.
+Language_System	System default
+Language_English	English
+Language_Korean	한국어
+Language_Japanese	日本語
+Language_ChineseSimplified	简体中文
+Language_ChineseTraditional	繁體中文
+Language_German	Deutsch
+Language_Spanish	Español
+Language_French	Français
+Language_Portuguese	Português (Brasil)
+Settings_DefaultView	Default folder view
+Settings_DefaultViewNote	Used when opening a folder from Home without another remembered view.
+Settings_FollowLastView	Follow last folder view
+Settings_AutoFit	Auto-fit column width
+Settings_NextColumn	Applies when the next column loads; manually sized columns keep their width.
+Settings_FolderAlignment	Alignment after opening a folder
+Settings_NextOpen	Applies the next time a folder opens.
+Settings_AlignmentNone	Do not move automatically
+Settings_AlignmentContent	Align contents column left
+Settings_AlignmentParent	Align parent column left
+Settings_Layout	Pane layout
+Settings_LayoutClassic	Classic
+Settings_LayoutTiled	Tiled
+Settings_LayoutFloating	Floating
+Settings_LiveAllWindows	Applies immediately to all main windows.
+Settings_Live	Applies immediately.
+Settings_Restart	Applies on the next start.
+Settings_LeftStartup	Closing and reopening the main window
+Settings_ClearTabsHome	Clear tabs and open Home
+Settings_KeepTabsHome	Keep tabs and open Home
+Settings_RightStartup	Split view · right startup
+Settings_StartupHome	Home
+Settings_StartupRestore	Restore last session
+Settings_StartupPath	Custom path
+Settings_StartupPathLabel	Path
+Settings_StartupPathNote	Custom path only. Unavailable folders fall back to Home.
+Settings_PickStartupFolder	…
+Settings_StartupView	View
+Settings_InvalidStartupPath	This path was not saved. Remove the username and password from the address.
+Settings_DefaultPreview	Preview pane
+Settings_PreviewZoom	Preview zoom modifier
+Settings_ModifierCtrl	Ctrl
+Settings_ModifierAlt	Alt
+Settings_ModifierShift	Shift
+Settings_ShelfSave	Save Shelf items
+Settings_NextExit	Saves items at the next exit and restores them at the next start.
+Settings_SkipOfficeTemporary	Skip Office temporary files when copying
+Settings_NextCopy	Applies to the next copy operation.
+Settings_Autostart	Launch at startup
+Settings_AutostartDescription	Start {0} when you sign in to Windows.
+Settings_AutostartReading	Reading startup status…
+Settings_AutostartWorking	Updating startup registration…
+Settings_AutostartOn	Enabled for Windows sign-in.
+Settings_AutostartOff	Disabled for Windows sign-in.
+Settings_AutostartUser	Disabled by the user. Enable it in Task Manager > Startup apps.
+Settings_AutostartPolicyOff	Disabled by policy; this control cannot change it.
+Settings_AutostartPolicyOn	Enabled by policy; this control cannot change it.
+Settings_AutostartUnavailable	Startup registration is unavailable.
+Settings_AutostartFailed	Startup registration could not be changed. The current state is shown.
+Settings_NextCloseStart	Applies when closing and starting a main window.
+Settings_Backup	Configuration backup
+Settings_BackupLater	Portable preferences and named workspaces. Imported workspaces are merged.
+Settings_BackupExport	Export configuration…
+Settings_BackupImport	Import configuration…
+Backup_Ready	Ready to export or import a configuration file.
+Backup_Working	Working…
+Backup_Exported	Exported to {0}
+Backup_Imported	Imported {0} preferences. Safety copy: {1}
+Backup_Failed	Failed: {0}
+Backup_TooLarge	The configuration file exceeds 8 MiB.
+Backup_NotJson	The file is not valid UTF-8 JSON.
+Backup_WrongFormat	The configuration format is not supported.
+Backup_WrongVersion	The configuration version is not supported.
+Backup_InvalidValue	A preference name, type or value is invalid.
+Backup_InvalidWorkspace	A saved workspace or tab is invalid.
+Backup_WriteFailed	The configuration could not be written.
+Backup_SafetyFailed	The safety copy could not be created. Nothing was imported.
+Backup_DialogFailed	The file or confirmation dialog could not be opened.
+Backup_JsonFilter	JSON configuration files (*.json)
+Backup_ConfirmTitle	Import configuration
+Backup_ConfirmHeading	Review configuration import
+Backup_ConfirmBody	Import {0} preferences and {1} workspaces. Included preferences will be overwritten; workspaces will only be merged.
+Backup_ConfirmImport	Import
+Backup_ConfirmCancel	Cancel
+Backup_Ignored	Ignored (no longer supported): {0}
+Backup_Adjusted	Adjusted: {0}
+Backup_ShowDetails	Show details
+Backup_HideDetails	Hide details
+Settings_Checkboxes	Checkbox selection
+Settings_MillerClick	Miller column behavior
+Settings_ClickSingle	Single click to expand
+Settings_ClickDouble	Double click to open
+Settings_ZipEncoding	Legacy ZIP filename encoding
+Settings_ZipEncodingNote	Re-decodes open archives immediately; UTF-8 filenames are unchanged.
+Settings_ZipAutomatic	Automatic (system encoding)
+Settings_ZipKorean	Korean (CP949)
+Settings_ZipSimplified	Simplified Chinese (GBK)
+Settings_ZipTraditional	Traditional Chinese (Big5)
+Settings_ZipJapanese	Japanese (CP932)
+Settings_ZipWestern	Western (CP1252)
+Settings_QuickLook	Quick Look
+Settings_NextKey	Applies on the next key press.
+Settings_ConfirmDelete	Confirm deletion
+Settings_NextDelete	When off, Delete moves items to the Recycle Bin without asking. You’ll still be asked before permanent deletion (Shift+Delete) or if an item can’t go in the Recycle Bin.
+Settings_UndoHistory	Undo history size
+Settings_Undo10	10
+Settings_Undo20	20
+Settings_Undo50	50
+Settings_Undo100	100
+Settings_Shelf	File Shelf
+Settings_NextContextMenu	Applies the next time an app context menu opens.
+Settings_AppContextMenus	Show app context menus
+Settings_AppContextMenusNote	Turning this off hides OrielFolder's own right-click menus.
+Settings_Index	Persistent index
+Settings_IndexEnabled	Enable persistent index
+Settings_IndexRoots	Indexed folders
+Settings_IndexExcluded	Excluded paths
+Settings_IndexPathsNote	Folder changes restart the index service.
+Settings_IndexEnvOverride	ORIEL_INDEX_ROOTS overrides these folders for this Dev process.
+Settings_RemoveFolder	Remove
+Settings_AddFolder	Add folder…
+Settings_IndexRebuild	Rebuild now
+Settings_IndexRebuildNote	Rescan all root folders.
+Settings_IndexIdle	Index: idle
+Settings_IndexBuilding	Index: building ({0} entries)
+Settings_IndexReady	Index: ready ({0} entries)
+Settings_IndexDisabled	Index: disabled
+Settings_IndexError	Index: error
+Settings_PickerFailed	The folder picker could not be opened.
+Settings_AskCopilot	Ask Copilot
+Settings_ProductIcon	Application icon
+Settings_ProductBlue	OrielFolder · Blue (default)
+Settings_ProductClassic	OrielFolder · Classic
+Settings_ProductIconNote	Window and tray icons update immediately. Pinned taskbar and Start icons come from their shortcuts and do not change with this setting.
+Settings_Theme	Theme
+Settings_ThemeSystem	Follow system
+Settings_ThemeLight	Light
+Settings_ThemeDark	Dark
+Settings_ThemeSolarized	Solarized Light
+Settings_ThemeNord	Nord
+Settings_ThemeOneDark	One Dark
+Settings_ThemeDracula	Dracula
+Settings_ThemeTokyoNight	Tokyo Night
+Settings_ThemeCatppuccin	Catppuccin
+Settings_ThemeGruvbox	Gruvbox
+Settings_ThemeMonokai	Monokai
+Settings_AccentOverrideBadge	Custom accent
+Settings_CustomAccent	Custom accent colour
+Settings_AccentSV	Saturation and brightness
+Settings_AccentHue	Hue
+Settings_AccentCurrent	Current theme accent
+Settings_AccentCustom	Custom
+Settings_AccentReset	Reset
+Settings_Density	File spacing
+Settings_IconFontScale	Icon and font size
+Settings_ListColumnWidth	List view item width
+Settings_IconPack	Icon pack
+Settings_IconPackSystem	System
+Settings_IconPackRemix	Remix
+Settings_IconPackPhosphor	Phosphor
+Settings_IconPackTabler	Tabler
+Settings_FolderCustomIcons	Custom folder icons (desktop.ini)
+Settings_FolderTags	Folder colour tags
+Settings_TagNamesNote	Names are trimmed and limited to 40 Unicode characters. Leave empty to use the default.
+Settings_TagNameFailed	The colour tag name could not be saved.
+Settings_TagNameInvalid	Colour tag names cannot contain control characters.
+Settings_TagsView	View categories
+Settings_Animations	Animations
+Settings_FontSegoe	Segoe UI Variable
+Settings_FontInter	Inter
+Settings_FontGeist	Geist
+Settings_FontNoto	Noto Sans SC (Source Han Sans)
+Settings_FontPretendard	Pretendard
+Settings_FontArial	Arial
+Settings_FontVerdana	Verdana
+Settings_FontCalibri	Calibri
+Settings_FontCascadia	Cascadia Code
+Settings_FontConsolas	Consolas
+Settings_FontCourier	Courier New
+Settings_FontMalgun	Malgun Gothic
+Settings_FontYaHei	Microsoft YaHei UI
+Settings_FontYuGothic	Yu Gothic UI
+Settings_KeysNavigation	Navigation
+Settings_KeysEdit	Edit
+Settings_KeysSelection	Selection
+Settings_KeysView	View
+Settings_KeysHelp	Help
+Settings_KeysShelf	Shelf
+Settings_KeysResetAll	Reset all
+Settings_KeysSave	Save
+Settings_KeysDiscard	Discard
+Settings_KeysCancel	Cancel
+Settings_KeysConfirm	Confirm
+Settings_KeysRecord	Record shortcut
+Settings_KeysEditButton	Edit
+Settings_KeysRemove	Remove shortcut
+Settings_ShortcutsResetOne	Reset this command to its default shortcuts
+Settings_ShortcutsNone	(None)
+Settings_KeysWaiting	Press a key…
+Settings_KeysFixed	Cannot be changed
+Settings_KeysReserved	{0} — System reserved
+Settings_KeysStructural	{0} — Cannot be changed
+Settings_KeysConflict	{0} is assigned to “{1}”
+Settings_KeysReplace	Replace
+Settings_KeysResetPrompt	Reset every shortcut to its default? Changes take effect when you save.
+Settings_KeysDiscardPrompt	Discard your unsaved shortcut changes?
+Settings_KeysLeavePrompt	You have unsaved shortcut changes. Save them before leaving?
+Settings_KeysSaveFailed	Could not save shortcuts. Your edits are kept; please try again.
+Settings_KeysSaving	Saving…
+Settings_ShortcutsSaved	Shortcuts saved
+Settings_AccentRestoreTitle	Restore theme accent
+Settings_AccentRestoreNote	Turn off the custom accent and keep the selected colour.
+Settings_TagsCategoriesTitle	Colour categories
+Settings_TagsCategoriesNote	Open all colour categories in a new tab.
+Crash_PreviousUncleanLogs	The previous session ended unexpectedly — Open logs folder
+Crash_PreviousUncleanDumps	The previous session ended unexpectedly — Open crash dumps folder
+Settings_DefaultTerminal	Default terminal
+Settings_TerminalWT	Windows Terminal
+Settings_TerminalPowerShell	Windows PowerShell
+Settings_TerminalCmd	Command Prompt
+Settings_NextTerminal	Applies the next time you open a terminal.
+Settings_GitIntegration	Git status integration
+Settings_GitChecking	Checking for Git…
+Settings_GitNotInstalled	Git was not found.
+Settings_GitDetected	Git {0} detected
+Settings_HexPreview	Hex preview
+Settings_FileHash	File hash
+Settings_NextPreview	Applies the next time you open a preview.
+Settings_IsolatedThumbs	Isolated thumbnails (recommended)
+Settings_IsolatedThumbsHybrid	Thumbnail isolation is managed automatically.
+Settings_AdvancedLogs	Logs
+Settings_AdvancedDumps	Crash dumps
+Settings_OpenLogs	Open logs folder
+Settings_OpenDumps	Open crash dumps folder
+Settings_AdvancedCopyPath	Copy path
+Settings_ExplorerTakeover	Take over new File Explorer windows
+Settings_ExplorerTakeoverNote	Make OrielFolder the default file manager, register it for archives and use it for system Open and Save dialogs. It takes over new File Explorer windows opened by other apps and keeps your selection. When Windows Default apps opens, choose OrielFolder for .zip, .rar and .7z. OrielFolder stays in the system tray when you close the main window and stops taking over windows when you quit.
+Settings_ExplorerTakeoverPartial	Only some features are on. Select Repair in Advanced settings to enable the rest.
+Settings_DefaultFMDevDisabled	Dev cannot change default file associations.
+Settings_ArchiveAssoc	Open archives with OrielFolder
+Settings_ArchiveAssocOpen	Open Windows Default apps…
+Settings_ArchiveAssocChecking	Checking archive registration…
+Settings_ArchiveAssocOn	OrielFolder is registered to open archives.
+Settings_ArchiveAssocOff	OrielFolder isn’t registered to open archives.
+Settings_ArchiveAssocOpenFailed	Registered, but Windows Default apps could not be opened. Open it manually in Settings.
+Settings_DefaultFMChecking	Checking default file manager…
+Settings_DefaultFMOn	OrielFolder is the default file manager.
+Settings_DefaultFMOff	OrielFolder is not the default file manager.
+Settings_DefaultFMRepair	Repair
+Settings_DefaultFMRepairNote	Add missing registrations or remove empty ones left behind.
+Settings_DefaultFMRegPanel	Registry file export
+Settings_DefaultFMRegNote	Export a .reg file to set or restore folder associations manually.
+Settings_DefaultFMExportSet	Export set-default .reg…
+Settings_DefaultFMExportRestoreReg	Export restore .reg…
+Settings_AdvancedData	Application data
+Settings_OpenData	Open data folder
+Settings_AdvancedDataNote	Open settings and cache files in a new tab.
+Settings_AdvancedPathCopied	Path copied.
+Settings_AdvancedActionFailed	The action could not be completed. See the logs for details.
+Settings_DefaultFMExported	Registry file exported.
+Settings_DefaultFMRegFilter	Registry file (*.reg)
+Settings_AboutVersion	Version {0}
+Settings_VersionCopied	Version information copied.
+Settings_OnboardingDisabled	Don't show onboarding again
+Settings_OnboardingDisabledNote	Also marks the introduction as completed.
+Settings_OnboardingReplay	View introduction again
+Settings_LicensesLoading	Loading licences…
+Settings_LicensesFailed	Unable to load licence files. Open the licences folder to check the installation.
+Settings_LicensesCrates	Rust crates ({0})
+Settings_LicensesNative	Native components
+Settings_LicensesFonts	Fonts
+Settings_LicensesIcons	Icon packs
+Settings_LicensesData	Data
+Settings_LicenseTextLoading	Loading licence text…
+Settings_LicenseTextFailed	Unable to read this licence text.
+Settings_UnknownBuild	unknown build
+Settings_VersionInformation	Version information
+Settings_VersionInformationNote	Include this information when reporting a problem.
+Settings_LicensesTitle	Licences
+Settings_LicensesNote	Third-party licence texts distributed with this application.
+Settings_AboutDataNote	The folder containing settings, logs and caches.
+Settings_OpenFolder	Open folder
+Settings_OnboardingTitle	Introduction
+
+# M9.11 native onboarding; legacy copy, Polish authored locally.
+Onboarding_WelcomeTitle	OrielFolder
+Onboarding_WelcomeSubtitle	Your file explorer, reimagined.
+Onboarding_MillerTitle	Miller Columns
+Onboarding_MillerBody	Drill down through folders with a cascading column view.\nPress → to dive in, ← to go back.
+Onboarding_ThisPC	This PC
+Onboarding_Projects	Projects
+Onboarding_Notes	Notes
+Onboarding_Readme	README.md
+Onboarding_MainSource	window.rs
+Onboarding_AppSource	main.rs
+Onboarding_Assets	assets
+Onboarding_TabsTitle	Tabs & Tear-Off
+Onboarding_TabsBody	Open multiple folders in tabs.\nDrag a tab out to break it into its own window.
+Onboarding_ShelfTitle	Shelf & Split View
+Onboarding_ShelfBody	Park files on the Shelf (right edge), then open a Split View to move them across folders in a single window.
+Onboarding_Source	Source
+Onboarding_Destination	Destination
+Onboarding_ThemeTitle	Pick a Theme
+Onboarding_ThemeBody	You can change this anytime in Settings.
+Onboarding_ShortcutsTitle	Handy Shortcuts
+Onboarding_LegacyImport	Import settings from the previous version…
+Onboarding_LegacyHint	First, open Settings → Export settings in the previous version and export a file.
+Onboarding_Done	Get Started
+Onboarding_Next	Next
+Onboarding_ThemeHint	System follows your Windows preference.
+Onboarding_PageDot	Page {0}: {1}
+Onboarding_DefaultFMNote	Use OrielFolder for folders, archives and Open and Save dialogs. When you finish setup, this takes effect and Windows Default apps opens. Choose OrielFolder there for archives.
+Onboarding_BackForward	Back / Forward
+
+# M9.12 navigation; non-en/zh-Hans temporarily use English.
+Nav_PopupEmpty	No folders
+Nav_TerminalNeedsFolder	Open a file-system folder to launch a terminal.
+Nav_NotCached	This folder is not cached for offline navigation.
+Uia_Hidden	Hidden
+Uia_CommandBar	Command bar
+Uia_Address	Address
+Uia_BreadcrumbOverflow	More parent folders
+Uia_StatusBar	Status bar
+Uia_NavigationPane	Navigation pane
+Uia_Preview	Preview
+Uia_Palette	Command palette
+Uia_GitBar	Git status
+Uia_Page	Page {0} of {1}
+Uia_ImageDimensions	{0} × {1} pixels
+Uia_PreviousPage	Previous page
+Uia_NextPage	Next page
+Uia_ZoomOut	Zoom out
+Uia_ZoomIn	Zoom in
+Uia_FitPage	Fit page
+Uia_ActualSize	Actual size
+Uia_PageThumbnails	Page thumbnails
+Uia_Play	Play
+Uia_PlaybackPosition	Playback position
+Uia_Increase	Increase {0}
+Uia_Decrease	Decrease {0}
+Uia_Cut	Cut
+Uia_GitClean	Clean
+Uia_GitIgnored	Ignored
+Uia_GitRenamed	Renamed
+Uia_GitAdded	Added
+Uia_GitConflicted	Conflicted
+Settings_AnimationsDesc	Miller column slide-in and scrolling, toasts, Shelf, Home card shadows, button hover fades, settings and onboarding transitions. Off — or Windows animation effects off — makes them instant.
+Uia_PreviousItem	Previous item
+Uia_NextItem	Next item
+Uia_EmptyCell	Empty
+Settings_UpdateTitle	Updates
+Settings_UpdateAutoCheck	Check for updates automatically
+Settings_UpdateAutoCheckNote	Checks once per hour by reading update.json only. No device or user identifiers are sent.
+Settings_UpdateCheck	Check for updates
+Settings_UpdateDownloadInstall	Download and install
+Settings_UpdateDownload	Download
+Settings_UpdateCancel	Cancel
+Settings_UpdateRetry	Retry
+Settings_UpdateOpenFolder	Open containing folder
+Settings_UpdateConfirmInstall	Install and restart
+Settings_UpdateStatusUnchecked	Not checked yet.
+Settings_UpdateStatusChecking	Checking for updates…
+Settings_UpdateStatusUpToDate	You are on the latest version ({0}).
+Settings_UpdateStatusAvailable	Version {0} is available.
+Settings_UpdateStatusDownloading	Downloading version {0}… {1}%
+Settings_UpdateStatusVerifying	Verifying version {0}…
+Settings_UpdateStatusDownloaded	Version {0} has been downloaded.
+Settings_UpdateStatusLaunching	Starting installer for version {0}…
+Settings_UpdateStatusCheckFailed	Update check failed: {0}
+Settings_UpdateStatusDownloadFailed	Download failed: {0}
+Settings_UpdateStatusVerifyFailed	Verification failed: {0}
+Settings_UpdateStatusPendingIncomplete	The previous update to {0} did not complete. Log: {1}
+Settings_UpdateStatusDevUnconfigured	Update source is not configured in Dev build.
+Settings_UpdateConfirmPrompt	This will close {0} and install version {1}, then reopen automatically.
+Settings_UpdateErrNetwork	Network request failed.
+Settings_UpdateErrManifest	Update manifest is invalid.
+Settings_UpdateErrPolicy	Update URL is not allowed.
+Settings_UpdateErrHttp	Server returned HTTP {0}.
+Settings_UpdateErrSize	Downloaded file size does not match.
+Settings_UpdateErrHash	SHA-256 checksum does not match.
+Settings_UpdateErrUnsigned	Installer is not signed.
+Settings_UpdateErrSigInvalid	Installer signature is invalid.
+Settings_UpdateErrUntrustedSigner	Installer signer is not trusted.
+Settings_UpdateErrIo	Could not save or launch the installer.
+Settings_UpdateNotifyTitle	{0} update available
+Settings_UpdateNotifyBody	Version {0} is available. Click to open About.
+Settings_UpdateCompletedTitle	{0} updated
+Settings_UpdateCompletedBody	Updated to version {0}.
+FileDialog_TitleSave	Save As
+FileDialog_TitleOpen	Open
+FileDialog_TitlePickFolder	Select Folder
+FileDialog_CurrentFolder	Current folder
+FileDialog_CurrentFolderTip	Go to the active folder in OrielFolder
+FileDialog_NoActiveWindow	No OrielFolder window is open.
+FileDialog_NewFolder	New folder
+FileDialog_NewFolderPlaceholder	Folder name
+FileDialog_NativeDialog	Windows dialog
+FileDialog_NativeDialogTip	Continue in the Windows file dialog
+FileDialog_FileName	File name
+FileDialog_SaveAsType	Save as type
+FileDialog_FileType	File type
+FileDialog_Save	Save
+FileDialog_Open	Open
+FileDialog_SelectFolder	Select folder
+FileDialog_Cancel	Cancel
+FileDialog_OverwriteTitle	Replace file?
+FileDialog_OverwriteBody	“{0}” already exists. Replace it?
+FileDialog_FileNotFound	File “{0}” was not found.
+FileDialog_PathNotFound	Path “{0}” was not found.
+FileDialog_InvalidFileName	Enter a valid file name.
+Settings_FileDialogTakeoverChecking	Checking Open and Save dialogs…
+Settings_FileDialogTakeoverOn	OrielFolder handles Open and Save dialogs.
+Settings_FileDialogTakeoverOff	OrielFolder doesn’t handle Open and Save dialogs.
+Settings_FileDialogTakeoverConflict	Another app manages Open and Save dialogs.
+Settings_FileDialogTakeoverOwner	{0} manages Open and Save dialogs.
+Settings_FileDialogTakeoverSwitch	Switch to {0}
+Settings_FileDialogTakeoverConfirmPrompt	{0} will take over the system Open and Save dialogs from {1}. You can switch back anytime in the settings for {1}.
+Settings_FileDialogTakeoverConfirm	Switch
+Settings_FileDialogTakeoverFailed	Couldn’t change the file dialog setting.
+ArchivePasswordExtract	This archive is encrypted. Enter the password to extract it.
+ArchivePasswordName	Archive password
+ArchivePasswordAction	Extract
+ArchivePasswordChecking	Verifying…
+ArchivePasswordWrong	Incorrect password. Try again.

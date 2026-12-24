@@ -1,0 +1,30 @@
+{
+  "format": "OrielFolder Configuration",
+  "version": 1,
+  "preferences": {
+    "Theme": "light", "Language": "en", "ShowHiddenFiles": false,
+    "IconFontScale": "0", "Density": "comfortable", "MillerSortBy": "Name",
+    "DefaultViewMode": 0, "LastUsedFolderViewMode": 1, "ZipLegacyCodePage": 0,
+    "UndoHistorySize": 30, "ListColumnWidth": 900, "EnableWasdNavigation": false,
+    "ShowDeveloperMenu": false, "StartupBehavior": 0, "ListShowSize": true,
+    "ListShowDate": false, "ViewGroupBy": "None", "EnableCrashReporting": false
+  },
+  "workspaces": [
+    {
+      "id": "oriel-docs", "name": "Example docs", "activeTabIndex": 0,
+      "createdAt": "2026-01-01T12:00:00Z", "lastUsedAt": "2026-02-02T13:00:00Z",
+      "tabs": [
+        { "id": "a", "path": "C:\\Example\\Docs", "header": "Docs", "viewMode": 1, "iconSize": 3 },
+        { "id": "b", "path": "C:\\Example\\Notes", "header": "Notes", "viewMode": 8, "iconSize": 3 }
+      ]
+    },
+    {
+      "id": "oriel-pictures", "name": "Example pictures", "activeTabIndex": 1,
+      "createdAt": "2026-01-01T12:00:00Z", "lastUsedAt": "2026-02-01T13:00:00Z",
+      "tabs": [
+        { "id": "a", "path": "C:\\Example\\Pictures", "header": "Pictures", "viewMode": 4, "iconSize": 4 },
+        { "id": "b", "path": "C:\\Example\\Video", "header": "Video", "viewMode": 5, "iconSize": 5 }
+      ]
+    }
+  ]
+}

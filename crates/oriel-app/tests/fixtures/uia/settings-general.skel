@@ -1,0 +1,6 @@
+Window "Settings"
+  Edit "Path" {Value,Text}
+  Tab "Settings" {Selection}
+    TabItem "General" {SelectionItem}
+  Pane "General"
+    CheckBox "Auto-fit column width" {Toggle}

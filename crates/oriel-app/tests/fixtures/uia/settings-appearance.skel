@@ -1,0 +1,6 @@
+Window "Settings"
+  Tab "Settings" {Selection}
+    TabItem "Appearance" {SelectionItem}
+  Pane "Appearance"
+    Slider "*" {RangeValue}
+    ComboBox "*" {Selection,ExpandCollapse,Value}
