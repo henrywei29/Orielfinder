@@ -842,8 +842,11 @@ impl Gfx {
         });
         // SAFETY: balanced BeginDraw/EndDraw; release acquired DC even on failure.
         let end = unsafe {
-            let result = dc.EndDraw(None, None);
+            let mut result = dc.EndDraw(None, None);
             if let Some(h) = hdc {
+                if result.as_ref().is_err_and(|e| blit_had_no_target(e, h)) {
+                    result = Ok(());
+                }
                 ReleaseDC(self.hwnd, h);
             }
             result
@@ -1142,6 +1145,19 @@ pub fn wait_exit_releases(timeout: std::time::Duration) -> ExitReleaseWait {
         remaining: 0,
         waited: started.elapsed(),
     }
+}
+
+/// A hidden or minimized window has an empty visible region. Depending on the
+/// display state, GDI then either skips the software target's BitBlt or fails it
+/// with ERROR_INVALID_HANDLE. Both mean no pixel could be shown, and Windows asks
+/// for a full repaint once the window is visible, so this is not a lost target.
+///
+/// # Safety
+/// `hdc` must be the live window DC the software target was bound to.
+unsafe fn blit_had_no_target(error: &Error, hdc: HDC) -> bool {
+    error.code() == ERROR_INVALID_HANDLE.to_hresult()
+        // SAFETY: the caller still holds this DC; the RECT outlives the query.
+        && unsafe { GetClipBox(hdc, &mut RECT::default()) } == NULLREGION
 }
 
 fn soft_resources(
@@ -2009,8 +2025,8 @@ mod tests {
     }
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, DispatchMessageW, GetWindowRect, PeekMessageW,
-        PostMessageW, ShowWindow, TranslateMessage, HMENU, MSG, PM_REMOVE, SW_SHOWNOACTIVATE,
-        WINDOW_EX_STYLE, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_OVERLAPPEDWINDOW,
+        PostMessageW, ShowWindow, TranslateMessage, HMENU, MSG, PM_REMOVE, SW_SHOWMINNOACTIVE,
+        SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WM_SYSKEYDOWN, WM_SYSKEYUP, WS_OVERLAPPEDWINDOW,
     };
     struct TestWindow(HWND);
     impl Drop for TestWindow {
@@ -2021,6 +2037,63 @@ mod tests {
                 let _ = DestroyWindow(self.0);
             }
         }
+    }
+
+    #[test]
+    fn software_draw_survives_hidden_and_minimized_windows() {
+        // SAFETY: built-in STATIC class, owned window, never activated.
+        let window = TestWindow(unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                w!("STATIC"),
+                w!("Oriel hidden draw test"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                320,
+                200,
+                HWND::default(),
+                HMENU::default(),
+                HINSTANCE::default(),
+                None,
+            )
+            .unwrap()
+        });
+        // SAFETY: test owns HWND and graphics on this thread, drops graphics first.
+        let mut gfx = unsafe { Gfx::new_soft(window.0, 96, |_| {}).unwrap() };
+        let mut check = |state: &str, visible: bool| {
+            // SAFETY: balanced DC on our live window; reads one pixel of it.
+            let clip = |pixel: bool| unsafe {
+                let hdc = GetDC(window.0);
+                let kind = GetClipBox(hdc, &mut RECT::default());
+                let color = if pixel { GetPixel(hdc, 20, 20).0 } else { 0 };
+                ReleaseDC(window.0, hdc);
+                (kind != NULLREGION, color)
+            };
+            assert_eq!(clip(false).0, visible, "{state}");
+            gfx.draw(|f| f.fill([0., 0., 320., 200.], 0x336699), false)
+                .unwrap_or_else(|e| panic!("{state}: {} {}", e.source, e.error));
+            if visible {
+                assert_eq!(clip(true).1, 0x996633, "{state}"); // COLORREF is BGR
+            }
+        };
+        check("hidden", false);
+        // SAFETY: show, minimize and hide only our test window, without activation.
+        unsafe {
+            let _ = ShowWindow(window.0, SW_SHOWNOACTIVATE);
+        }
+        check("shown", true);
+        // SAFETY: as above.
+        unsafe {
+            let _ = ShowWindow(window.0, SW_SHOWMINNOACTIVE);
+        }
+        check("minimized", false);
+        // SAFETY: as above.
+        unsafe {
+            let _ = ShowWindow(window.0, SW_SHOWNOACTIVATE);
+        }
+        check("restored", true);
+        gfx.shutdown();
     }
 
     #[test]

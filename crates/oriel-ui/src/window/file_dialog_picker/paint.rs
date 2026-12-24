@@ -713,7 +713,9 @@ impl Picker {
             false,
         );
         if let Err(error) = draw {
-            return Err(error.error);
+            // Name the failed step: get_dc, bind_dc, end_draw or present.
+            let detail = format!("{}: {}", error.source, error.error.message());
+            return Err(Error::new(error.error.code(), detail));
         }
         self.dirty = false;
         REPAINT.set(false);
