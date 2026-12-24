@@ -332,6 +332,37 @@ fn parse_notifications(bytes: &[u8]) -> Result<Vec<Change>, FsError> {
     }
 }
 
+const CHANGE_LIMIT: usize = 65_536;
+
+fn accumulate(
+    changes: &mut Vec<Change>,
+    batch: Vec<Change>,
+    subtree: bool,
+    policy: &mut WatchPolicy,
+    now: u64,
+    callback: &impl Fn(WatchEvent),
+) {
+    if !subtree {
+        if changes.len() + batch.len() > CHANGE_LIMIT {
+            changes.clear();
+            policy.overflow(now);
+        } else {
+            changes.extend(batch);
+            policy.notify(now);
+        }
+        return;
+    }
+    for change in batch {
+        changes.push(change);
+        if changes.len() == CHANGE_LIMIT {
+            callback(WatchEvent::Changes(std::mem::take(changes)));
+        }
+    }
+    if !changes.is_empty() {
+        policy.notify(now);
+    }
+}
+
 fn run(
     path: PathBuf,
     callback: impl Fn(WatchEvent),
@@ -392,7 +423,9 @@ fn run(
         }
         if let Some(action) = policy.poll(now) {
             match action {
-                WatchAction::Changes => callback(WatchEvent::Changes(std::mem::take(&mut changes))),
+                WatchAction::Changes if !subtree || !changes.is_empty() => {
+                    callback(WatchEvent::Changes(std::mem::take(&mut changes)))
+                }
                 WatchAction::Reload => {
                     changes.clear();
                     callback(WatchEvent::Reload);
@@ -436,13 +469,7 @@ fn run(
             let now = millis(origin);
             match result.and_then(|result| active.arm(subtree).map(|_| result)) {
                 Ok(Some(batch)) if !policy.is_suppressed(now) => {
-                    if changes.len() + batch.len() > 65536 {
-                        changes.clear();
-                        policy.overflow(now);
-                    } else {
-                        changes.extend(batch);
-                        policy.notify(now);
-                    }
+                    accumulate(&mut changes, batch, subtree, &mut policy, now, &callback);
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => {
@@ -467,6 +494,63 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtree_flushes_at_limit_and_preserves_the_next_batch() {
+        let change = Change {
+            name: "same".into(),
+            kind: ChangeKind::Modified,
+        };
+        let mut changes = vec![change.clone(); CHANGE_LIMIT - 1];
+        let mut policy = WatchPolicy::default();
+        let (tx, rx) = mpsc::channel();
+        let callback = |event| tx.send(event).unwrap();
+        let next = Change {
+            name: "next".into(),
+            ..change.clone()
+        };
+        accumulate(
+            &mut changes,
+            vec![change.clone(), next.clone()],
+            true,
+            &mut policy,
+            0,
+            &callback,
+        );
+        let WatchEvent::Changes(full) = rx.try_recv().unwrap() else {
+            panic!("unexpected reload")
+        };
+        assert_eq!(full.len(), CHANGE_LIMIT);
+        assert_eq!(full.last(), Some(&change));
+        assert_eq!(changes, [next]);
+        assert_eq!(policy.poll(300), Some(WatchAction::Changes));
+
+        changes.resize(CHANGE_LIMIT - 1, change.clone());
+        accumulate(
+            &mut changes,
+            vec![change.clone()],
+            true,
+            &mut policy,
+            400,
+            &callback,
+        );
+        assert!(matches!(rx.try_recv(), Ok(WatchEvent::Changes(v)) if v.len() == CHANGE_LIMIT));
+        assert!(changes.is_empty());
+        assert_eq!(policy.poll(700), None);
+
+        changes.resize(CHANGE_LIMIT, change.clone());
+        accumulate(
+            &mut changes,
+            vec![change],
+            false,
+            &mut policy,
+            800,
+            &callback,
+        );
+        assert!(changes.is_empty() && rx.try_recv().is_err());
+        assert_eq!(policy.poll(1800), Some(WatchAction::Reload));
+    }
+
     #[test]
     fn notification_parser_rejects_truncation_bad_offsets_and_odd_utf16() {
         assert!(parse_notifications(&[]).is_err());

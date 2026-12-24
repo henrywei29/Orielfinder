@@ -81,6 +81,34 @@ const DEFAULT_SAVE_COOLDOWN: Duration = Duration::from_secs(60);
 const DEFAULT_EVICT_IDLE: Duration = Duration::from_secs(120);
 const SAVE_RETRY: Duration = Duration::from_secs(5);
 const MAX_PENDING_DIRTY: usize = 16_384;
+const RESCAN_QUIET: Duration = Duration::from_secs(10);
+const RESCAN_COOLDOWN: Duration = Duration::from_secs(5 * 60);
+/// Large volumes wait longer, so repeated overflow plus searching spends at most ~1/11 of the time scanning.
+const RESCAN_COST_FACTOR: u32 = 10;
+/// HDD scans pause while the user is active; that waiting must not postpone recovery for hours.
+const RESCAN_COOLDOWN_MAX: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Clone, Copy)]
+struct RescanTiming {
+    quiet: Duration,
+    cooldown: Duration,
+}
+
+impl RescanTiming {
+    fn cooldown_after(self, took: Duration) -> Duration {
+        took.saturating_mul(RESCAN_COST_FACTOR)
+            .min(RESCAN_COOLDOWN_MAX)
+            .max(self.cooldown)
+    }
+}
+
+/// When the last full scan ended and how long it took.
+type LastScan = Option<(Instant, Duration)>;
+
+const DEFAULT_RESCAN: RescanTiming = RescanTiming {
+    quiet: RESCAN_QUIET,
+    cooldown: RESCAN_COOLDOWN,
+};
 
 #[derive(Default)]
 struct PendingState {
@@ -88,7 +116,9 @@ struct PendingState {
     dormant: bool,
     rebuild: bool,
     load_requested: bool,
-    dirty_overflow: bool,
+    overflow: Option<Instant>,
+    // One worker wake to persist the marker, even if more signals arrive.
+    mark_overflow: bool,
     save_now: bool,
     dirty: HashSet<PathBuf>,
     dirty_since: Option<Instant>,
@@ -99,7 +129,6 @@ struct Work {
     stop: bool,
     rebuild: bool,
     load_requested: bool,
-    dirty_overflow: bool,
     save_now: bool,
     dirty: HashSet<PathBuf>,
 }
@@ -122,38 +151,36 @@ impl Pending {
     fn rebuild(&self) {
         let mut state = self.state.lock().unwrap();
         state.rebuild = true;
-        state.dirty_overflow = false;
         state.dirty.clear();
         state.dirty_since = None;
         self.wake.notify_one();
     }
 
-    fn request_load(&self) {
-        let mut state = self.state.lock().unwrap();
-        if state.stop {
+    fn overflow(&self) {
+        self.overflow_locked(&mut self.state.lock().unwrap());
+    }
+
+    fn overflow_locked(&self, state: &mut PendingState) {
+        if state.stop || state.rebuild {
             return;
         }
-        state.load_requested = true;
-        self.wake.notify_one();
+        if state.overflow.replace(Instant::now()).is_none() {
+            state.dirty.clear();
+            state.dirty_since = None;
+            state.mark_overflow = true;
+            self.wake.notify_one();
+        }
     }
 
     fn dirty(&self, paths: impl IntoIterator<Item = PathBuf>) {
         let mut state = self.state.lock().unwrap();
-        if state.stop || state.rebuild || (state.dormant && state.dirty_overflow) {
+        if state.stop || state.rebuild || state.overflow.is_some() {
             return;
         }
         let was_empty = state.dirty.is_empty();
         for path in paths {
             if state.dirty.len() == MAX_PENDING_DIRTY && !state.dirty.contains(&path) {
-                state.dirty.clear();
-                state.dirty_since = None;
-                if state.dormant {
-                    // Defer full rebuild while dormant so background churn never scans drives.
-                    state.dirty_overflow = true;
-                } else {
-                    state.rebuild = true;
-                    self.wake.notify_one();
-                }
+                self.overflow_locked(&mut state);
                 return;
             }
             state.dirty.insert(path);
@@ -169,7 +196,6 @@ impl Pending {
             stop: state.stop,
             rebuild: std::mem::take(&mut state.rebuild),
             load_requested: std::mem::take(&mut state.load_requested),
-            dirty_overflow: std::mem::take(&mut state.dirty_overflow),
             save_now: std::mem::take(&mut state.save_now),
             dirty: std::mem::take(&mut state.dirty),
         };
@@ -180,7 +206,7 @@ impl Pending {
     fn wait(&self, batch: Duration, checkpoint: Option<Instant>, evict: Option<Instant>) -> Work {
         let mut state = self.state.lock().unwrap();
         loop {
-            if state.stop {
+            if state.stop || state.mark_overflow || (!state.dormant && state.overflow.is_some()) {
                 return Self::take_work(&mut state);
             }
             if state.dormant {
@@ -255,6 +281,7 @@ impl LoadGate {
 }
 
 struct Shared {
+    file: PathBuf,
     snapshot: RwLock<Option<Arc<IndexSnapshot>>>,
     meta: RwLock<ScopeMeta>,
     state: Mutex<IndexState>,
@@ -269,6 +296,7 @@ struct Shared {
 impl Default for Shared {
     fn default() -> Self {
         Self {
+            file: PathBuf::new(),
             snapshot: RwLock::default(),
             meta: RwLock::default(),
             state: Mutex::default(),
@@ -283,6 +311,40 @@ impl Default for Shared {
 }
 
 impl Shared {
+    fn persist_overflow(&self) -> io::Result<()> {
+        // Also serves as the disk I/O barrier before a replacement service starts.
+        let _io = self.disk_io.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pending = self.pending.state.lock().unwrap();
+        if std::mem::take(&mut pending.mark_overflow) {
+            drop(pending);
+            disk::save_overflow(&self.file)?;
+        }
+        Ok(())
+    }
+
+    fn begin_scan(&self, forced: bool, last_scan: LastScan, timing: RescanTiming) -> bool {
+        let mut pending = self.pending.state.lock().unwrap();
+        if !forced
+            && (!pending
+                .overflow
+                .is_some_and(|t| t.elapsed() >= timing.quiet)
+                || last_scan.is_some_and(|(end, took)| end.elapsed() < timing.cooldown_after(took)))
+        {
+            return false;
+        }
+        // Invalidate before consuming the debt. Searches see either overflow or scanning.
+        if pending.overflow.take().is_some() {
+            self.snapshot.write().unwrap().take();
+        }
+        self.state.lock().unwrap().scanning = true;
+        pending.dirty.clear();
+        pending.dirty_since = None;
+        pending.rebuild = false;
+        drop(pending);
+        self.load_gate.finish(false);
+        true
+    }
+
     fn touch_access(&self) {
         let ms = self.origin.elapsed().as_millis().min(u64::MAX as u128) as u64;
         self.last_access_ms.store(ms, Ordering::Release);
@@ -308,6 +370,7 @@ impl IndexService {
             Duration::from_secs(1),
             DEFAULT_SAVE_COOLDOWN,
             DEFAULT_EVICT_IDLE,
+            DEFAULT_RESCAN,
         )
     }
 
@@ -317,12 +380,26 @@ impl IndexService {
         batch: Duration,
         save_cooldown: Duration,
         evict_idle: Duration,
+        rescan: RescanTiming,
     ) -> io::Result<Self> {
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            file: config.file.clone(),
+            ..Default::default()
+        });
         let owner = shared.clone();
         thread::Builder::new()
             .name("name-index".into())
-            .spawn(move || run(config, &owner, batch, save_cooldown, evict_idle, report))?;
+            .spawn(move || {
+                run(
+                    config,
+                    &owner,
+                    batch,
+                    save_cooldown,
+                    evict_idle,
+                    rescan,
+                    report,
+                )
+            })?;
         Ok(Self { shared })
     }
 
@@ -349,31 +426,38 @@ impl IndexService {
         if self.shared.stop.is_cancelled() || cancel.is_cancelled() {
             return None;
         }
-        if let Some(snap) = self.shared.snapshot.try_read().ok().and_then(|g| g.clone()) {
-            self.shared.touch_access();
-            return root.is_none_or(|r| snap.is_root_covered(r)).then_some(snap);
-        }
-        if let Some(r) = root {
-            if !self.shared.meta.read().unwrap().may_cover(r) {
-                return None;
-            }
-        }
-        if !self.shared.state.lock().unwrap().ready {
+        if root.is_some_and(|r| !self.shared.meta.read().unwrap().may_cover(r)) {
             return None;
         }
         let mut gate = self.shared.load_gate.state.lock().unwrap();
         if gate.closed || self.shared.stop.is_cancelled() || cancel.is_cancelled() {
             return None;
         }
-        if let Some(snap) = self.shared.snapshot.read().unwrap().clone() {
-            self.shared.touch_access();
-            return root.is_none_or(|r| snap.is_root_covered(r)).then_some(snap);
-        }
         let start_gen = gate.generation;
-        if !gate.loading {
-            gate.loading = true;
-            self.shared.pending.request_load();
+        {
+            let mut pending = self.shared.pending.state.lock().unwrap();
+            if pending.overflow.is_none() {
+                if let Some(snap) = self.shared.snapshot.read().unwrap().clone() {
+                    self.shared.touch_access();
+                    drop(pending);
+                    drop(gate);
+                    return root.is_none_or(|r| snap.is_root_covered(r)).then_some(snap);
+                }
+            }
+            let state = self.shared.state.lock().unwrap();
+            if !state.ready || state.scanning {
+                return None;
+            }
+            if !gate.loading {
+                gate.loading = true;
+                pending.load_requested = true;
+                self.shared.pending.wake.notify_one();
+            }
+            if pending.overflow.is_some() {
+                return None;
+            }
         }
+
         while gate.generation == start_gen
             && !gate.closed
             && !self.shared.stop.is_cancelled()
@@ -391,12 +475,12 @@ impl IndexService {
         if self.shared.stop.is_cancelled() || cancel.is_cancelled() {
             return None;
         }
-        let snap = self
-            .shared
-            .snapshot
-            .try_read()
-            .ok()
-            .and_then(|g| g.clone())?;
+        let pending = self.shared.pending.state.lock().unwrap();
+        if pending.overflow.is_some() {
+            return None;
+        }
+        let snap = self.shared.snapshot.read().unwrap().clone()?;
+        drop(pending);
         self.shared.touch_access();
         root.is_none_or(|r| snap.is_root_covered(r)).then_some(snap)
     }
@@ -429,11 +513,7 @@ impl IndexService {
     /// Cancel scans, then finish any current local file operation. No scanner is joined.
     pub fn release(&self) {
         self.shutdown();
-        let _io = self
-            .shared
-            .disk_io
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let _ = self.shared.persist_overflow();
     }
 }
 
@@ -449,8 +529,20 @@ mod tests {
     use crate::index::tests::fixture;
     use std::fs;
 
+    /// Hang guard only: every wait below ends on its real condition. The index threads run
+    /// below normal priority, so a busy machine can hold them back for seconds.
+    const HANG: Duration = Duration::from_secs(120);
+
+    fn wait_until(what: &str, done: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < HANG, "{what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn wait_for(events: &mpsc::Receiver<IndexEvent>, done: impl Fn(&IndexState) -> bool) {
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + HANG;
         loop {
             if let IndexEvent::State(state) = events
                 .recv_timeout(until.saturating_duration_since(Instant::now()))
@@ -472,12 +564,14 @@ mod tests {
         PathBuf,
         PathBuf,
     ) {
-        live_with_evict(cooldown, Duration::from_secs(3600))
+        live_with_evict(cooldown, Duration::from_secs(3600), |_, _| {})
     }
 
+    /// `after_first_save` runs on the index thread, before it considers eviction.
     fn live_with_evict(
         cooldown: Duration,
         evict_idle: Duration,
+        after_first_save: impl Fn(&Shared, &Path) + Send + 'static,
     ) -> (
         oriel_core::test_root::TestDir,
         IndexService,
@@ -494,6 +588,8 @@ mod tests {
             fs::write(root.join(format!("{i}.txt")), b"x").unwrap();
         }
         let (tx, events) = mpsc::channel();
+        let (send_shared, shared) = mpsc::channel::<Arc<Shared>>();
+        let tree = root.clone();
         let service = IndexService::start_with_timing(
             IndexConfig {
                 roots: Some(vec![root.clone()]),
@@ -503,13 +599,22 @@ mod tests {
                 idle_check: Arc::new(|| true),
             },
             move |e| {
+                if matches!(e, IndexEvent::Save { .. }) {
+                    // Sent once; later saves find the channel closed.
+                    if let Ok(shared) = shared.recv() {
+                        after_first_save(&shared, &tree);
+                    }
+                }
                 let _ = tx.send(e);
             },
             Duration::from_millis(10),
             cooldown,
             evict_idle,
+            DEFAULT_RESCAN,
         )
         .unwrap();
+        send_shared.send(service.shared.clone()).unwrap();
+        drop(send_shared);
         wait_for(&events, |s| s.saves == 1);
         (guard, service, events, root, file)
     }
@@ -565,63 +670,79 @@ mod tests {
 
     #[test]
     fn continuous_changes_coalesce_checkpoints() {
-        let (_guard, service, events, root, file) = live(Duration::from_millis(500));
+        const COOLDOWN: Duration = Duration::from_millis(500);
+        let start = Instant::now();
+        let (_guard, service, events, root, file) = live(COOLDOWN);
+        // One save per cooldown at most, however slow the machine is.
+        let bounded = || {
+            let saves = service.state().saves as u128;
+            let elapsed = start.elapsed();
+            assert!(
+                saves <= 1 + elapsed.as_millis() / COOLDOWN.as_millis(),
+                "{saves} saves in {elapsed:?}"
+            );
+        };
         for size in 2..=5 {
             fs::write(root.join("3.txt"), vec![0; size]).unwrap();
             // Drive the service directly. The OS watcher has its own 300 ms debounce.
             service.shared.pending.dirty([key(&root)]);
-            let start = Instant::now();
-            while !service.snapshot().is_some_and(|s| {
-                s.query_subtree(&root, true, 100)
-                    .iter()
-                    .any(|r| r.name.as_str() == "3.txt" && r.size == size as u64)
-            }) {
-                assert!(start.elapsed() < Duration::from_secs(5));
-                thread::sleep(Duration::from_millis(2));
-            }
-            assert_eq!(service.state().saves, 1);
+            wait_until("change not published", || {
+                service.snapshot().is_some_and(|s| {
+                    s.query_subtree(&root, true, 100)
+                        .iter()
+                        .any(|r| r.name.as_str() == "3.txt" && r.size == size as u64)
+                })
+            });
+            bounded();
         }
-        assert!(!disk::load(&file, &CancellationToken::default())
-            .1
-            .unwrap()
-            .size
-            .contains(&5));
-        wait_for(&events, |s| s.saves == 2);
-        assert!(disk::load(&file, &CancellationToken::default())
-            .1
-            .unwrap()
-            .size
-            .contains(&5));
-        assert_eq!(service.state().saves, 2);
+        // The last change reaches the disk without another event.
+        wait_for(&events, |s| {
+            s.saves >= 2
+                && disk::load(&file, &CancellationToken::default())
+                    .1
+                    .is_some_and(|saved| saved.size.contains(&5))
+        });
+        bounded();
     }
 
     #[test]
     fn renamed_directory_and_dirty_descendants_keep_their_rows() {
-        let (_guard, service, events, root, _) = live(Duration::ZERO);
+        let (_guard, service, _events, root, _) = live(Duration::ZERO);
         let old = root.join("old");
         let new = root.join("new");
         fs::create_dir_all(old.join("child")).unwrap();
         fs::write(old.join("child/Test.txt"), b"x").unwrap();
-        refresh(&service, &events, &root);
-        let before = service.snapshot().unwrap();
+        // The OS watcher reports the same changes in its own batches, so the number of saves
+        // says nothing about which change is in: wait for the row itself.
+        let indexed = |name: &str, size: u64| {
+            let snap = service.snapshot()?;
+            let row = (0..snap.flags.len()).find(|&i| {
+                snap.flags[i] & DEAD == 0 && snap.text(i) == name && snap.size[i] == size
+            })?;
+            Some((snap, row))
+        };
+        service.shared.pending.dirty([key(&root)]);
+        wait_until("new file not indexed", || indexed("Test.txt", 1).is_some());
+        let (before, row) = indexed("Test.txt", 1).unwrap();
         let child = before.lookup_dir(&old.join("child")).unwrap();
-        let row = (0..before.flags.len())
-            .find(|&i| before.text(i) == "Test.txt")
-            .unwrap();
+        // One batch, as a USN catch-up would deliver it: the lock keeps the watcher and the index
+        // thread from seeing the changes one by one.
+        let mut pending = service.shared.pending.state.lock().unwrap();
         fs::rename(&old, &new).unwrap();
         fs::rename(new.join("child/Test.txt"), new.join("child/TEST.txt")).unwrap();
         fs::write(new.join("child/TEST.txt"), b"updated").unwrap();
-        service
-            .shared
-            .pending
-            .dirty([key(&root), key(&old), key(&old.join("child"))]);
-        wait_for(&events, |s| s.saves == 3);
-        let after = service.snapshot().unwrap();
+        pending
+            .dirty
+            .extend([key(&root), key(&old), key(&old.join("child"))]);
+        pending.dirty_since.get_or_insert_with(Instant::now);
+        drop(pending);
+        service.shared.pending.wake.notify_one();
+        wait_until("rename not indexed", || indexed("TEST.txt", 7).is_some());
+        let (after, renamed) = indexed("TEST.txt", 7).unwrap();
+        assert_eq!(renamed, row);
         assert_eq!(after.lookup_dir(&new.join("child")), Some(child));
         assert!(!after.is_root_covered(&old));
         assert_eq!(after.flags.len(), before.flags.len());
-        assert_eq!(after.text(row), "TEST.txt");
-        assert_eq!(after.size[row], 7);
     }
 
     #[test]
@@ -630,7 +751,9 @@ mod tests {
         pending.dirty([PathBuf::from("same"), PathBuf::from("same")]);
         assert_eq!(pending.state.lock().unwrap().dirty.len(), 1);
         pending.dirty((0..MAX_PENDING_DIRTY).map(|i| PathBuf::from(i.to_string())));
-        assert!(pending.state.lock().unwrap().rebuild);
+        pending.dirty([PathBuf::from("ignored")]);
+        let work = pending.wait(Duration::ZERO, None, None);
+        assert!(!work.rebuild && work.dirty.is_empty());
         for _ in 0..100 {
             pending.rebuild();
         }
@@ -648,10 +771,96 @@ mod tests {
         let pending = Pending::default();
         pending.set_dormant(true);
         pending.dirty((0..=MAX_PENDING_DIRTY).map(|i| PathBuf::from(i.to_string())));
+        pending.overflow();
         let st = pending.state.lock().unwrap();
         assert!(!st.rebuild);
-        assert!(st.dirty_overflow);
+        assert!(st.overflow.is_some() && st.mark_overflow);
         assert!(st.dirty.is_empty());
+    }
+
+    #[test]
+    fn rescan_requires_quiet_and_cooldown_and_releases_loading_searches() {
+        let service = IndexService {
+            shared: Arc::default(),
+        };
+        let shared = &service.shared;
+        shared.state.lock().unwrap().ready = true;
+        shared.pending.overflow();
+        let past = Instant::now() - RESCAN_COOLDOWN;
+        assert!(!shared.begin_scan(false, Some((past, Duration::ZERO)), DEFAULT_RESCAN));
+        {
+            let mut state = shared.pending.state.lock().unwrap();
+            state.mark_overflow = false;
+            state.overflow = Some(past);
+        }
+        shared.pending.overflow();
+        assert!(!shared.pending.state.lock().unwrap().mark_overflow);
+        assert!(!shared.begin_scan(false, Some((past, Duration::ZERO)), DEFAULT_RESCAN));
+        shared.pending.state.lock().unwrap().overflow = Some(past);
+        assert!(!shared.begin_scan(
+            false,
+            Some((Instant::now(), Duration::ZERO)),
+            DEFAULT_RESCAN
+        ));
+        shared.load_gate.state.lock().unwrap().loading = true;
+        assert!(shared.begin_scan(false, Some((past, Duration::ZERO)), DEFAULT_RESCAN));
+        assert!(!shared.load_gate.state.lock().unwrap().loading);
+        assert!(service.snapshot().is_none());
+        assert!(!shared.pending.state.lock().unwrap().load_requested);
+        shared.pending.dirty([PathBuf::from("during-scan")]);
+        assert_eq!(shared.pending.state.lock().unwrap().dirty.len(), 1);
+        shared.pending.overflow();
+        assert!(shared.pending.state.lock().unwrap().overflow.is_some());
+        // The scan may have flushed the marker before publishing its result.
+        shared.pending.state.lock().unwrap().mark_overflow = false;
+        let deadline = Instant::now() + HANG;
+        let work = shared.pending.wait(Duration::ZERO, None, Some(deadline));
+        assert!(Instant::now() < deadline);
+        assert!(!work.rebuild && work.dirty.is_empty());
+        assert!(shared.begin_scan(true, Some((Instant::now(), Duration::ZERO)), DEFAULT_RESCAN));
+    }
+
+    #[test]
+    fn rescan_cooldown_grows_with_the_last_scan_and_is_capped() {
+        let secs = Duration::from_secs;
+        for (took, cooldown) in [
+            (0, 300),
+            (30, 300),
+            (31, 310),
+            (75, 750),
+            (180, 1800),
+            (7200, 1800),
+        ] {
+            assert_eq!(DEFAULT_RESCAN.cooldown_after(secs(took)), secs(cooldown));
+        }
+
+        // Injected times: the scan took 10 s, so the next one waits 100 s, not the 100 ms base.
+        let timing = RescanTiming {
+            quiet: Duration::ZERO,
+            cooldown: Duration::from_millis(100),
+        };
+        let took = secs(10);
+        let shared = Shared::default();
+        shared.pending.overflow();
+        let ended = |ago| Some((Instant::now() - secs(ago), took));
+        assert!(!shared.begin_scan(false, ended(50), timing));
+        assert!(shared.pending.state.lock().unwrap().overflow.is_some());
+        assert!(shared.begin_scan(false, ended(100), timing));
+        shared.pending.overflow();
+        assert!(shared.begin_scan(true, ended(0), timing));
+    }
+
+    #[test]
+    fn pending_overflow_immediately_hides_a_still_resident_snapshot() {
+        let service = IndexService {
+            shared: Arc::default(),
+        };
+        service.shared.state.lock().unwrap().ready = true;
+        *service.shared.snapshot.write().unwrap() = Some(Arc::default());
+        assert!(service.snapshot().is_some());
+        service.shared.pending.overflow();
+        assert!(service.snapshot().is_none());
+        assert!(service.shared.pending.state.lock().unwrap().load_requested);
     }
 
     #[test]
@@ -665,10 +874,7 @@ mod tests {
             .open(file.with_extension("tmp"))
             .unwrap();
         service.rebuild();
-        while !matches!(
-            events.recv_timeout(Duration::from_secs(5)).unwrap(),
-            IndexEvent::Error
-        ) {}
+        while !matches!(events.recv_timeout(HANG).unwrap(), IndexEvent::Error) {}
         assert_eq!(service.state().saves, 1);
         assert_eq!(
             disk::load(&file, &CancellationToken::default()).0,
@@ -705,6 +911,7 @@ mod tests {
             Duration::from_millis(10),
             DEFAULT_SAVE_COOLDOWN,
             Duration::from_secs(3600),
+            DEFAULT_RESCAN,
         )
         .unwrap();
         wait_for(&events, |s| s.ready);
@@ -750,20 +957,21 @@ mod tests {
 
     #[test]
     fn idle_eviction_flushes_and_releases_snapshot_from_memory() {
-        let (_guard, service, _, root, file) =
-            live_with_evict(Duration::from_secs(60), Duration::from_millis(150));
-        assert!(service.shared.snapshot.read().unwrap().is_some());
         // Modify a file while resident; idle eviction must flush it before dropping RAM.
-        fs::write(root.join("evict-flush.txt"), b"flush").unwrap();
-        service.shared.pending.dirty([key(&root)]);
-        let start = Instant::now();
-        while service.shared.snapshot.read().unwrap().is_some() {
-            assert!(
-                start.elapsed() < Duration::from_secs(5),
-                "snapshot did not evict"
-            );
-            thread::sleep(Duration::from_millis(15));
-        }
+        let (send_resident, resident) = mpsc::channel();
+        let (_guard, service, _, root, file) = live_with_evict(
+            Duration::from_secs(3600), // Only the eviction itself may save.
+            Duration::from_millis(150),
+            move |shared, root| {
+                let _ = send_resident.send(shared.snapshot.read().unwrap().is_some());
+                fs::write(root.join("evict-flush.txt"), b"flush").unwrap();
+                shared.pending.dirty([key(root)]);
+            },
+        );
+        assert!(resident.recv().unwrap());
+        wait_until("snapshot did not evict", || {
+            service.shared.snapshot.read().unwrap().is_none()
+        });
         assert!(service.state().ready);
         assert_eq!(service.state().saves, 2);
         let on_disk = disk::load(&file, &CancellationToken::default()).1.unwrap();
@@ -771,15 +979,314 @@ mod tests {
             .query_subtree(&root, true, 200)
             .iter()
             .any(|r| r.name.as_str() == "evict-flush.txt"));
-        // Subsequent search reloads cleanly on demand.
-        let reloaded = service
-            .snapshot_for(&root, &CancellationToken::default())
-            .unwrap();
+        // Subsequent search reloads cleanly on demand. With this short idle limit a busy machine
+        // may evict again before the search thread wakes; that search walks live, the next reloads.
+        let reloaded = std::cell::RefCell::new(None);
+        wait_until("search did not reload the index", || {
+            *reloaded.borrow_mut() = service.snapshot_for(&root, &CancellationToken::default());
+            reloaded.borrow().is_some()
+        });
+        let reloaded = reloaded.into_inner().unwrap();
         assert!(reloaded
             .query_subtree(&root, true, 200)
             .iter()
             .any(|r| r.name.as_str() == "evict-flush.txt"));
         service.release();
+    }
+
+    fn restart(
+        root: &Path,
+        file: &Path,
+        timing: RescanTiming,
+        on_state: impl Fn(&IndexState) + Send + 'static,
+    ) -> (IndexService, mpsc::Receiver<IndexEvent>) {
+        let (tx, events) = mpsc::channel();
+        let service = IndexService::start_with_timing(
+            IndexConfig {
+                roots: Some(vec![root.to_owned()]),
+                excluded: vec![],
+                file: file.to_owned(),
+                diagnostics: None,
+                idle_check: Arc::new(|| true),
+            },
+            move |event| {
+                if let IndexEvent::State(state) = &event {
+                    on_state(state);
+                }
+                let _ = tx.send(event);
+            },
+            Duration::from_millis(10),
+            DEFAULT_SAVE_COOLDOWN,
+            DEFAULT_EVICT_IDLE,
+            timing,
+        )
+        .unwrap();
+        wait_for(&events, |s| s.ready);
+        assert!(service.shared.snapshot.read().unwrap().is_none());
+        assert_eq!(service.state().saves, 0);
+        (service, events)
+    }
+
+    fn count_scans_and_saves(
+        events: &mpsc::Receiver<IndexEvent>,
+        mut churn: impl FnMut(),
+    ) -> (usize, usize) {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(1) {
+            churn();
+            thread::sleep(Duration::from_millis(25));
+        }
+        let (mut scans, mut saves) = (0, 0);
+        for event in events.try_iter() {
+            match event {
+                IndexEvent::Scan { .. } => scans += 1,
+                IndexEvent::Save { .. } => saves += 1,
+                _ => {}
+            }
+        }
+        (scans, saves)
+    }
+
+    fn await_marker(file: &Path) {
+        wait_until("no overflow marker", || {
+            disk::load_dirty(file, MAX_PENDING_DIRTY).1
+        });
+    }
+
+    #[test]
+    fn resident_dirty_overflow_releases_snapshot_without_scanning() {
+        let (_guard, service, events, root, file) = live(DEFAULT_SAVE_COOLDOWN);
+        let weak = Arc::downgrade(&service.snapshot().unwrap());
+        let burst = || {
+            service
+                .shared
+                .pending
+                .dirty((0..=MAX_PENDING_DIRTY).map(|i| PathBuf::from(i.to_string())));
+        };
+        burst();
+        wait_until("snapshot still resident", || weak.upgrade().is_none());
+        assert_eq!(count_scans_and_saves(&events, burst), (0, 0));
+        assert!(service
+            .snapshot_for(&root, &CancellationToken::default())
+            .is_none());
+        await_marker(&file);
+    }
+
+    #[test]
+    fn dormant_watcher_reloads_do_not_scan_or_save() {
+        let (_guard, first, _, root, file) = live(Duration::ZERO);
+        first.release();
+        let (service, events) = restart(&root, &file, DEFAULT_RESCAN, |_| {});
+        service.shared.pending.overflow();
+        await_marker(&file); // The index thread has handled the first signal.
+        assert_eq!(
+            count_scans_and_saves(&events, || service.shared.pending.overflow()),
+            (0, 0)
+        );
+    }
+
+    const TEST_RESCAN: RescanTiming = RescanTiming {
+        quiet: Duration::ZERO,
+        cooldown: Duration::from_millis(250),
+    };
+
+    #[test]
+    fn searches_during_repeated_overflow_respect_scan_cooldown() {
+        let (_guard, first, _, root, file) = live(Duration::ZERO);
+        first.release();
+        let (service, events) = restart(&root, &file, TEST_RESCAN, |_| {});
+        let start = Instant::now();
+        let mut scans = 0;
+        while scans < 3 {
+            assert!(start.elapsed() < HANG, "only {scans} scans");
+            service.shared.pending.overflow();
+            let _ = service.snapshot();
+            thread::sleep(Duration::from_millis(5));
+            scans += events
+                .try_iter()
+                .filter(|e| matches!(e, IndexEvent::Scan { .. }))
+                .count() as u32;
+        }
+        // Every scan after the first waited for a full cooldown, however slow the machine is.
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed >= TEST_RESCAN.cooldown * (scans - 1),
+            "{scans} scans in {elapsed:?}"
+        );
+    }
+
+    // Hold only this watcher's callback while its 64 KiB kernel buffer fills.
+    #[test]
+    fn real_watcher_overflow_waits_for_search_and_recovers_new_files() {
+        let (_guard, first, _, root, file) = live(Duration::ZERO);
+        first.release();
+        let (service, events) = restart(&root, &file, TEST_RESCAN, |_| {});
+        let long = "x".repeat(150);
+        let overflowed = || {
+            let state = service.shared.pending.state.lock().unwrap();
+            state.overflow.is_some()
+        };
+        let mut round = 0;
+        while !overflowed() {
+            // A busy machine may not have parked the callback yet: no overflow, so go again.
+            round += 1;
+            assert!(round <= 5, "the watcher never overflowed");
+            let lock = service.shared.pending.state.lock().unwrap();
+            fs::write(root.join(format!("wake-{round}.txt")), b"x").unwrap();
+            thread::sleep(Duration::from_millis(500)); // Let the 300 ms watch batch reach the lock.
+            for i in 0..700 {
+                fs::write(root.join(format!("{round}-{i}-{long}.txt")), b"x").unwrap();
+            }
+            drop(lock);
+            let start = Instant::now();
+            while !overflowed() && start.elapsed() < Duration::from_secs(4) {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+        await_marker(&file);
+        assert!(!events
+            .try_iter()
+            .any(|e| matches!(e, IndexEvent::Scan { .. } | IndexEvent::Save { .. })));
+        assert!(service
+            .snapshot_for(&root, &CancellationToken::default())
+            .is_none());
+        wait_for_one_rescan(&events);
+        let snap = service.snapshot().unwrap();
+        let last = format!("{round}-699-{long}.txt");
+        assert!(snap
+            .query_subtree(&root, true, 10_000)
+            .iter()
+            .any(|r| r.name.as_str() == last));
+        assert!(!disk::dirty_path(&file).exists());
+    }
+
+    fn wait_for_one_rescan(events: &mpsc::Receiver<IndexEvent>) {
+        let until = Instant::now() + HANG;
+        let mut scans = 0;
+        let mut seen = Vec::new();
+        loop {
+            let event = events
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| panic!("no saved rescan; events: {seen:?}"));
+            match &event {
+                IndexEvent::Scan { .. } => scans += 1,
+                IndexEvent::State(s) if s.saves == 1 => break,
+                _ => {}
+            }
+            seen.push(event);
+        }
+        assert_eq!(scans, 1);
+    }
+
+    #[test]
+    fn overflow_survives_restart_until_the_first_search() {
+        let (_guard, first, _, root, file) = live(DEFAULT_SAVE_COOLDOWN);
+        first.shared.pending.overflow();
+        first.shared.pending.dirty([root.clone()]);
+        first.release();
+        assert!(disk::load_dirty(&file, MAX_PENDING_DIRTY).1);
+        let (service, events) = restart(&root, &file, DEFAULT_RESCAN, |_| {});
+        assert!(service.snapshot().is_none());
+        wait_for_one_rescan(&events);
+        assert!(service.snapshot().is_some());
+        assert!(!disk::dirty_path(&file).exists());
+    }
+
+    #[test]
+    fn initial_scan_overflow_saves_header_and_defers_rescan_across_restart() {
+        let guard = fixture();
+        let root = guard.path().join("tree");
+        let file = guard.path().join("index.bin");
+        fs::create_dir(&root).unwrap();
+        let config = || IndexConfig {
+            roots: Some(vec![root.clone()]),
+            excluded: vec![],
+            file: file.clone(),
+            diagnostics: None,
+            idle_check: Arc::new(|| true),
+        };
+        let (send_pending, pending) = mpsc::channel::<Arc<Pending>>();
+        let (tx, events) = mpsc::channel();
+        let first = IndexService::start(config(), move |event| {
+            // The initial scanning state precedes begin_scan. Inject after it, before saving.
+            if matches!(event, IndexEvent::Scan { .. }) {
+                pending.recv_timeout(HANG).unwrap().overflow();
+            }
+            let _ = tx.send(event);
+        })
+        .unwrap();
+        send_pending.send(first.shared.pending.clone()).unwrap();
+        wait_for(&events, |s| s.ready);
+        assert_eq!(first.state().saves, 1);
+        assert_eq!(disk::peek_header(&file).0, LoadStatus::Ok);
+        await_marker(&file);
+        assert!(first.snapshot().is_none());
+        first.release();
+
+        let (tx, events) = mpsc::channel();
+        let second = IndexService::start(config(), move |event| {
+            let _ = tx.send(event);
+        })
+        .unwrap();
+        loop {
+            match events.recv_timeout(HANG).unwrap() {
+                IndexEvent::Scan { .. } | IndexEvent::Save { .. } => {
+                    panic!("unexpected startup work")
+                }
+                IndexEvent::State(s) if s.ready => break,
+                _ => {}
+            }
+        }
+        assert_eq!(second.state().saves, 0);
+        assert!(second.snapshot().is_none());
+        wait_for_one_rescan(&events);
+        assert!(second.snapshot().is_some());
+        assert!(!disk::dirty_path(&file).exists());
+        second.release();
+    }
+
+    #[test]
+    fn overflow_during_rescan_keeps_marker_and_hides_snapshot() {
+        let (_guard, first, _, root, file) = live(Duration::ZERO);
+        first.release();
+        let (started, scanning) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let (service, events) = restart(&root, &file, TEST_RESCAN, move |s| {
+            if s.scanning {
+                started.send(()).unwrap();
+                let _ = paused.recv_timeout(HANG);
+            }
+        });
+        service.shared.pending.overflow();
+        assert!(service.snapshot().is_none());
+        scanning.recv_timeout(HANG).unwrap();
+        service.shared.pending.overflow();
+        resume.send(()).unwrap();
+        wait_for(&events, |s| !s.scanning);
+        await_marker(&file);
+        assert!(service.snapshot().is_none());
+    }
+
+    #[test]
+    fn search_does_not_wait_for_a_full_scan_without_snapshot() {
+        let (_guard, first, _, root, file) = live(Duration::ZERO);
+        first.release();
+        let (started, scanning) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let (service, events) = restart(&root, &file, DEFAULT_RESCAN, move |s| {
+            if s.scanning {
+                started.send(()).unwrap();
+                let _ = paused.recv_timeout(HANG);
+            }
+        });
+        service.rebuild();
+        scanning.recv_timeout(HANG).unwrap();
+        let start = Instant::now();
+        assert!(service.snapshot().is_none());
+        // The scan is still held open, so a search waiting for it would sit out the whole guard.
+        assert!(start.elapsed() < HANG / 2);
+        resume.send(()).unwrap();
+        wait_for_one_rescan(&events);
     }
 
     #[test]
@@ -806,15 +1313,16 @@ mod tests {
                 Duration::from_secs(1),
                 DEFAULT_SAVE_COOLDOWN,
                 DEFAULT_EVICT_IDLE,
+                DEFAULT_RESCAN,
                 move |event| {
                     if matches!(event, IndexEvent::Load { .. }) {
                         loaded.send(()).unwrap();
-                        delayed.recv_timeout(Duration::from_secs(5)).unwrap();
+                        delayed.recv_timeout(HANG).unwrap();
                     }
                 },
             )
         });
-        observed.recv_timeout(Duration::from_secs(5)).unwrap();
+        observed.recv_timeout(HANG).unwrap();
         let before = Instant::now();
         service.release();
         let elapsed = before.elapsed();
@@ -1390,12 +1898,15 @@ fn run(
     batch: Duration,
     save_cooldown: Duration,
     evict_idle: Duration,
+    rescan: RescanTiming,
     report: impl Fn(IndexEvent),
 ) {
     struct FinishGate<'a>(&'a Shared);
     impl Drop for FinishGate<'_> {
         fn drop(&mut self) {
             self.0.load_gate.finish(true);
+            // Cancellation may exit mid-scan, before the normal worker wake.
+            let _ = self.0.persist_overflow();
         }
     }
     let _finish = FinishGate(shared);
@@ -1437,7 +1948,7 @@ fn run(
                 } => {
                     let _ = armed.try_send(());
                 }
-                WatchEvent::Reload => pending.rebuild(),
+                WatchEvent::Reload => pending.overflow(),
                 WatchEvent::Changes(changes) => {
                     let dirs: HashSet<_> = changes
                         .into_iter()
@@ -1507,7 +2018,7 @@ fn run(
 
     let mut published: Option<Arc<IndexSnapshot>> = None;
     let mut dormant_dirty: HashSet<PathBuf> = HashSet::new();
-    let mut dormant_overflow = false;
+    let mut last_scan: LastScan = None;
     let mut usn_checked = false;
     let mut rebuild = !header_matches;
     let mut dirty = HashSet::new();
@@ -1520,7 +2031,15 @@ fn run(
     if header_matches {
         let (saved_dirty, overflow) = disk::load_dirty(&config.file, MAX_PENDING_DIRTY);
         dormant_dirty = saved_dirty;
-        dormant_overflow = overflow;
+        if overflow {
+            let mut pending = shared.pending.state.lock().unwrap();
+            let now = Instant::now();
+            pending
+                .overflow
+                .get_or_insert(now.checked_sub(rescan.quiet).unwrap_or(now));
+            pending.dirty.clear();
+            pending.dirty_since = None;
+        }
         shared.pending.set_dormant(true);
         let mut st = shared.state.lock().unwrap();
         st.ready = true;
@@ -1546,18 +2065,29 @@ fn run(
 
     let mut initial = !header_matches;
     while !shared.stop.is_cancelled() {
+        let overflow = shared.pending.state.lock().unwrap().overflow.is_some();
+        if overflow {
+            if shared.persist_overflow().is_err() {
+                report(IndexEvent::Error);
+            }
+            shared.pending.set_dormant(true);
+            shared.snapshot.write().unwrap().take();
+            published = None;
+            dormant_dirty.clear();
+            dirty.clear();
+            checkpoint_pending = false;
+            last_saved_at = None;
+            retry_at = None;
+        }
         // 1. Handle on-demand load while dormant.
         let mut notify_load = load_requested;
+        let scan_requested = overflow && load_requested;
         if published.is_none() && (load_requested || save_now) && !rebuild {
-            if dormant_overflow {
-                // Do not block the waiting search on a full rebuild; let it live-walk while we rebuild.
+            if overflow {
                 if notify_load {
                     shared.load_gate.finish(false);
                     notify_load = false;
                 }
-                rebuild = true;
-                dormant_overflow = false;
-                dormant_dirty.clear();
             } else {
                 let load_start = Instant::now();
                 let (load_status, loaded, load_bytes) = {
@@ -1649,12 +2179,14 @@ fn run(
                     }
                     rebuild = true;
                     dormant_dirty.clear();
-                    dormant_overflow = false;
                 }
             }
         }
 
         // 2. Handle full rebuild or live incremental refresh while resident.
+        if rebuild || scan_requested {
+            rebuild = shared.begin_scan(rebuild, last_scan, rescan);
+        }
         let scanning = rebuild || (published.is_some() && !dirty.is_empty());
         let mut mutated = false;
         if scanning {
@@ -1668,18 +2200,14 @@ fn run(
             let start = Instant::now();
             let mut jobs = VecDeque::new();
             if rebuild {
-                if initial {
-                    let mut pending = shared.pending.state.lock().unwrap();
-                    if pending.stop {
-                        return;
-                    }
-                    pending.dirty.clear();
-                    pending.dirty_since = None;
-                    pending.dirty_overflow = false;
-                    pending.rebuild = false;
+                // A forced rebuild may have raced a fresh overflow since the last wake.
+                if shared.persist_overflow().is_err() {
+                    report(IndexEvent::Error);
+                }
+                if shared.stop.is_cancelled() {
+                    return;
                 }
                 dormant_dirty.clear();
-                dormant_overflow = false;
                 let mut fresh = IndexSnapshot {
                     excluded: excluded.clone(),
                     ..Default::default()
@@ -1718,6 +2246,7 @@ fn run(
                 fresh.finalize_ids();
                 fresh.reindex();
                 fresh.shrink_to_fit();
+                last_scan = Some((Instant::now(), start.elapsed()));
                 report(IndexEvent::Scan {
                     ms: ms(start),
                     entries: fresh.flags.len(),
@@ -1784,6 +2313,8 @@ fn run(
         let due = retry_at.or_else(|| last_saved_at.map(|t| t + save_cooldown));
         let saving = published.is_some()
             && checkpoint_pending
+            // A valid header lets the next startup defer recovery to the first search.
+            && (initial || shared.pending.state.lock().unwrap().overflow.is_none())
             && (save_now || evict_due || due.is_none_or(|t| t <= now));
         let mut failed = false;
         if saving {
@@ -1794,13 +2325,19 @@ fn run(
                     if shared.stop.is_cancelled() {
                         return;
                     }
-                    disk::save(&config.file, snap, &shared.stop)
+                    let saved = disk::save(&config.file, snap, &shared.stop);
+                    if saved.is_ok() {
+                        let pending = shared.pending.state.lock().unwrap();
+                        if pending.overflow.is_none() {
+                            disk::remove_dirty(&config.file);
+                        }
+                    }
+                    saved
                 };
                 if shared.stop.is_cancelled() {
                     return;
                 }
                 if let Ok(bytes) = saved {
-                    disk::remove_dirty(&config.file);
                     last_saved_at = Some(Instant::now());
                     checkpoint_pending = false;
                     retry_at = None;
@@ -1866,17 +2403,13 @@ fn run(
             .pending
             .wait(batch, checkpoint_deadline, evict_deadline);
         if work.stop {
-            if published.is_none() && !dormant_overflow && !work.dirty_overflow {
+            if published.is_none() && shared.pending.state.lock().unwrap().overflow.is_none() {
                 dormant_dirty.extend(work.dirty);
                 if !dormant_dirty.is_empty() && dormant_dirty.len() <= MAX_PENDING_DIRTY {
                     disk::save_dirty(&config.file, &dormant_dirty);
                 }
             }
             return;
-        }
-        if work.dirty_overflow {
-            dormant_overflow = true;
-            dormant_dirty.clear();
         }
         rebuild = work.rebuild;
         load_requested = work.load_requested;

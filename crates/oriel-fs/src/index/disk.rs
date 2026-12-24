@@ -516,8 +516,11 @@ pub(super) fn load_dirty(index_file: &Path, cap: usize) -> (HashSet<PathBuf>, bo
     if meta.len() > MAX_DIRTY_FILE_BYTES {
         return (HashSet::new(), true);
     }
+    read_dirty(BufReader::new(file), cap)
+}
+
+fn read_dirty(reader: impl BufRead, cap: usize) -> (HashSet<PathBuf>, bool) {
     let mut dirs = HashSet::new();
-    let reader = BufReader::new(file);
     for line in reader.lines() {
         let Ok(line) = line else {
             return (HashSet::new(), false);
@@ -526,12 +529,35 @@ pub(super) fn load_dirty(index_file: &Path, cap: usize) -> (HashSet<PathBuf>, bo
         if trimmed.is_empty() {
             continue;
         }
-        if dirs.len() >= cap {
+        if trimmed == "*" || dirs.len() >= cap {
             return (HashSet::new(), true);
         }
         dirs.insert(key(Path::new(trimmed)));
     }
     (dirs, false)
+}
+
+#[test]
+fn overflow_marker_supersedes_saved_directories() {
+    assert_eq!(
+        read_dirty(&b"first\r\n*\r\nlast\n"[..], 3),
+        (HashSet::new(), true)
+    );
+    assert_eq!(read_dirty(&b"*\n"[..], 3), (HashSet::new(), true));
+    assert_eq!(
+        read_dirty(&b"first\n"[..], 3),
+        (HashSet::from([PathBuf::from("first")]), false)
+    );
+}
+
+pub(super) fn save_overflow(index_file: &Path) -> io::Result<()> {
+    let path = dirty_path(index_file);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut file = fs::File::create(path)?;
+    file.write_all(b"*\n")?;
+    file.sync_all()
 }
 
 pub(super) fn save_dirty(index_file: &Path, dirs: &HashSet<PathBuf>) {
