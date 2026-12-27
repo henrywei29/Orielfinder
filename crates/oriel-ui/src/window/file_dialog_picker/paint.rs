@@ -292,7 +292,49 @@ fn file_glyph(ext: &[u16]) -> &'static str {
     }
 }
 
+fn recover_once(
+    pending: &mut bool,
+    failure: DrawError,
+    rebuild: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    // Resizing successfully does not prove the new device can present a frame.
+    if *pending {
+        return Err(failure.error);
+    }
+    rebuild()?;
+    *pending = true;
+    Ok(())
+}
+
 impl Picker {
+    pub(super) fn handle_device_error(&mut self, failure: DrawError) {
+        if let Some(diag) = &self.diag {
+            render::log_device_error(diag, &self.g, &failure);
+        }
+        let result = recover_once(&mut self.recovery_pending, failure, || {
+            // SAFETY: the picker owns this live window and its renderer on this STA.
+            let monitor = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+            self.g.recover(monitor)
+        });
+        if let Err(e) = result {
+            if let Some(diag) = &self.diag {
+                error(diag, &format!("picker device recovery failed: {e}"));
+                record(diag, "device_recovery_failed", &[]);
+            }
+            self.failure();
+            return;
+        }
+        if let Some(diag) = &self.diag {
+            record(
+                diag,
+                "device_recovery",
+                &[("adapter", &self.g.adapter_name)],
+            );
+        }
+        self.dirty = true;
+        invalidate(self.hwnd);
+    }
+
     pub(super) fn paint(&mut self) -> Result<()> {
         if self.cache.count > 1024 || self.cache.widths.len() > 256 {
             self.cache = Cache::default();
@@ -317,6 +359,10 @@ impl Picker {
                 GetActiveWindow() == self.hwnd,
             )
         };
+        #[cfg(test)]
+        let inject_loss = std::mem::take(&mut self.inject_loss);
+        #[cfg(not(test))]
+        let inject_loss = false;
         let draw = self.g.draw(
             |f| {
                 let dragging = self.dragging_splitter.is_some();
@@ -722,13 +768,17 @@ impl Picker {
                 c.button(g.cancel, labels.cancel, false);
                 c.button(g.ok, layout::primary(req, labels), true);
             },
-            false,
+            inject_loss,
         );
-        if let Err(error) = draw {
-            // Name the failed step: get_dc, bind_dc, end_draw or present.
-            let detail = format!("{}: {}", error.source, error.error.message());
-            return Err(Error::new(error.error.code(), detail));
+        if let Err(failure) = draw {
+            if matches!(failure.source, "end_draw" | "present") {
+                self.handle_device_error(failure);
+                return Ok(());
+            }
+            let detail = format!("{}: {}", failure.source, failure.error.message());
+            return Err(Error::new(failure.error.code(), detail));
         }
+        self.recovery_pending = false;
         self.dirty = false;
         REPAINT.set(false);
         // SAFETY: direct D2D paint covers the client, avoid a second WM_PAINT.
@@ -753,4 +803,50 @@ fn folder_tag<'a>(
     }
     let tag = store.get_cached_tag(&model.entry_path(row)?)?;
     (tag != FolderTagColor::None).then_some((tag, store))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED;
+
+    fn removed(source: &'static str) -> DrawError {
+        DrawError {
+            source,
+            error: DXGI_ERROR_DEVICE_REMOVED.into(),
+        }
+    }
+
+    #[test]
+    fn device_loss_allows_one_rebuild_until_a_frame_is_presented() {
+        for source in ["present", "end_draw", "resize_buffers"] {
+            let mut pending = false;
+            let mut rebuilt = false;
+            recover_once(&mut pending, removed(source), || {
+                rebuilt = true;
+                Ok(())
+            })
+            .unwrap();
+            assert!(rebuilt && pending, "{source}");
+        }
+    }
+
+    #[test]
+    fn device_loss_during_recovery_does_not_start_another_rebuild() {
+        let mut pending = true;
+        assert!(recover_once(&mut pending, removed("present"), || {
+            panic!("a second rebuild would keep the caller waiting")
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn device_loss_propagates_exhausted_hardware_and_warp_recovery() {
+        let mut pending = false;
+        let result = recover_once(&mut pending, removed("resize_buffers"), || {
+            Err(E_FAIL.into())
+        });
+        assert_eq!(result.unwrap_err().code(), E_FAIL);
+        assert!(!pending);
+    }
 }

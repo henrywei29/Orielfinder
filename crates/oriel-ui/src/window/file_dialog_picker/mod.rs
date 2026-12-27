@@ -110,6 +110,7 @@ fn run_initialized(req: PickerRequest, caller: &Caller) -> io::Result<PickerResp
             return Err(io::Error::other(e));
         }
     };
+    picker.diag = Some(diag);
     let send = picker.jobs.sender();
     registration.takes_found_items(move |item| send(Update::Found(item)));
     let window = hwnd.0 as isize;
@@ -159,6 +160,10 @@ struct Picker {
     client_px: (i32, i32),
     g: Gfx,
     gpu: Option<GpuReceiver>,
+    diag: Option<SharedDiagnostics>,
+    recovery_pending: bool,
+    #[cfg(test)]
+    inject_loss: bool,
     engine: TextEngine,
     fonts: u64,
     cache: paint::Cache,
@@ -224,6 +229,10 @@ impl Picker {
             fonts: 0,
             g,
             gpu: None,
+            diag: None,
+            recovery_pending: false,
+            #[cfg(test)]
+            inject_loss: false,
             cache: Default::default(),
             jobs: Jobs::new(slot.clone()),
             slot,
@@ -332,10 +341,10 @@ impl Picker {
             if SIDEBAR.replace(false) {
                 self.reload_sidebar(&paths);
             }
-            if RESIZE.replace(false) {
+            if self.response.is_none() && RESIZE.replace(false) {
                 self.resize()?;
             }
-            if self.dirty || REPAINT.get() {
+            if self.response.is_none() && (self.dirty || REPAINT.get()) {
                 self.paint()?;
             }
         }
@@ -356,7 +365,16 @@ impl Picker {
         }
         self.g.set_dpi(self.dpi);
         if self.client_px != (rect.right, rect.bottom) {
-            self.g.resize(rect.right as u32, rect.bottom as u32)?;
+            if let Err(error) = self.g.resize(rect.right as u32, rect.bottom as u32) {
+                self.handle_device_error(DrawError {
+                    source: "resize_buffers",
+                    error,
+                });
+                if self.response.is_some() {
+                    return Ok(());
+                }
+                // The rebuilt swap chain already uses the current client size.
+            }
             self.client_px = (rect.right, rect.bottom);
         }
         self.label_widths = layout::LabelWidths::measure(

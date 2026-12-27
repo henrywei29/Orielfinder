@@ -155,7 +155,51 @@ mod tests {
     impl Drop for Dialog {
         fn drop(&mut self) {
             self.picker.slot.store(0, Ordering::Release);
+            self.picker.g.detach_window_target();
             native::destroy(self.picker.hwnd);
+        }
+    }
+
+    #[cfg(not(feature = "release"))]
+    #[test]
+    fn device_loss_preserves_the_open_and_save_dialog_until_repeated_failure() {
+        for mode in [PickerMode::OpenSingle, PickerMode::Save] {
+            let mut dialog = Dialog::new(mode, "*.txt");
+            let file = dialog.inside().join("report.txt");
+            dialog.found(file.clone());
+            dialog.wait_for_folder();
+            let picker = &mut dialog.picker;
+            picker.resize().unwrap();
+            picker.set_name("edited.txt");
+            // SAFETY: the hidden dialog belongs to this test thread.
+            let monitor = unsafe { MonitorFromWindow(picker.hwnd, MONITOR_DEFAULTTONEAREST) };
+            picker.g.recover(monitor).unwrap();
+            picker.paint().unwrap();
+
+            picker.inject_loss = true;
+            picker.paint().unwrap();
+            assert!(picker.recovery_pending && picker.dirty);
+            picker.paint().unwrap();
+            assert!(!picker.recovery_pending && !picker.dirty);
+            assert!(picker.response.is_none());
+            assert_eq!(dialog.picker.model.folder, dialog.inside());
+            assert_eq!(dialog.selected(), [file]);
+            assert_eq!(dialog.name(), "edited.txt");
+
+            let picker = &mut dialog.picker;
+            picker.inject_loss = true;
+            picker.paint().unwrap();
+            assert!(picker.recovery_pending && picker.response.is_none());
+            picker.inject_loss = true;
+            picker.paint().unwrap();
+            assert_eq!(
+                dialog.picker.response,
+                Some(PickerResponse::FallbackToNative {
+                    folder: Some(dialog.inside()),
+                    file_name: "edited.txt".into(),
+                    file_type_index: 1,
+                })
+            );
         }
     }
 

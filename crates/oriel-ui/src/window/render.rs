@@ -15,6 +15,24 @@ pub(super) fn validate_direct_paint(hwnd: HWND) {
     }
 }
 
+pub(super) fn log_device_error(diag: &SharedDiagnostics, g: &Gfx, failure: &DrawError) {
+    let hr = format!("0x{:08X}", failure.error.code().0 as u32);
+    let removed = g.removed_reason();
+    record(
+        diag,
+        "device_lost",
+        &[
+            ("source", failure.source),
+            ("hresult", &hr),
+            ("removed_reason", &removed),
+        ],
+    );
+    error(
+        diag,
+        &format!("{} failed: {hr}; removed_reason={removed}", failure.source),
+    );
+}
+
 #[derive(Clone, Copy)]
 struct PanePaint {
     id: PaneId,
@@ -437,21 +455,7 @@ impl App {
     pub(super) fn handle_device_error(&mut self, failure: DrawError) {
         #[cfg(not(feature = "release"))]
         self.abort_hold_on_render_error();
-        let hr = format!("0x{:08X}", failure.error.code().0 as u32);
-        let removed = self.g.removed_reason();
-        record(
-            &self.diag,
-            "device_lost",
-            &[
-                ("source", failure.source),
-                ("hresult", &hr),
-                ("removed_reason", &removed),
-            ],
-        );
-        error(
-            &self.diag,
-            &format!("{} failed: {hr}; removed_reason={removed}", failure.source),
-        );
+        log_device_error(&self.diag, &self.g, &failure);
         self.dirty = false;
         if self.recovery_pending {
             self.render_suspended = true;
