@@ -972,6 +972,129 @@ const NON_COLOURS: &[&str] = &[
     "0x2545_F491_",
 ];
 
+#[test]
+fn colour_scan_skips_only_test_file_suffixes() {
+    for name in ["tests.rs", "activation_test.rs", "picture_tests.rs"] {
+        assert!(is_test_file(name), "{name}");
+    }
+    for name in [
+        "paint.rs",
+        "test_hook.rs",
+        "contest.rs",
+        "search_tests_helper.rs",
+    ] {
+        assert!(!is_test_file(name), "{name}");
+    }
+}
+
+fn is_test_file(name: &str) -> bool {
+    name == "tests.rs" || has_test_suffix(name)
+}
+
+fn has_test_suffix(name: &str) -> bool {
+    name.ends_with("_test.rs") || name.ends_with("_tests.rs")
+}
+
+#[test]
+fn test_file_declarations_require_test_cfg() {
+    // A file with no declaration in either source tree cannot enter the product
+    // through a module here. Integration tests can still load it via #[path].
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut failures = Vec::new();
+    check_module_declarations(&root.join("src"), &mut failures);
+    check_module_declarations(&root.join("../oriel-render/src"), &mut failures);
+    assert!(
+        failures.is_empty(),
+        "missing test cfg:\n{}",
+        failures.join("\n")
+    );
+}
+
+fn check_module_declarations(dir: &Path, failures: &mut Vec<String>) {
+    for entry in std::fs::read_dir(dir).expect("source tree") {
+        let path = entry.expect("source entry").path();
+        if path.is_dir() {
+            check_module_declarations(&path, failures);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            let source = std::fs::read_to_string(&path).expect("Rust source");
+            check_modules_in_source(&path, &source, failures);
+        }
+    }
+}
+
+fn requires_test(attribute: &str) -> bool {
+    if attribute == "#[cfg(test)]" {
+        return true;
+    }
+    // Only a direct condition of all(...) is mandatory. An inner any(...) can
+    // also match production builds even when one of its alternatives is test.
+    let Some(conditions) = attribute
+        .strip_prefix("#[cfg(all(")
+        .and_then(|s| s.strip_suffix("))]"))
+    else {
+        return false;
+    };
+    let mut depth = 0;
+    let mut terms = conditions.split(|ch| {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        ch == ',' && depth == 0
+    });
+    terms.any(|term| term.trim() == "test")
+}
+
+fn check_modules_in_source(path: &Path, source: &str, failures: &mut Vec<String>) {
+    let mut test_only = false;
+    let mut module_path = None;
+    for (index, line) in source.lines().enumerate() {
+        let line = line.split("//").next().unwrap_or_default().trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with("#[") {
+            test_only |= requires_test(line);
+            if line.starts_with("#[path") {
+                module_path = line.split('"').nth(1);
+            }
+            continue;
+        }
+        // Read from the end so pub(crate) and pub(super) work like private modules.
+        let mut words = line.split_whitespace().rev();
+        let name = words.next().and_then(|word| word.strip_suffix(';'));
+        if let (Some(name), Some("mod")) = (name, words.next()) {
+            let default_file = format!("{name}.rs");
+            let file = module_path.unwrap_or(&default_file);
+            if has_test_suffix(file) && !test_only {
+                failures.push(format!("{}:{}: {file}", path.display(), index + 1));
+            }
+        }
+        test_only = false;
+        module_path = None;
+    }
+}
+
+#[test]
+fn each_module_declaration_must_require_test_even_under_an_alias() {
+    let source = r#"
+        #[cfg(all(windows, test))]
+        pub(crate) mod sample_tests;
+        #[cfg(not(test))]
+        #[path = "sample_tests.rs"]
+        mod alias;
+        #[cfg(all(any(windows, test, unix), debug_assertions))]
+        mod extra_test;
+    "#;
+    let mut failures = Vec::new();
+    check_modules_in_source(Path::new("mod.rs"), source, &mut failures);
+    assert_eq!(
+        failures,
+        ["mod.rs:6: sample_tests.rs", "mod.rs:8: extra_test.rs"]
+    );
+}
+
 fn scan(path: &Path, failures: &mut Vec<String>) {
     for entry in std::fs::read_dir(path).expect("source tree").flatten() {
         let path = entry.path();
@@ -985,7 +1108,8 @@ fn scan(path: &Path, failures: &mut Vec<String>) {
         } else if path.extension().is_some_and(|e| e == "rs")
             && path
                 .file_name()
-                .is_none_or(|n| n != "theme.rs" && n != "tests.rs")
+                .and_then(|name| name.to_str())
+                .is_none_or(|name| name != "theme.rs" && !is_test_file(name))
         {
             let source = std::fs::read_to_string(&path)
                 .expect("Rust source")
