@@ -20,6 +20,7 @@ impl IndexSnapshot {
         let total_rows: usize = roots.iter().map(|(_, rows)| 1 + rows.len()).sum();
         let mut snapshot = Self {
             content_version,
+            network: roots.iter().any(|(root, _)| crate::path::is_network(root)),
             strings: StringPool::with_capacity(
                 total_rows.min(65_536),
                 total_rows.min(65_536).saturating_mul(20),

@@ -67,7 +67,10 @@ impl Sources {
         hidden: bool,
         cancel: &CancellationToken,
     ) -> ComputerContent {
-        let mut found = ComputerContent::default();
+        let mut found = ComputerContent {
+            is_incomplete: indexes.iter().any(|index| index.is_network()),
+            ..Default::default()
+        };
         for drive in drives_in(indexes) {
             if cancel.is_cancelled() {
                 break;

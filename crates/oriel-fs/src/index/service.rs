@@ -60,6 +60,9 @@ pub enum IndexUpdates {
     /// [`IndexService::refresh`] reads the folders again. Between two times nothing stays open, so
     /// the drive can be removed.
     OnRequest,
+    /// For one folder on a server. Windows reports changes there as well, but not every server
+    /// does, and the connection can be gone at any time. Nobody waits for such an index.
+    Network,
 }
 
 impl Default for IndexConfig {
@@ -169,6 +172,9 @@ const DEFAULT_RESCAN: RescanTiming = RescanTiming {
 #[derive(Default)]
 struct PendingState {
     stop: bool,
+    /// A detached watcher can still report a failure after its replacement starts.
+    watch_number: u64,
+    watch_ended: bool,
     dormant: bool,
     rebuild: bool,
     refresh: bool,
@@ -299,6 +305,29 @@ impl Pending {
         }
     }
 
+    fn begin_watch(&self) -> u64 {
+        let mut state = self.state.lock().unwrap();
+        state.watch_number += 1;
+        state.watch_ended = false;
+        state.watch_number
+    }
+
+    fn end_watch(&self, number: u64) {
+        let mut state = self.state.lock().unwrap();
+        if number == state.watch_number {
+            state.watch_ended = true;
+            self.wake.notify_one();
+        }
+    }
+
+    /// Whether the watcher has ended, and whether it has reported less than there was.
+    fn take_missed_changes(&self) -> (bool, bool) {
+        let mut state = self.state.lock().unwrap();
+        state.mark_overflow = false;
+        let has_overflowed = state.overflow.take().is_some();
+        (std::mem::take(&mut state.watch_ended), has_overflowed)
+    }
+
     fn has_overflowed(&self) -> bool {
         self.state.lock().unwrap().overflow.is_some()
     }
@@ -387,7 +416,11 @@ impl Pending {
     fn wait(&self, batch: Duration, checkpoint: Option<Instant>, evict: Option<Instant>) -> Work {
         let mut state = self.state.lock().unwrap();
         loop {
-            if state.stop || state.mark_overflow || (!state.dormant && state.overflow.is_some()) {
+            if state.stop
+                || state.mark_overflow
+                || state.watch_ended
+                || (!state.dormant && state.overflow.is_some())
+            {
                 return Self::take_work(&mut state);
             }
             if state.dormant {
@@ -513,7 +546,7 @@ impl Shared {
         // Release waits for disk I/O even when the worker got here first.
         let _io = self.disk_io.lock().unwrap_or_else(|e| e.into_inner());
         let mut pending = self.pending.state.lock().unwrap();
-        if self.updates == IndexUpdates::OnRequest || pending.handed_over || !pending.stop {
+        if self.updates != IndexUpdates::Watched || pending.handed_over || !pending.stop {
             return Ok(());
         }
         pending.handed_over = true;
@@ -549,7 +582,8 @@ impl Shared {
             return false;
         }
         // Invalidate before consuming the debt. Searches see either overflow or scanning.
-        if pending.overflow.take().is_some() {
+        // Those of a share keep the old names, because the server may be gone again.
+        if pending.overflow.take().is_some() && self.updates != IndexUpdates::Network {
             self.snapshot.write().unwrap().take();
         }
         self.state.lock().unwrap().scanning = true;
@@ -648,6 +682,16 @@ impl IndexService {
             return None;
         }
         self.shared.pending.wait_for_own_changes(cancel);
+        if self.shared.updates == IndexUpdates::Network {
+            if self.shared.stop.is_cancelled() || cancel.is_cancelled() {
+                return None;
+            }
+            // It is always in memory. Its thread could not load it for this search, because it may
+            // be waiting for a server that is gone.
+            let snapshot = self.shared.snapshot.read().unwrap().clone()?;
+            let is_covered = root.is_none_or(|root| snapshot.is_root_covered(root));
+            return is_covered.then_some(snapshot);
+        }
         let mut gate = self.shared.load_gate.state.lock().unwrap();
         if gate.closed || self.shared.stop.is_cancelled() || cancel.is_cancelled() {
             return None;
@@ -1302,7 +1346,7 @@ mod tests {
             };
             for (job, _) in jobs {
                 let rows = read(&job.path, &|| {
-                    listing(&job, &config, &CancellationToken::default())
+                    list_local_folder(&job, &config, &CancellationToken::default())
                 });
                 if results.send((job, rows)).is_err() {
                     break;
@@ -2207,6 +2251,14 @@ fn drive_type(root: &Path) -> u32 {
 }
 
 fn roots(config: &IndexConfig) -> Option<Vec<PathBuf>> {
+    if config.updates == IndexUpdates::Network {
+        // Whether it is there is only known after the server has answered.
+        let mut folders = config.roots.clone()?;
+        folders.retain(|folder| {
+            oriel_core::settings::valid_index_path(folder) && !skipped(folder, &config.excluded)
+        });
+        return (folders.len() == 1).then_some(folders);
+    }
     let mut roots = match &config.roots {
         Some(paths) => paths.clone(),
         None => drives::scope(&drives::connected(None)?, None, &config.excluded, false).main,
@@ -2243,30 +2295,33 @@ fn is_entered(attributes: u32, tag: u32) -> bool {
 
 /// The same for a folder of which only the path is known. It may have changed meanwhile.
 fn can_enter(folder: &Path) -> bool {
-    let Ok(metadata) = std::fs::symlink_metadata(folder) else {
-        return false;
-    };
+    ask_whether_to_enter(folder).unwrap_or(false)
+}
+
+fn ask_whether_to_enter(folder: &Path) -> io::Result<bool> {
+    let metadata = std::fs::symlink_metadata(folder)?;
     let attributes = metadata.file_attributes();
     // This runs for every folder, and hardly any of them makes the second question necessary.
     let tag = if attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-        reparse_tag(folder)
+        reparse_tag(folder)?
     } else {
-        Some(0)
+        0
     };
     // `is_dir` would leave links out as well. Which links lead away is decided in one place only.
     let is_folder = attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
-    is_folder && tag.is_some_and(|tag| is_entered(attributes, tag))
+    Ok(is_folder && is_entered(attributes, tag))
 }
 
-fn reparse_tag(path: &Path) -> Option<u32> {
-    let path = wide_path(path).ok()?;
+fn reparse_tag(path: &Path) -> io::Result<u32> {
+    let path = wide_path(path).map_err(io::Error::other)?;
     let mut data = WIN32_FIND_DATAW::default();
     // SAFETY: a path that ends with 0 and lives long enough, and the handle is closed at once.
     unsafe {
-        let found = FindFirstFileW(PCWSTR(path.as_ptr()), &mut data).ok()?;
+        let found = FindFirstFileW(PCWSTR(path.as_ptr()), &mut data)
+            .map_err(|error| io::Error::from_raw_os_error(error.code().0 & 0xffff))?;
         let _ = FindClose(found);
     }
-    Some(data.dwReserved0)
+    Ok(data.dwReserved0)
 }
 
 pub(super) fn wait_idle(gated: bool, idle: &IdleCheck, token: &CancellationToken) -> bool {
@@ -2445,10 +2500,35 @@ impl Changes {
     }
 }
 
-fn listing(job: &Job, config: &IndexConfig, token: &CancellationToken) -> Option<Vec<Item>> {
-    if !wait_idle(job.gated, &config.idle_check, token) || !can_enter(&job.path) {
-        return None;
+/// How the folders of an index are read. `None` stands for a folder that cannot be read, or for a
+/// reading that was stopped.
+type ListFolder = fn(&Job, &IndexConfig, &CancellationToken) -> Option<Vec<Item>>;
+
+fn list_local_folder(
+    job: &Job,
+    config: &IndexConfig,
+    token: &CancellationToken,
+) -> Option<Vec<Item>> {
+    listing(job, config, token).ok().flatten()
+}
+
+fn listing(
+    job: &Job,
+    config: &IndexConfig,
+    token: &CancellationToken,
+) -> Result<Option<Vec<Item>>, crate::FsError> {
+    if !wait_idle(job.gated, &config.idle_check, token) {
+        return Ok(None);
     }
+    let may_enter = ask_whether_to_enter(&job.path).map_err(|error| {
+        let code = error.raw_os_error().unwrap_or_default();
+        crate::FsError::from_win32(code as u32, false)
+    })?;
+    if !may_enter {
+        return Ok(None);
+    }
+    // On a server each identity would cost one more answer. Names are enough there.
+    let has_identities = config.updates != IndexUpdates::Network;
     let mut rows = Vec::new();
     let mut seen = 0usize;
     let ok = scan(&job.path, true, token, |name, data| {
@@ -2471,7 +2551,9 @@ fn listing(job: &Job, config: &IndexConfig, token: &CancellationToken) -> Option
         if excluded {
             return;
         }
-        let id = entered.then(|| journal::file_id(&p)).flatten();
+        let id = (entered && has_identities)
+            .then(|| journal::file_id(&p))
+            .flatten();
         let flags = (u8::from(dir) * DIR)
             | (u8::from(dir && !entered) * NOT_ENTERED)
             | (u8::from(data.dwFileAttributes & 2 != 0) * HIDDEN)
@@ -2485,9 +2567,8 @@ fn listing(job: &Job, config: &IndexConfig, token: &CancellationToken) -> Option
                 | u64::from(data.ftLastWriteTime.dwLowDateTime),
             id,
         });
-    })
-    .ok()?;
-    ok.then_some(rows)
+    })?;
+    Ok(ok.then_some(rows))
 }
 
 struct Pool {
@@ -2501,6 +2582,10 @@ struct Pool {
 
 impl Pool {
     fn new(config: Arc<IndexConfig>, token: CancellationToken) -> io::Result<Self> {
+        let list_folder: ListFolder = match config.updates {
+            IndexUpdates::Network => worker::network::list_folder,
+            IndexUpdates::Watched | IndexUpdates::OnRequest => list_local_folder,
+        };
         let (tx, input) = mpsc::channel::<(Job, CancellationToken)>();
         let input = Arc::new(Mutex::new(input));
         let (output, rx) = mpsc::channel();
@@ -2514,7 +2599,7 @@ impl Pool {
                     while !t.is_cancelled() {
                         let job = jobs.lock().unwrap().recv();
                         let Ok((job, stop)) = job else { break };
-                        let rows = listing(&job, &c, &stop);
+                        let rows = list_folder(&job, &c, &stop);
                         if results.send((job, rows)).is_err() {
                             break;
                         }
@@ -2547,6 +2632,10 @@ impl Pool {
                 self.open_jobs.set(self.open_jobs.get() + 1);
             }
             let (job, rows) = self.next_answer()?;
+            // Even the last answer does not count then: a folder without one is not unreadable.
+            if token.is_cancelled() {
+                return None;
+            }
             visit(job, rows, &mut queue);
         }
         Some(())

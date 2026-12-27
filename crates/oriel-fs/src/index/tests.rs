@@ -379,6 +379,32 @@ fn build_corpus(rows: Vec<WalkEntry>) -> oriel_search::Corpus {
 }
 
 #[test]
+fn unc_everything_round_trips_without_becoming_a_drive() {
+    let mut s = IndexSnapshot {
+        network: true,
+        ..Default::default()
+    };
+    let root = s.push(ROOT, "", DIR, 0, 0);
+    s.roots.push(Root {
+        path: r"\\localhost\D$\工作".into(),
+        entry: root,
+        ..Default::default()
+    });
+    s.push(root, "report.txt", 0, 12, 0);
+    s.reindex();
+    let corpus = build_corpus(collect_everything(&s, false));
+    let path = r"\\localhost\D$\工作\report.txt";
+    assert_eq!(corpus.len(), 3);
+    assert_eq!(corpus.entry_path(oriel_search::EntryId(2), '\\'), path);
+    assert_eq!(corpus.find_relative(path), Some(oriel_search::EntryId(2)));
+    assert!(s.indexed_drives().is_empty());
+
+    // It has to know that also after it has been put together anew.
+    s.compact(s.alive());
+    assert!(s.is_network());
+}
+
+#[test]
 fn everything_combines_drive_verbatim_deep_shared_and_nested_roots_into_corpus() {
     let mut s = IndexSnapshot::default();
 

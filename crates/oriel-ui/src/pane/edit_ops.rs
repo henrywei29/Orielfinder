@@ -1425,6 +1425,16 @@ mod tests {
         );
     }
     #[test]
+    fn unc_drag_capture_uses_the_result_path() {
+        let mut m = model("computer://", &[("report.txt", false)]);
+        let path = PathBuf::from(r"\\localhost\D$\工作\report.txt");
+        m.search_paths = Some(vec![path.clone()].into());
+        m.selection.click(&m.indices, 0, false, false);
+        let target = capture(crate::workspace::PaneId(1), ViewMode::Details, None, &m).unwrap();
+        assert_eq!(target.paths(), [path]);
+    }
+
+    #[test]
     fn capture_selection_in_view_order_and_paste_folder() {
         let mut m = model(r"C:\t", &[("b.txt", false), ("a", true), ("c.txt", false)]);
         let t = capture(crate::workspace::PaneId(1), ViewMode::Details, None, &m).unwrap();

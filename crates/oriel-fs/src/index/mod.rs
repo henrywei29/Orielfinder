@@ -208,6 +208,8 @@ struct Root {
 #[derive(Clone, Default)]
 pub struct IndexSnapshot {
     content_version: u64,
+    /// A path with a drive letter does not show that it is on a server.
+    network: bool,
     roots: Vec<Root>,
     excluded: Vec<PathBuf>,
     strings: StringPool,
@@ -262,8 +264,8 @@ fn eq_lower(stored: &str, lowered_want: &str) -> bool {
     }
 }
 
-// Indexed roots are always local drive paths (`service::roots` enforces `is_local_drive_path`),
-// so UNC prefixes and `..` segments never appear in valid roots.
+// `service::roots` takes no other roots than folders on a drive or a share, without `..`.
+// A share is one part, like a drive: nothing can be found between the server and the share.
 fn split_root_path(path: &Path) -> Vec<String> {
     use std::path::{Component, Prefix};
     let mut parts = Vec::new();
@@ -272,6 +274,13 @@ fn split_root_path(path: &Path) -> Vec<String> {
             Component::Prefix(prefix) => match prefix.kind() {
                 Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => {
                     parts.push(format!("{}:", char::from(drive)));
+                }
+                Prefix::UNC(host, share) | Prefix::VerbatimUNC(host, share) => {
+                    parts.push(format!(
+                        r"\\{}\{}",
+                        host.to_string_lossy(),
+                        share.to_string_lossy()
+                    ));
                 }
                 _ => return Vec::new(),
             },
@@ -552,6 +561,7 @@ impl IndexSnapshot {
         let mut remap = vec![ROOT; alive.len()];
         let mut next = Self {
             content_version: self.content_version,
+            network: self.network,
             roots: self.roots.clone(),
             excluded: self.excluded.clone(),
             strings: StringPool::with_capacity(
@@ -632,9 +642,17 @@ impl IndexSnapshot {
         }
     }
 
-    /// The drives (`C:\`) on which something is indexed, each one once.
+    /// Whether its files are on a server.
+    pub fn is_network(&self) -> bool {
+        self.network
+    }
+
+    /// The drives (`C:\`) of this computer on which something is indexed, each one once.
     pub fn indexed_drives(&self) -> Vec<PathBuf> {
         let mut drives = Vec::new();
+        if self.network {
+            return drives;
+        }
         for root in self.outermost_roots() {
             let Some(letter) = split_root_path(&root.path).into_iter().next() else {
                 continue;
@@ -656,7 +674,7 @@ impl IndexSnapshot {
                 let idx = root.entry as usize;
                 idx < self.flags.len()
                     && self.flags[idx] & (DEAD | UNREADABLE) == 0
-                    && crate::is_local_drive_path(&root.path)
+                    && oriel_core::settings::valid_index_path(&root.path)
             })
             .map(|(order, root)| RootCandidate {
                 order,

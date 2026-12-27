@@ -104,18 +104,22 @@ impl Indexes {
         self.switch_off(slot);
     }
 
-    pub fn finish_stops(&self) {
-        for slot in self.slots().into_iter().skip(1) {
+    pub fn finish_drive_stops(&self) {
+        for slot in self.drive_slots() {
             slot.finish_stop();
         }
     }
 
-    pub fn remove_others(&self) {
-        let others = lock(&self.others)
+    fn drive_slots(&self) -> Vec<Arc<IndexSlot>> {
+        lock(&self.others)
             .iter()
+            .filter(|other| !super::network::is_network_file(Path::new(&*other.name)))
             .map(|other| other.slot.clone())
-            .collect::<Vec<_>>();
-        self.switch_off(others);
+            .collect()
+    }
+
+    pub fn remove_drives(&self) {
+        self.switch_off(self.drive_slots());
     }
 
     /// All indexes that are switched on, the main one first.
@@ -482,7 +486,7 @@ mod tests {
         assert!(is("building", 1030), "the main index is read again");
 
         assert_eq!(indexes.ids(), [IndexId::MAIN, one.id()]);
-        indexes.remove_others();
+        indexes.remove_drives();
         assert!(is("building", 1000));
         assert_eq!(indexes.ids(), [IndexId::MAIN]);
         indexes.replace_main(None);
@@ -569,7 +573,7 @@ mod tests {
 
         let count = lock(&fixture.changes).len();
         fixture.indexes.replace_main(Some(fixture.config("main")));
-        fixture.indexes.remove_others();
+        fixture.indexes.remove_drives();
         for id in [IndexId::MAIN, one, two] {
             assert!(fixture.indexes.snapshot_of(id).is_none());
         }

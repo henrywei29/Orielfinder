@@ -1,6 +1,7 @@
 //! M8.7 worker-only SMB discovery. Native calls and DNS are detached on timeout;
 //! no owner waits for a thread at shutdown. No credentials are accepted or logged.
 mod native;
+pub use native::mapped_folder;
 pub mod shortcuts;
 #[cfg(test)]
 mod tests;

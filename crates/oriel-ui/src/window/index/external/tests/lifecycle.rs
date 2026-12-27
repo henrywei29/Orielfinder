@@ -109,6 +109,71 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn same_drives_requires_the_same_local_scope_and_automatic_switch() {
+    let options = |include_external, roots| Options {
+        enabled: true,
+        include_external,
+        protect: |_| None,
+        directory: "cache".into(),
+        main: IndexConfig {
+            roots,
+            ..Default::default()
+        },
+    };
+    let original = options(true, None);
+    assert!(original.same_drives(&options(true, None)));
+    assert!(!original.same_drives(&options(false, None)));
+    assert!(!original.same_drives(&options(true, Some(vec![r"D:\docs".into()]))));
+}
+
+#[test]
+fn unchanged_local_options_do_not_restart_external_slots() {
+    let fixture = Fixture::new("only-share-changed");
+    let (send, receive) = mpsc::channel();
+    let controller = Controller {
+        current: Arc::new(Mutex::new(Some(fixture.options.clone()))),
+        indexes: fixture.indexes.clone(),
+        send,
+    };
+    let ids = fixture.indexes.ids();
+    controller.configure(Options {
+        enabled: true,
+        include_external: true,
+        protect: fixture.options.protect,
+        directory: fixture.options.directory.clone(),
+        main: fixture.options.main.clone(),
+    });
+    assert_eq!(fixture.indexes.ids(), ids);
+    assert!(receive.try_recv().is_err());
+}
+
+#[test]
+fn automatic_switch_leaves_network_slots_running() {
+    let fixture = Fixture::new("independent-network");
+    let name = "net-1234567890abcdef.bin";
+    let network = fixture.indexes.add(
+        name,
+        IndexConfig {
+            roots: Some(vec![]),
+            file: fixture.options.directory.join(name),
+            ..Default::default()
+        },
+    );
+    let mut options = Options {
+        enabled: true,
+        include_external: false,
+        protect: |_| None,
+        directory: fixture.options.directory.clone(),
+        main: fixture.options.main.clone(),
+    };
+    for enabled in [false, true] {
+        options.include_external = enabled;
+        options.stop_previous(&fixture.indexes);
+        assert_eq!(fixture.indexes.ids(), [IndexId::MAIN, network]);
+    }
+}
+
+#[test]
 fn switching_off_then_on_forgets_every_volume_and_rescans_only_usb() {
     let mut fixture = Fixture::new("off-on");
     let main = fixture.indexes.snapshot_of(IndexId::MAIN).unwrap();
@@ -244,7 +309,7 @@ fn switching_off_during_a_serial_read_cannot_restore_a_drive() {
         |_| Some(fixture.drives.clone()),
         |_| {
             *lock(&latest) = None;
-            fixture.indexes.remove_others();
+            fixture.indexes.remove_drives();
             Some(2)
         },
     );
@@ -370,11 +435,13 @@ fn manual_roots_and_disabling_persistence_preserve_files() {
     assert!(fixture.file(1).exists());
     options.enabled = true;
     let mut settings = oriel_core::settings::Settings::default();
-    settings.set_string("IndexRootsJson", r#"["E:/photos"]"#);
+    // A spare drive letter may be an offline share. Use the drive of the fixture.
+    let usb = fixture.dir.path().join("usb");
+    settings.set_json("IndexRootsJson", oriel_core::json::json!([usb]));
     settings.set_json("IndexExternalDrivesEnabled", false.into());
     options.include_external = crate::window::index::include_external(&settings);
     assert!(options.include_external);
-    options.main.roots = Some(vec![fixture.dir.path().join("usb")]);
+    options.main.roots = settings.index_roots();
     fixture.worker.reconfigure(&fixture.indexes, &options);
     assert!(fixture.file(1).exists());
     assert_eq!(options.scope(&fixture.drives).external.len(), 1);

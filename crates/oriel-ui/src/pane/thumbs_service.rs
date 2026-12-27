@@ -306,6 +306,9 @@ impl Pane<'_> {
                 if e.is_dir() || !thumbs::supports_thumbnail_utf16(e.extension()) {
                     return None;
                 }
+                if !icons::may_read_files_in(folder, path) {
+                    return None;
+                }
                 Some(ThumbRequest {
                     key: u64::from(id),
                     path: folder.join(std::ffi::OsString::from_wide(e.name())),

@@ -38,6 +38,13 @@ pub fn want(entry: &Entry) -> Want {
     }
 }
 
+/// Whether the files in `folder` may be read for their icons and pictures. A search can find some
+/// on a server that is gone, and waiting for it would hold up those of all other files. The
+/// server of the folder that is open has just answered.
+pub(crate) fn may_read_files_in(folder: &Path, open_folder: &Path) -> bool {
+    folder.starts_with(open_folder) || !oriel_core::settings::is_network_folder(folder)
+}
+
 /// Whose icon to ask for when only the type of an item counts.
 pub(crate) enum IconType<'a> {
     Folder,
@@ -157,15 +164,18 @@ impl IconStore {
     ) -> Option<Vec<IconRequest>> {
         self.plan_resolved(
             &|id| Some((entries.get(id as usize)?, folder)),
+            &|_| true,
             view,
             visible,
         )
     }
     /// `plan` where `entry` resolves a row identity to its entry and parent
-    /// folder (inline tree rows live in other folders than the listing).
+    /// folder (inline tree rows live in other folders than the listing). A row whose folder
+    /// `may_read` refuses only gets the icon of its type.
     pub fn plan_resolved<'a>(
         &mut self,
         entry: &dyn Fn(u32) -> Option<(&'a Entry, &'a Path)>,
+        may_read: &dyn Fn(&Path) -> bool,
         view: &[u32],
         visible: Range<usize>,
     ) -> Option<Vec<IconRequest>> {
@@ -210,6 +220,7 @@ impl IconStore {
             if oriel_core::location::VirtualLocation::from_path(folder).is_none()
                 && want(entry) == Want::PerFile
                 && !self.files.contains_key(&id)
+                && may_read(folder)
             {
                 push(
                     FILE_KEY | u64::from(id),
@@ -360,6 +371,26 @@ mod remote_tests {
             .iter()
             .all(|r| matches!(&r.source,IconSource::Extension(ext) if !ext.contains(['\\','/']))));
         assert!(icons.plan_recent(&items).is_none());
+    }
+    #[test]
+    fn programs_found_on_a_share_have_their_own_icon_only_while_it_is_open() {
+        let program = Entry::new("program.exe".encode_utf16().collect(), 0x80, 10, 0).unwrap();
+        let reads_program = |folder: &str, open_folder: &str| {
+            let requests = IconStore::default().plan_resolved(
+                &|_| Some((&program, Path::new(folder))),
+                &|folder| may_read_files_in(folder, Path::new(open_folder)),
+                &[0],
+                0..1,
+            );
+            let mut sources = requests.unwrap().into_iter().map(|request| request.source);
+            sources.any(|source| matches!(source, IconSource::Path { .. }))
+        };
+        let on_share = r"\\localhost\D$\apps\tools";
+        assert!(!reads_program(on_share, "computer://"));
+        assert!(!reads_program(on_share, r"D:\"));
+        assert!(reads_program(on_share, r"\\localhost\D$\apps"));
+        let drive = oriel_core::test_root::runs("imp019-indexes");
+        assert!(reads_program(&drive.to_string_lossy(), "computer://"));
     }
     #[test]
     fn remote_executables_request_extension_icons_without_shell_paths() {

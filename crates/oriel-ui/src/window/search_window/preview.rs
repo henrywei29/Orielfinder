@@ -439,6 +439,14 @@ mod tests {
     }
 
     #[test]
+    fn unc_preview_uses_the_main_window_rule() {
+        let path = r"\\localhost\D$\report.txt";
+        let row = Row::at(path, 0);
+        assert_eq!(item(&row).is_some(), can_show(std::path::Path::new(path)));
+        assert_eq!(row.file().unwrap().folder_display, r"\\localhost\D$");
+    }
+
+    #[test]
     fn files_that_would_have_to_be_downloaded_have_no_preview() {
         assert_eq!(item(&Row::at(r"D:\a", 0)), Some(file("a")));
         assert_eq!(item(&Row::at("sftp://host/a", 0)), None);

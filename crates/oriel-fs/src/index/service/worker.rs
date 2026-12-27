@@ -5,6 +5,8 @@ use super::*;
 use crate::index::disk::HeaderMeta;
 use std::{cell::OnceCell, convert::Infallible};
 
+pub(super) mod network;
+
 /// The service ends: nothing is published or written any more.
 struct Stopped;
 type Step<T = ()> = Result<T, Stopped>;
@@ -84,6 +86,10 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         config.excluded = config.excluded.iter().map(|p| key(p)).collect();
         // A failed enumeration must never replace a saved index with an empty one.
         let roots = roots(&config).ok_or(Stopped)?;
+        if config.updates == IndexUpdates::Network {
+            // Each share has its own pool. Keep the load on its server small.
+            config.scan_threads = config.scan_threads.clamp(1, 2);
+        }
         let user_excluded = config.excluded.clone();
         exclude_own_files(&mut config);
         {
@@ -96,7 +102,7 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         let watchers = match config.updates {
             // Arm before choosing the USN cursor or enumerating a non-journal volume.
             IndexUpdates::Watched => watch(&roots, &config, shared)?,
-            IndexUpdates::OnRequest => Vec::new(),
+            IndexUpdates::OnRequest | IndexUpdates::Network => Vec::new(),
         };
         let saved = read_header(&config.file, shared, &report)?;
         let Ok(pool) = Pool::new(config.clone(), shared.stop.clone()) else {
@@ -171,6 +177,9 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
     }
 
     fn work_until_stopped(&mut self) -> Result<Infallible, Stopped> {
+        if self.config.updates == IndexUpdates::Network {
+            return self.follow_share();
+        }
         let mut work = Work {
             rebuild: self.is_first_round,
             ..Default::default()
@@ -226,12 +235,18 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
             self.shared.load_gate.finish(false);
         }
 
-        let saving = self.save_if_due(work.save_now)?;
+        self.finish_round(work.save_now, has_read)?;
+        self.free_memory_if_unused();
+        Ok(())
+    }
+
+    /// Saves if it is time for that, and tells how far the index is.
+    fn finish_round(&mut self, save_now: bool, has_read: bool) -> Step {
+        let saving = self.save_if_due(save_now)?;
         if self.is_first_round || has_read || saving != Saving::NotDue {
             self.report_end_of_work(saving);
         }
         self.is_first_round = false;
-        self.free_memory_if_unused();
         Ok(())
     }
 
@@ -344,7 +359,7 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         if excluded != self.user_excluded {
             return false;
         }
-        if self.config.updates == IndexUpdates::Watched {
+        if self.config.updates != IndexUpdates::OnRequest {
             return saved == self.roots;
         }
         // The file belongs to one serial number. Only its drive letter may have changed.
@@ -423,7 +438,11 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
     }
 
     fn slow_drives(&self) -> &SlowDrives {
-        self.slow_drives.get_or_init(|| SlowDrives::of(&self.roots))
+        self.slow_drives.get_or_init(|| match self.config.updates {
+            // The drives of a server are its own business.
+            IndexUpdates::Network => SlowDrives(HashSet::new()),
+            IndexUpdates::Watched | IndexUpdates::OnRequest => SlowDrives::of(&self.roots),
+        })
     }
 
     /// `None` if reading stopped, is forbidden or the drive is missing. All folders close then too.
@@ -447,7 +466,7 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         };
         // A missing drive can also look like an unreadable folder in an incremental update.
         let available = || {
-            self.config.updates == IndexUpdates::Watched
+            self.config.updates != IndexUpdates::OnRequest
                 || self.roots.iter().all(|root| is_available(root))
         };
         let result = if available() {
@@ -493,7 +512,6 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
     }
 
     fn read_all_roots(&self, pool: &Pool, stop: &CancellationToken) -> Option<IndexSnapshot> {
-        let is_watched = self.config.updates == IndexUpdates::Watched;
         let mut index = IndexSnapshot {
             excluded: self.user_excluded.clone(),
             ..Default::default()
@@ -501,7 +519,7 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         let mut intern = StringInterner::with_capacity(4096);
         let mut jobs = VecDeque::new();
         for root in &self.roots {
-            let entry = add_root(&mut index, &mut intern, root, is_watched);
+            let entry = add_root(&mut index, &mut intern, root, self.config.updates);
             jobs.push_back(Job {
                 entry,
                 path: root.clone(),
@@ -514,6 +532,9 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
 
     /// From here on searches get `index`.
     fn publish(&mut self, mut index: Arc<IndexSnapshot>, is_changed: bool) {
+        if self.config.updates == IndexUpdates::Network && !index.network {
+            Arc::make_mut(&mut index).network = true;
+        }
         let alive = index.alive();
         let entries = alive.iter().filter(|&&live| live).count();
         if is_changed && alive.len() - entries > alive.len() / 4 {
@@ -679,19 +700,7 @@ fn watch(roots: &[PathBuf], config: &Arc<IndexConfig>, shared: &Shared) -> Step<
                 } => {
                     let _ = armed.try_send(());
                 }
-                WatchEvent::Reload => pending.overflow(),
-                WatchEvent::Changes(changes) => {
-                    let dirs: HashSet<_> = changes
-                        .into_iter()
-                        .map(|e| base.join(e.name))
-                        .filter(|p| !skipped(p, &c.excluded))
-                        .filter_map(|p| p.parent().map(key))
-                        .collect();
-                    if !dirs.is_empty() {
-                        pending.dirty(dirs);
-                    }
-                }
-                _ => {}
+                event => note_changes(event, &base, &c.excluded, &pending),
             },
             true,
         );
@@ -705,6 +714,25 @@ fn watch(roots: &[PathBuf], config: &Arc<IndexConfig>, shared: &Shared) -> Step<
         watchers.push(watcher);
     }
     Ok(watchers)
+}
+
+/// Takes over what the watcher of `root` has seen.
+fn note_changes(event: WatchEvent, root: &Path, excluded: &[PathBuf], pending: &Pending) {
+    match event {
+        WatchEvent::Reload => pending.overflow(),
+        WatchEvent::Changes(changes) => {
+            let folders: HashSet<_> = changes
+                .into_iter()
+                .map(|change| root.join(change.name))
+                .filter(|path| !skipped(path, excluded))
+                .filter_map(|path| path.parent().map(key))
+                .collect();
+            if !folders.is_empty() {
+                pending.dirty(folders);
+            }
+        }
+        WatchEvent::Ready | WatchEvent::Failed { .. } => {}
+    }
 }
 
 fn read_header(
@@ -737,14 +765,18 @@ fn add_root(
     index: &mut IndexSnapshot,
     intern: &mut StringInterner,
     root: &Path,
-    is_watched: bool,
+    updates: IndexUpdates,
 ) -> u32 {
     let volume = root.ancestors().last().unwrap_or(root).to_owned();
     // Only a watched index asks the journal later what has changed.
-    let cursor = is_watched.then(|| journal::cursor(&volume)).flatten();
+    let cursor = (updates == IndexUpdates::Watched)
+        .then(|| journal::cursor(&volume))
+        .flatten();
     let (journal, _, next) = cursor.unwrap_or_default();
     let entry = index.push_with(intern, ROOT, "", DIR, 0, 0);
-    let id = journal::file_id(root);
+    let id = (updates != IndexUpdates::Network)
+        .then(|| journal::file_id(root))
+        .flatten();
     if let Some(id) = id {
         index.push_id_unsorted(id, entry);
     }

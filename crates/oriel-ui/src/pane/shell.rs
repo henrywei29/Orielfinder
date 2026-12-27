@@ -862,11 +862,12 @@ impl Pane<'_> {
                     ))
                 }
             };
+            let may_read = |of: &std::path::Path| icons::may_read_files_in(of, folder);
             if let Some(batch) =
                 self.s
                     .model
                     .icons
-                    .plan_resolved(&resolve, &self.s.model.indices, range)
+                    .plan_resolved(&resolve, &may_read, &self.s.model.indices, range)
             {
                 service.request_batch(
                     crate::workspace::route::tag(self.s.id, self.s.model.icons.generation),

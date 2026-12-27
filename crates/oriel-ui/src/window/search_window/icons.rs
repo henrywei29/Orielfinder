@@ -8,12 +8,18 @@ use crate::{
     pane::icons::{IconStore, IconType, FILE_KEY},
     views::image::{draw_best_icon, Fit, IconChoices},
 };
+use oriel_core::settings::is_network_folder;
 use oriel_fs::Entry;
 use oriel_render::Frame;
 use oriel_shell::{
     GenericKind, IconBitmap, IconRequest, IconService, IconSize, IconSource, ItemId,
 };
-use std::{collections::HashMap, ops::Range, path::PathBuf, rc::Rc};
+use std::{
+    collections::HashMap,
+    ops::Range,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 /// Windows gives folders with this attribute an icon of their own.
 const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
@@ -21,7 +27,7 @@ const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
 /// Where the rows come from decides whether their files may be read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum RowSource {
-    /// Files of this computer, which may have icons of their own.
+    /// Files of this computer may have icons of their own. The others get the ones of their type.
     Index,
     /// They may be on a server that is gone. Reading them could wait for it,
     /// so their icons come from their type alone.
@@ -174,7 +180,8 @@ impl KnownIcons {
                     let icon = rows.get(number as usize)?.icon.as_ref()?;
                     Some((&icon.entry, icon.folder.as_path()))
                 };
-                let mut batch = store.plan_resolved(&row, numbers, visible)?;
+                let may_read = |folder: &Path| !is_network_folder(folder);
+                let mut batch = store.plan_resolved(&row, &may_read, numbers, visible)?;
                 for request in &mut batch {
                     ask_for_item(request, rows);
                 }
@@ -234,6 +241,10 @@ impl RowIcon {
                 folder.to_owned(),
                 entry(&name_in_path(&path), file.attributes),
             ),
+            // Only the drives of this computer are asked for their icon.
+            None if is_network_folder(&path) => {
+                (path.clone(), entry(&name_in_path(&path), file.attributes))
+            }
             None => {
                 let attributes = file.attributes | FILE_ATTRIBUTE_SYSTEM;
                 (PathBuf::new(), entry(&path.to_string_lossy(), attributes))
@@ -309,6 +320,12 @@ mod tests {
     }
 
     #[test]
+    fn the_share_itself_uses_a_folder_icon() {
+        let rows = [Row::at(r"\\localhost\D$", READ_ONLY_FOLDER)];
+        assert!(files_to_read(&rows, RowSource::Index).is_empty());
+    }
+
+    #[test]
     fn recent_files_are_never_read() {
         let rows = [
             Row::at(r"\\server\share\setup.exe", FILE),
@@ -316,7 +333,7 @@ mod tests {
             Row::at(r"\\server\share\Music", READ_ONLY_FOLDER),
         ];
         assert!(files_to_read(&rows, RowSource::Recent).is_empty());
-        assert_eq!(files_to_read(&rows, RowSource::Index).len(), 3);
+        assert!(files_to_read(&rows, RowSource::Index).is_empty());
 
         // A folder asks for the icon that all folders share, and never for its own.
         let mut known = KnownIcons::default();

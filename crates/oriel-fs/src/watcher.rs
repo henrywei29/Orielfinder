@@ -79,8 +79,9 @@ enum Command {
     Refresh(u64),
     Stop,
 }
-/// One local visible directory, one dedicated thread. No UNC or mapped remote
-/// drive watching. Drop signals cancellation and joins; callbacks must not block.
+/// One watched directory, one dedicated thread. Drop signals cancellation. It joins only the
+/// watchers of visible folders, which are local: on a server the last read can take long to end.
+/// Callbacks must not block.
 pub struct Watcher {
     tx: mpsc::Sender<Command>,
     control: Arc<Event>,
@@ -108,13 +109,31 @@ impl Watcher {
                 "watcher requires an absolute local drive path",
             ));
         }
+        Self::spawn(path, callback, subtree, false)
+    }
+
+    /// With all folders below. It ends at the first failure, because whoever started it has to
+    /// find out what has changed since then.
+    pub(crate) fn start_network(
+        path: PathBuf,
+        callback: impl Fn(WatchEvent) + Send + 'static,
+    ) -> io::Result<Self> {
+        Self::spawn(path, callback, true, true)
+    }
+
+    fn spawn(
+        path: PathBuf,
+        callback: impl Fn(WatchEvent) + Send + 'static,
+        subtree: bool,
+        is_network: bool,
+    ) -> io::Result<Self> {
         let origin = Instant::now();
         let control = Arc::new(Event::new()?);
         let wake = Arc::clone(&control);
         let (tx, rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("fs-watcher".into())
-            .spawn(move || run(path, callback, wake, rx, origin, subtree))?;
+            .spawn(move || run(path, callback, wake, rx, origin, subtree, is_network))?;
         Ok(Self {
             tx,
             control,
@@ -167,8 +186,7 @@ struct PendingRead {
     pending: bool,
 }
 impl PendingRead {
-    fn open(path: &std::path::Path) -> Result<Self, FsError> {
-        let wide = wide_path(path)?;
+    fn check_local_drive(path: &std::path::Path) -> Result<(), FsError> {
         let text = path.to_string_lossy();
         let text = text.strip_prefix("\\\\?\\").unwrap_or(&text);
         let root: Vec<u16> = text
@@ -183,6 +201,14 @@ impl PendingRead {
         if !matches!(drive_type, 2 | 3 | 5 | 6) {
             return Err(FsError::from_win32(50, false));
         }
+        Ok(())
+    }
+
+    fn open(path: &std::path::Path, is_network: bool) -> Result<Self, FsError> {
+        if !is_network {
+            Self::check_local_drive(path)?;
+        }
+        let wide = wide_path(path)?;
         // SAFETY: live path, valid flag combination, no retained security attributes/template.
         let directory = unsafe {
             CreateFileW(
@@ -370,6 +396,7 @@ fn run(
     rx: mpsc::Receiver<Command>,
     origin: Instant,
     subtree: bool,
+    is_network: bool,
 ) {
     let mut policy = if subtree {
         WatchPolicy::quiet_only()
@@ -380,6 +407,9 @@ fn run(
     let mut changes = Vec::new();
     let mut ready = false;
     let mut retry_at = 0;
+    // The share's index schedules the next attempt. Local watchers retry on their own.
+    let abandon =
+        |policy: &mut WatchPolicy, now| is_network || policy.failure(now) == WatchAction::GiveUp;
     loop {
         // Reset BEFORE draining the queue: a concurrently arriving command either
         // gets drained here or leaves the event signalled for the next wait.
@@ -401,7 +431,7 @@ fn run(
         }
         let now = millis(origin);
         if read.is_none() && now >= retry_at {
-            let opened = PendingRead::open(&path).and_then(|mut r| {
+            let opened = PendingRead::open(&path, is_network).and_then(|mut r| {
                 r.arm(subtree)?;
                 Ok(r)
             });
@@ -416,7 +446,7 @@ fn run(
                     }
                 }
                 Err(error) => {
-                    let abandoned = policy.failure(now) == WatchAction::GiveUp;
+                    let abandoned = abandon(&mut policy, now);
                     callback(WatchEvent::Failed { error, abandoned });
                     if abandoned {
                         return;
@@ -483,7 +513,7 @@ fn run(
                 Err(error) => {
                     read = None; // Drop cancels/drains any rearmed read before rebuilding.
                     changes.clear();
-                    let abandoned = policy.failure(now) == WatchAction::GiveUp;
+                    let abandoned = abandon(&mut policy, now);
                     callback(WatchEvent::Failed { error, abandoned });
                     if abandoned {
                         return;
@@ -498,6 +528,28 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_network_watch_reports_one_failure_and_exits_without_retrying() {
+        let dir = oriel_core::test_root::TestDir::new("imp019-indexes", "failed-watch");
+        let (send, events) = mpsc::channel();
+        let _watcher = Watcher::start_network(dir.path().join("missing"), move |event| {
+            send.send(event).unwrap();
+        })
+        .unwrap();
+        let limit = std::time::Duration::from_secs(120);
+        assert!(matches!(
+            events.recv_timeout(limit),
+            Ok(WatchEvent::Failed {
+                abandoned: true,
+                ..
+            })
+        ));
+        assert!(matches!(
+            events.recv_timeout(limit),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+    }
 
     #[test]
     fn subtree_flushes_at_limit_and_preserves_the_next_batch() {

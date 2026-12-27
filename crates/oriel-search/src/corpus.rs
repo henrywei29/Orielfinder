@@ -542,9 +542,22 @@ impl Corpus {
         parts.reverse();
         parts.join(&sep.to_string())
     }
+    /// The index represents a UNC share by one ancestor, just like a drive.
+    pub fn path_segments(path: &str) -> Vec<&str> {
+        if let Some(unc) = path.strip_prefix(r"\\") {
+            if let Some((end, _)) = unc.match_indices(['\\', '/']).nth(1) {
+                let end = end + 2;
+                let rest = path[end + 1..].split(['\\', '/']);
+                return std::iter::once(&path[..end]).chain(rest).collect();
+            }
+            return vec![path];
+        }
+        path.split(['/', '\\']).collect()
+    }
+
     /// Resolve either separator ignoring case; first duplicate path wins.
     pub fn find_relative(&self, path: &str) -> Option<EntryId> {
-        let parts: Vec<_> = path.split(['/', '\\']).collect();
+        let parts = Self::path_segments(path);
         if parts.iter().any(|p| p.is_empty()) {
             return None;
         }

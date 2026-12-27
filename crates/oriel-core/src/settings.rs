@@ -1,6 +1,7 @@
 //! Versioned JSON, unknown-key preservation, atomic Windows replacement and DIP placement.
 mod changes;
 mod import;
+mod index_paths;
 mod pages;
 mod recovery;
 pub mod schema;
@@ -13,6 +14,7 @@ use crate::{
 };
 pub use changes::ChangeRecord;
 pub use import::ImportOutcome;
+pub use index_paths::{index_folders, is_network_folder, valid_index_path, IndexFolders};
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,
@@ -187,16 +189,37 @@ pub fn effective_index_roots(settings: &Settings) -> Option<Vec<PathBuf>> {
     if let Ok(raw) = std::env::var("ORIEL_INDEX_ROOTS") {
         return Some(parse_env_index_roots(&raw));
     }
-    settings.index_roots()
+    // An empty list stays behind when the user removes the last folder.
+    settings.index_roots().filter(|paths| !paths.is_empty())
 }
 
 pub fn uses_default_index_scope(settings: &Settings) -> bool {
-    effective_index_roots(settings).is_none()
+    let folders = index_folders(effective_index_roots(settings));
+    folders.local.is_none()
 }
 
 #[cfg(test)]
 mod index_settings_tests {
     use super::*;
+    #[test]
+    fn network_only_keeps_automatic_local_drives() {
+        let mut settings = Settings::default();
+        settings.set_json(KEY_INDEX_ROOTS_JSON, serde_json::json!([r"\\localhost\D$"]));
+        if effective_index_roots(&settings) == settings.index_roots() {
+            assert!(uses_default_index_scope(&settings));
+        }
+    }
+
+    #[test]
+    fn removing_the_final_share_keeps_the_local_index() {
+        let mut settings = Settings::default();
+        settings.set_string(KEY_INDEX_ROOTS_JSON, "[]");
+        assert_eq!(
+            effective_index_roots(&settings),
+            effective_index_roots(&Settings::default())
+        );
+    }
+
     #[test]
     fn effective_roots_use_dev_override_and_release_settings() {
         let mut s = Settings::default();

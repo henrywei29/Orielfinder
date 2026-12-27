@@ -104,12 +104,8 @@ impl FileTarget {
 
     /// Only from the text: the path can be on a server that is gone.
     pub fn at(path: PathBuf, is_dir: bool) -> Self {
-        let parent = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty());
-        let folder_display = parent.map(|parent| parent.to_string_lossy().into_owned());
         Self {
-            folder_display: folder_display.unwrap_or_default(),
+            folder_display: folder_display(&path),
             is_dir,
             extension: file_extension(&name_in_path(&path), is_dir),
             attributes: if is_dir { FILE_ATTRIBUTE_DIRECTORY } else { 0 },
@@ -396,18 +392,22 @@ fn split_corpus_path(raw_path: &str) -> (PathBuf, String) {
     if is_drive_prefix(raw_path) {
         return (PathBuf::from(format!("{raw_path}\\")), String::new());
     }
-    let folder_display = match raw_path.rfind('\\') {
-        Some(slash) => {
-            let parent = &raw_path[..slash];
-            if is_drive_prefix(parent) {
-                format!("{parent}\\")
-            } else {
-                parent.to_owned()
-            }
-        }
-        None => String::new(),
+    let path = PathBuf::from(raw_path);
+    let folder = folder_display(&path);
+    (path, folder)
+}
+
+fn folder_display(path: &Path) -> String {
+    let Some(parent) = path.parent() else {
+        return String::new();
     };
-    (PathBuf::from(raw_path), folder_display)
+    let folder = parent.to_string_lossy();
+    // A share name already identifies its root. A bare drive letter would be relative.
+    if folder.starts_with(r"\\") {
+        folder.trim_end_matches(['\\', '/']).to_owned()
+    } else {
+        folder.into_owned()
+    }
 }
 
 pub(super) fn name_in_path(path: &Path) -> String {
@@ -437,13 +437,8 @@ impl Row {
         let path = PathBuf::from(path);
         let is_dir = attributes & FILE_ATTRIBUTE_DIRECTORY != 0;
         let name = name_in_path(&path);
-        let target = FileTarget {
-            folder_display: String::new(),
-            is_dir,
-            extension: file_extension(&name, is_dir),
-            attributes,
-            path,
-        };
+        let mut target = FileTarget::at(path, is_dir);
+        target.attributes = attributes;
         Self {
             name,
             matched_utf16: Vec::new(),

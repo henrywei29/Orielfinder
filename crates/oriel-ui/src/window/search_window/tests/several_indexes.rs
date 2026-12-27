@@ -101,6 +101,29 @@ fn search(h: &mut Harness, text: &str) -> Results {
 }
 
 #[test]
+fn unc_pick_precedes_a_local_match_and_preserves_the_containing_folder() {
+    let dir = TestDir::new("imp019-mixed", "unc");
+    let (_, store) = make_store(dir.path());
+    let chosen = r"\\localhost\D$\工作\report z.txt";
+    store.save_search_window_pick("REPORT", chosen).unwrap();
+    let indexes = Indexes::of(
+        snapshot_of(r"C:\", &[file("report a.txt")], 1),
+        snapshot_of(r"\\localhost\D$\工作", &[file("report z.txt")], 2),
+    );
+    let mut h = indexes.open(store, &PerfLog::default());
+    let results = search(&mut h, "report");
+    assert_eq!(paths(&results)[0], chosen);
+    let target = results.rows[0].file().unwrap();
+    assert_eq!(target.folder_display, r"\\localhost\D$\工作");
+    assert_eq!(crate::pane::menus::text_of_path(&target.path), chosen);
+    assert_eq!(
+        oriel_core::launch::select_parent(&target.path),
+        Some((r"\\localhost\D$\工作".into(), "report z.txt".into()))
+    );
+    assert_eq!(crate::window::search::scope::pick_key(chosen), chosen);
+}
+
+#[test]
 fn files_of_two_indexes_come_in_the_order_of_a_single_one() {
     let main = [
         file("report"),

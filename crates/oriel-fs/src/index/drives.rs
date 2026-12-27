@@ -47,6 +47,10 @@ fn classify(root: PathBuf, kind: u32, bus: Option<STORAGE_BUS_TYPE>) -> Option<D
 }
 
 fn drive_type_and_bus(root: PathBuf) -> Option<Drive> {
+    // The questions below would go to the server, which may be gone.
+    if oriel_core::settings::is_network_folder(&root) {
+        return None;
+    }
     let wide: Vec<_> = root.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: the NUL-terminated root lives throughout this call.
     let kind = unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) };

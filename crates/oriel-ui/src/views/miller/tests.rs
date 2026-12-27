@@ -691,6 +691,29 @@ fn s2_archive_batch_keeps_local_parent_and_virtual_type_icons() {
 }
 
 #[test]
+fn unc_thumbnails_only_read_the_open_share_and_local_results() {
+    let mut view = Miller::default();
+    let mut model = FolderModel::new(&crate::strings::EN);
+    let open = Path::new(r"\\localhost\D$\open");
+    model.root = open.to_owned();
+    model.set_listing(listing(&[("one.jpg", 0), ("two.jpg", 0), ("three.jpg", 0)]));
+    let paths = vec![
+        open.join("one.jpg"),
+        PathBuf::from(r"\\localhost\D$\other\two.jpg"),
+        PathBuf::from(r"D:\three.jpg"),
+    ];
+    model.search_paths = Some(Arc::new(paths.clone()));
+    view.show_path(open, &mut model, None, true, false);
+    view.layout(&model, [0., 0., 2000., 400.], 96, Metrics::default());
+    let size = oriel_shell::thumbs::ThumbSize::for_pixels(64);
+    let requests = view.plan_thumbnails(&mut model, size).unwrap();
+    assert_eq!(requests.len(), 2);
+    for index in [0, 2] {
+        assert!(requests.iter().any(|request| request.path == paths[index]));
+    }
+}
+
+#[test]
 fn miller_scrolling_same_types_keeps_pending_icon_batch() {
     let (mut view, mut model) = two_columns(100, 96, 900.);
     let size = oriel_shell::IconSize::new(16);

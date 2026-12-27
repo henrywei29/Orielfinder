@@ -88,7 +88,7 @@ impl SearchScope {
     pub(crate) fn contains(&self, folder: &Path) -> bool {
         match self {
             Self::Folder(root) => folder.starts_with(root),
-            Self::Computer => oriel_fs::is_local_drive_path(folder),
+            Self::Computer => oriel_core::settings::valid_index_path(folder),
         }
     }
 
@@ -111,6 +111,9 @@ impl SearchScope {
     /// For the performance log.
     pub(crate) fn diagnostic_label(&self) -> Cow<'_, str> {
         match self {
+            Self::Folder(root) if oriel_core::settings::is_network_folder(root) => {
+                Cow::Borrowed("network")
+            }
             Self::Folder(root) => root.to_string_lossy(),
             Self::Computer => Cow::Borrowed("computer"),
         }
@@ -201,6 +204,12 @@ mod tests {
     }
 
     #[test]
+    fn network_diagnostics_do_not_disclose_the_location() {
+        let scope = SearchScope::Folder(r"\\localhost\D$\reports".into());
+        assert_eq!(scope.diagnostic_label(), "network");
+    }
+
+    #[test]
     fn scope_contains_titles_and_picks_distinguish_folder_from_computer() {
         let folder = SearchScope::Folder(PathBuf::from(r"D:\Work\Docs"));
         assert!(!folder.is_computer());
@@ -224,7 +233,7 @@ mod tests {
         assert!(computer.is_computer());
         assert!(computer.contains(Path::new(r"C:\Users")));
         assert!(computer.contains(Path::new(r"D:\Work\Docs")));
-        assert!(!computer.contains(Path::new(r"\\server\share\dir")));
+        assert!(computer.contains(Path::new(r"\\server\share\dir")));
         assert!(!computer.contains(Path::new(r"archive://D:\a.zip/dir")));
         assert_eq!(computer.label(&ZH), "整台电脑");
         assert_eq!(computer.label(&EN), "Whole computer");

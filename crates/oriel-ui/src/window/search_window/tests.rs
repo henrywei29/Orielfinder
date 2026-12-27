@@ -743,6 +743,19 @@ fn recorded_pick_persists_across_reopen_without_touching_pane_picks() {
 }
 
 #[test]
+fn unc_recent_boost_uses_the_share_as_one_ancestor() {
+    let pairs = [(r"\\LOCALHOST\D$\WORK".to_owned(), 1.0)];
+    let mut table = BoostTable::new(BoostTrie::from_pairs(&pairs));
+    let mut corpus = oriel_search::Corpus::default();
+    let mut root = oriel_search::AppendEntry::new(r"\\localhost\D$", None);
+    root.flags = crate::window::search::worker::entry_flags(16);
+    let child = oriel_search::AppendEntry::new("work", Some(EntryId(0)));
+    corpus.append_batch([root, child]).unwrap();
+    table.extend_to(&corpus);
+    assert_eq!(table.get(EntryId(1)), 1.0);
+}
+
+#[test]
 fn boost_table_matches_boost_for_on_every_row() {
     let dir = TestDir::new("imp019-boost-eq", "search-window");
     let (_, store) = make_store(dir.path());

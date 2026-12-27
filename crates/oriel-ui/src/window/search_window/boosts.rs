@@ -44,7 +44,7 @@ impl BoostTrie {
         if boost <= 0.0 || normalized_path.is_empty() {
             return;
         }
-        let segments: Vec<&str> = normalized_path.split('\\').collect();
+        let segments = Corpus::path_segments(normalized_path);
         if segments.iter().any(|segment| segment.is_empty()) {
             return;
         }

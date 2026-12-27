@@ -2,7 +2,9 @@
 //! with the settings, the windows and the log.
 
 use super::{hub::hub_event, App};
-use oriel_core::settings::{effective_index_roots, Settings};
+use oriel_core::settings::{
+    effective_index_roots, index_folders, uses_default_index_scope, Settings,
+};
 use oriel_fs::index::{IndexConfig, IndexSnapshot};
 use std::{
     path::{Path, PathBuf},
@@ -20,6 +22,7 @@ mod cache;
 mod eject;
 mod external;
 mod log;
+mod network;
 mod plan;
 mod set;
 mod slot;
@@ -111,25 +114,34 @@ pub(super) fn restart(app: &App) {
     }
     // Live changes arrive in order. A fresh store snapshot could skip a rapid off/on pair.
     let settings = &app.settings;
+    let folders = index_folders(effective_index_roots(settings));
+    let main = main_config(app, settings, folders.local);
+    let directory = app.paths.other_name_indexes();
+    let enabled = settings.persistent_index_enabled();
+    network::configure(network::Options {
+        directory: directory.clone(),
+        enabled,
+        folders: folders.network,
+        excluded: main.excluded.clone(),
+    });
     external::configure(external::Options {
-        enabled: settings.persistent_index_enabled(),
+        enabled,
         include_external: include_external(settings),
         protect: eject::protect,
-        directory: app.paths.other_name_indexes(),
-        main: main_config(app, settings),
+        directory,
+        main,
     });
 }
 
 fn include_external(settings: &Settings) -> bool {
-    !oriel_core::settings::uses_default_index_scope(settings)
-        || settings.index_external_drives_enabled()
+    !uses_default_index_scope(settings) || settings.index_external_drives_enabled()
 }
 
 pub(super) use external::{drives_changed, search_opened};
 
-fn main_config(app: &App, settings: &Settings) -> IndexConfig {
+fn main_config(app: &App, settings: &Settings, roots: Option<Vec<PathBuf>>) -> IndexConfig {
     IndexConfig {
-        roots: effective_index_roots(settings),
+        roots,
         excluded: settings.index_excluded_paths(),
         file: app.paths.name_index(),
         own_outputs: own_outputs(app),

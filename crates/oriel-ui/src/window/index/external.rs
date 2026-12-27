@@ -24,7 +24,7 @@ impl Options {
         if !self.enabled {
             indexes.replace_main(None);
         }
-        indexes.remove_others();
+        indexes.remove_drives();
     }
 
     fn same_main(&self, other: &Self) -> bool {
@@ -32,6 +32,10 @@ impl Options {
             && self.main.roots == other.main.roots
             && self.main.excluded == other.main.excluded
             && self.main.file == other.main.file
+    }
+
+    fn same_drives(&self, other: &Self) -> bool {
+        self.same_main(other) && self.include_external == other.include_external
     }
 
     fn config(&self, drive: &Volume) -> IndexConfig {
@@ -94,6 +98,13 @@ impl Controller {
 
     fn configure(&self, options: Options) {
         let mut current = lock(&self.current);
+        // Only the shares may have changed. That is no reason to read the drives again.
+        if current
+            .as_ref()
+            .is_some_and(|old| old.same_drives(&options))
+        {
+            return;
+        }
         let options = Arc::new(options);
         options.stop_previous(&self.indexes);
         *current = Some(options.clone());
@@ -226,7 +237,7 @@ impl Worker {
         if !options.include_external {
             // Even a superseded switch-off must run. This queue is the only source of
             // subsequent opens, and each slot first finishes releasing its previous writer.
-            indexes.finish_stops();
+            indexes.finish_drive_stops();
             cache::maintain(&options.directory, &self.connected, true, SystemTime::now());
         }
     }

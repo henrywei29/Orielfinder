@@ -664,6 +664,11 @@ mod tests {
                 .iter()
                 .any(|r| r.controls.contains(&(roots - 1))));
         }
+        settings.set_json(
+            "IndexRootsJson",
+            oriel_core::json::json!([r"\\localhost\D$"]),
+        );
+        assert!(build(Page::Search, &settings).iter().any(|c| c.id == id));
         settings.set_json("IndexRootsJson", oriel_core::json::json!(["C:/data"]));
         assert!(!build(Page::Search, &settings).iter().any(|c| c.id == id));
     }

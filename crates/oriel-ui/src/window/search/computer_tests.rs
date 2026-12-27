@@ -183,6 +183,44 @@ fn shown(snapshot: &Snapshot) -> Vec<(&str, &str)> {
 }
 
 #[test]
+fn unc_paths_locations_and_last_pick_survive_a_computer_search() {
+    let share = index_of(&[(
+        r"\\localhost\D$\工作",
+        &[file(None, "report a.txt"), file(None, "report b.txt")],
+    )]);
+    let mut page = Page::new("unc-paths", share);
+    let chosen = r"\\localhost\D$\工作\report b.txt";
+    page.store()
+        .save_search_window_pick("REPORT", chosen)
+        .unwrap();
+    let found = page.search("report");
+    assert_eq!(found.rows.paths[0], Path::new(chosen));
+    assert_eq!(
+        shown(&found),
+        [
+            (r"\\localhost\D$\工作\report a.txt", r"\\localhost\D$\工作"),
+            (chosen, r"\\localhost\D$\工作"),
+        ]
+    );
+}
+
+#[test]
+fn unc_content_reports_incomplete_without_querying_the_share() {
+    let indexes = vec![
+        index_of(&[(r"D:\", &[])]),
+        index_of(&[(r"\\localhost\D$", &[])]),
+    ];
+    let mut page = Page::with_indexes("unc-content", indexes);
+    page.sources.content_on_drive = Arc::new(|drive, _, _, _| {
+        assert_eq!(drive, Path::new(r"D:\"));
+        answer(&[r"D:\local.txt"])
+    });
+    let found = page.search("content:needle");
+    assert!(found.done && found.is_incomplete);
+    assert_eq!(shown(&found), [(r"D:\local.txt", r"D:\")]);
+}
+
+#[test]
 fn results_have_full_paths_on_every_drive() {
     let mut page = Page::new(
         "paths",

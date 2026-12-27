@@ -423,9 +423,6 @@ impl State {
                 }
             }
             "search.indexRoots.add" | "search.indexExcluded.add" => {
-                if path.trim().is_empty() || !schema::valid_startup_path(&path) {
-                    return;
-                }
                 let key = if id == "search.indexRoots.add" {
                     "IndexRootsJson"
                 } else {
@@ -436,6 +433,11 @@ impl State {
             _ => {}
         }
     }
+}
+
+fn invalid_index_selection(id: &str, path: &std::path::Path) -> bool {
+    matches!(id, "search.indexRoots.add" | "search.indexExcluded.add")
+        && !oriel_core::settings::valid_index_path(path)
 }
 
 /// This function is called from the tool's message drain with no TLS borrow.
@@ -457,8 +459,11 @@ pub(super) fn pick_path(hwnd: HWND, no: registry::WindowNo, id: &str) {
         }
         let failed = match result {
             Some(Ok(Some(path))) => {
-                s.picked(id, path.to_string_lossy().into_owned());
-                false
+                let invalid = invalid_index_selection(id, &path);
+                if !invalid {
+                    s.picked(id, path.to_string_lossy().into_owned());
+                }
+                invalid
             }
             Some(Ok(None)) => false,
             Some(Err(e)) => {
@@ -482,6 +487,23 @@ pub(super) fn pick_path(hwnd: HWND, no: registry::WindowNo, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn index_picker_reports_unsupported_locations_only_for_index_controls() {
+        use std::path::Path;
+        for id in ["search.indexRoots.add", "search.indexExcluded.add"] {
+            assert!(invalid_index_selection(
+                id,
+                Path::new("ftp://localhost/folder")
+            ));
+            assert!(invalid_index_selection(id, Path::new(r"\\localhost")));
+            assert!(!invalid_index_selection(id, Path::new(r"\\localhost\D$")));
+        }
+        assert!(!invalid_index_selection(
+            "general.tab1Pick",
+            Path::new("archive://test")
+        ));
+    }
+
     #[test]
     fn s2_index_removal_follows_displayed_path_after_refresh() {
         for (group, key) in [

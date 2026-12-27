@@ -178,6 +178,19 @@ pub(super) fn computers(deadline: Instant) -> Vec<Computer> {
     result
 }
 
+/// May wait for the network provider. Use only on the location's own worker.
+pub fn mapped_folder(path: &Path) -> Option<std::path::PathBuf> {
+    let drive = path.ancestors().last()?;
+    let text = drive.to_str()?.trim_start_matches(r"\\?\");
+    let local = text.get(..2)?;
+    if !local.ends_with(':') {
+        return None;
+    }
+    let mut buffer = connection(local)?;
+    let share = copied(PWSTR(buffer.as_mut_ptr()));
+    Some(Path::new(&share).join(path.strip_prefix(drive).ok()?))
+}
+
 pub(super) fn mapped_server(path: &Path) -> Option<String> {
     if VirtualLocation::from_path(path).is_some() {
         return None;
@@ -192,7 +205,12 @@ pub(super) fn mapped_server(path: &Path) -> Option<String> {
     if unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } != 4 {
         return None;
     }
-    let local = wide(&text[..2]);
+    let mut remote = connection(&text[..2])?;
+    smb_server(&mut remote)
+}
+
+fn connection(drive: &str) -> Option<Vec<u16>> {
+    let local = wide(drive);
     let (mut remote, mut size) = (vec![0u16; 32768], 32768);
     // SAFETY: initialized writable output and terminated drive name.
     if unsafe {
@@ -206,6 +224,10 @@ pub(super) fn mapped_server(path: &Path) -> Option<String> {
     {
         return None;
     }
+    Some(remote)
+}
+
+fn smb_server(remote: &mut [u16]) -> Option<String> {
     let resource = NETRESOURCEW {
         lpRemoteName: PWSTR(remote.as_mut_ptr()),
         ..Default::default()

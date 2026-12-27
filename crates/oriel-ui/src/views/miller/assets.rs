@@ -114,6 +114,7 @@ impl Miller {
                             .unwrap_or(&c.path),
                     ))
                 },
+                &|folder| icons::may_read_files_in(folder, &c.path),
                 &model.indices,
                 range,
             ) {
@@ -245,16 +246,20 @@ impl Miller {
                     if entry.is_dir() || !thumbs::supports_thumbnail_utf16(entry.extension()) {
                         return None;
                     }
+                    let path = paths
+                        .as_ref()
+                        .and_then(|paths| paths.get(entry_id as usize))
+                        .or_else(|| pages.as_ref()?.path(entry_id as usize))
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            c.path.join(std::ffi::OsString::from_wide(entry.name()))
+                        });
+                    if !icons::may_read_files_in(path.parent()?, &c.path) {
+                        return None;
+                    }
                     Some(ThumbRequest {
                         key: u64::from(entry_id),
-                        path: paths
-                            .as_ref()
-                            .and_then(|paths| paths.get(entry_id as usize))
-                            .or_else(|| pages.as_ref()?.path(entry_id as usize))
-                            .cloned()
-                            .unwrap_or_else(|| {
-                                c.path.join(std::ffi::OsString::from_wide(entry.name()))
-                            }),
+                        path,
                         file_size: entry.size,
                         modified: entry.modified,
                         attributes: entry.attributes,

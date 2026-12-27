@@ -177,15 +177,18 @@ fn a_saved_tab_is_home_and_the_last_folder_stays() {
 }
 
 #[test]
-fn a_change_of_a_file_on_a_drive_searches_again() {
+fn a_change_on_a_drive_or_share_restarts_the_computer_search() {
     with_pane(|owned, ctx| {
         search_from_home(owned, ctx);
         let before = owned.s.search.run;
         let mut pane = owned.as_pane();
-        pane.refresh_folders(ctx, &[PathBuf::from(r"\\server\share")]);
+        pane.refresh_folders(ctx, &[PathBuf::from(r"\\localhost")]);
         assert_eq!(pane.s.search.run, before);
-        pane.refresh_folders(ctx, &[PathBuf::from(r"D:\work")]);
-        assert_ne!(pane.s.search.run, before);
+        for folder in [r"\\localhost\D$", r"D:\work"] {
+            let before = pane.s.search.run;
+            pane.refresh_folders(ctx, &[PathBuf::from(folder)]);
+            assert_ne!(pane.s.search.run, before);
+        }
     });
 }
 

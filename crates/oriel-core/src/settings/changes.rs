@@ -144,6 +144,7 @@ impl SettingsStore {
     ) -> io::Result<Option<ChangeRecord>> {
         if !matches!(key, KEY_INDEX_ROOTS_JSON | KEY_INDEX_EXCLUDED_PATHS_JSON)
             || path.trim().is_empty()
+            || (add && !super::valid_index_path(Path::new(path)))
             || !schema::valid_startup_path(path)
         {
             return Err(io::Error::new(
