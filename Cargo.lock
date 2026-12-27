@@ -1141,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-app"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "oriel-archive",
  "oriel-core",
@@ -1155,7 +1155,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-archive"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "miniz_oxide",
  "unicode-normalization",
@@ -1163,7 +1163,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-core"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "oriel-archive",
  "serde_json",
@@ -1172,7 +1172,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-filedlg-proxy"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "oriel-core",
  "windows 0.58.0",
@@ -1181,7 +1181,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-fs"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "oriel-archive",
  "oriel-core",
@@ -1196,7 +1196,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-officehost"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "oriel-core",
  "oriel-preview",
@@ -1207,7 +1207,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-ops"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "oriel-archive",
  "oriel-core",
@@ -1219,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-pdfhost"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "oriel-core",
  "oriel-preview",
@@ -1230,7 +1230,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-preview"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "miniz_oxide",
  "oriel-archive",
@@ -1240,7 +1240,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-render"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "oriel-core",
  "windows 0.58.0",
@@ -1249,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-search"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "pinyin",
  "unicode-normalization",
@@ -1257,7 +1257,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-shell"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "oriel-core",
  "oriel-preview",
@@ -1268,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-thumbhost"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "oriel-core",
  "oriel-shell",
@@ -1277,7 +1277,7 @@ dependencies = [
 
 [[package]]
 name = "oriel-ui"
-version = "2.0.4"
+version = "2.0.5"
 dependencies = [
  "oriel-core",
  "oriel-fs",
