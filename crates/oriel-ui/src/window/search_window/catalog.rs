@@ -10,7 +10,7 @@ use crate::window::search::worker::entry_flags;
 use oriel_fs::index::{IndexSnapshot, Subtree};
 use oriel_search::{
     AppendEntry, Corpus, EntryId, LocalDateTime, Picks, SavedFilters, SearchHooks, SearchQuery,
-    Session,
+    Session, Standing,
 };
 use std::{
     sync::Arc,
@@ -24,9 +24,9 @@ pub(super) struct CatalogKey {
 }
 
 #[derive(Default)]
-pub(super) struct FoundFiles {
-    /// The best ones, in order.
-    pub files: Vec<Found>,
+pub(super) struct RankedFiles {
+    /// The best ones, in order, and where each belongs among those of other indexes.
+    pub files: Vec<(Standing, Found)>,
     pub total_matches: usize,
 }
 
@@ -145,10 +145,10 @@ impl Catalog {
         picks: &Picks,
         filters: &SavedFilters,
         superseded: impl Fn() -> bool,
-    ) -> Option<FoundFiles> {
+    ) -> Option<RankedFiles> {
         let parsed = SearchQuery::parse_with_filters(text, now, filters);
         if parsed.is_content_query() {
-            return Some(FoundFiles::default());
+            return Some(RankedFiles::default());
         }
 
         let boosts = &self.boosts;
@@ -178,15 +178,19 @@ impl Catalog {
                 .copied()
                 .unwrap_or(0);
             if let Some(row) = row_from_corpus(&self.corpus, result.entry, attrs, &parsed) {
-                files.push(Found {
+                let is_picked = picked_entry == Some(result.entry);
+                let boost = boosts.get(result.entry);
+                let found = Found {
                     row,
                     class: result.class,
-                    is_picked: picked_entry == Some(result.entry),
+                    is_picked,
                     program: None,
-                });
+                };
+                let standing = Standing::new(&self.corpus, *result, is_picked, boost);
+                files.push((standing, found));
             }
         }
-        (!superseded()).then_some(FoundFiles {
+        (!superseded()).then_some(RankedFiles {
             files,
             total_matches,
         })

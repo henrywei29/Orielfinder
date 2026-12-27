@@ -30,6 +30,23 @@ fn sample(base: &Path) -> IndexSnapshot {
     s
 }
 #[test]
+fn fingerprint_distinguishes_changes_to_a_single_file() {
+    let original = sample(Path::new(r"D:\tree"));
+    let mut changed = original.clone();
+    changed.size[2] += 1;
+    assert!(!original.has_same_files(&changed));
+    let mut changed = original.clone();
+    changed.modified_ticks[2] += 1;
+    assert!(!original.has_same_files(&changed));
+    let mut changed = original.clone();
+    changed.name[2] = changed.strings.push("two.txt");
+    assert!(!original.has_same_files(&changed));
+    let mut changed = original.clone();
+    changed.parent.swap(2, 3);
+    assert!(!original.has_same_files(&changed));
+}
+
+#[test]
 fn lazy_tombstone_dedup_and_compaction() {
     let p = Path::new(r"D:\tree");
     let mut s = sample(p);
@@ -155,8 +172,7 @@ fn unchanged_startup_does_not_rewrite_index() {
             roots: Some(vec![]),
             excluded: vec![],
             file: file.clone(),
-            diagnostics: None,
-            idle_check: Arc::new(|| true),
+            ..Default::default()
         },
         |_| {},
     )
@@ -199,8 +215,7 @@ fn start(root: &Path, file: &Path) -> (IndexService, mpsc::Receiver<IndexEvent>)
             roots: Some(vec![root.into()]),
             excluded: vec![],
             file: file.into(),
-            diagnostics: None,
-            idle_check: Arc::new(|| true),
+            ..Default::default()
         },
         move |e| {
             let _ = tx.send(e);

@@ -2,7 +2,7 @@
 
 use super::{
     boosts::BoostTrie,
-    catalog::{Catalog, CatalogKey, FoundFiles},
+    catalogs::{Built, Catalogs, FoundFiles},
     commands::{Commands, ProgramFiles},
     engine::{
         EngineConfig, Inbox, LifecycleEvent, LoadedSnapshot, PickRecord, QueryRequest, Shared,
@@ -18,7 +18,7 @@ use super::{
 };
 use crate::strings::Strings;
 use crate::window::{
-    index::StatusLine,
+    index::{IndexId, StatusLine},
     search::worker::{now as current_local_time, saved_filters},
     split::profile,
 };
@@ -46,19 +46,16 @@ pub(super) struct Worker {
     is_open: bool,
     wanted: Wanted,
     closed_at: Option<Instant>,
-    snapshot_loading: bool,
-    snapshot_reload_queued: bool,
     picks: Picks,
     picks_loaded: bool,
     pending_pick_saves: VecDeque<PickRecord>,
     recent_rows: Vec<Row>,
     last_status: StatusLine,
-    active_catalog: Option<Catalog>,
-    replacement_catalog: Option<Catalog>,
+    catalogs: Catalogs,
     current_query: Option<QueryRequest>,
     query_dirty: bool,
     query_is_keystroke: bool,
-    /// When the catalog being built last answered a query; `None` until it first does.
+    /// When the catalogs being built last answered a query; `None` until a new one first does.
     published_at: Option<Instant>,
     pinned_query: String,
     pinned_first: Option<Found>,
@@ -87,8 +84,6 @@ impl Worker {
             is_open: false,
             wanted: Wanted::default(),
             closed_at: None,
-            snapshot_loading: false,
-            snapshot_reload_queued: false,
             picks: Picks::default(),
             picks_loaded: false,
             pending_pick_saves: VecDeque::new(),
@@ -97,8 +92,7 @@ impl Worker {
                 state: "idle",
                 entries: 0,
             },
-            active_catalog: None,
-            replacement_catalog: None,
+            catalogs: Catalogs::default(),
             current_query: None,
             query_dirty: false,
             query_is_keystroke: false,
@@ -143,7 +137,7 @@ impl Worker {
             }
         }
 
-        if let Some(loaded) = inbox.loaded_snapshot {
+        for loaded in inbox.loaded_snapshots {
             self.handle_loaded_snapshot(loaded);
         }
 
@@ -180,7 +174,7 @@ impl Worker {
     }
 
     pub(super) fn advance_one_step(&mut self) {
-        if self.active_catalog_is_building() {
+        if self.catalogs.is_building() {
             if self.query_is_keystroke {
                 self.answer_current_query();
             }
@@ -196,9 +190,7 @@ impl Worker {
     }
 
     pub(super) fn has_background_work(&self) -> bool {
-        self.should_answer_now()
-            || self.active_catalog_is_building()
-            || self.replacement_catalog.is_some()
+        self.should_answer_now() || self.catalogs.is_building() || self.catalogs.has_replacement()
     }
 
     fn sleep_until_woken(&self, rx: &mpsc::Receiver<()>) -> bool {
@@ -225,8 +217,7 @@ impl Worker {
 
     fn shutdown(&mut self) {
         self.suggestions.close();
-        self.active_catalog = None;
-        self.replacement_catalog = None;
+        self.catalogs = Catalogs::default();
         if let Some(home) = self.home_service.take() {
             home.shutdown(Duration::from_millis(50));
         }
@@ -239,12 +230,6 @@ impl Worker {
     fn take_inbox(&self) -> Inbox {
         let mut inbox = self.shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
         std::mem::take(&mut *inbox)
-    }
-
-    fn active_catalog_is_building(&self) -> bool {
-        self.active_catalog
-            .as_ref()
-            .is_some_and(|cat| !cat.is_complete())
     }
 
     fn apply_picks(&mut self, picks: VecDeque<PickRecord>) {
@@ -298,16 +283,17 @@ impl Worker {
         }
         self.find_programs(&settings.custom_actions());
 
-        if let Some(active) = self.active_catalog.as_mut() {
-            active.recompute_boosts(boost_trie);
-        }
+        self.follow_indexes();
+        self.catalogs.recompute_boosts(&boost_trie);
 
         self.last_status = (self.config.status_source)();
         if self.last_status.state == "disabled" {
             self.release_catalogs();
-            self.snapshot_reload_queued = false;
+            self.catalogs.do_not_load_again();
         } else {
-            self.request_snapshot();
+            for id in self.catalogs.ids() {
+                self.request_snapshot(id);
+            }
         }
     }
 
@@ -334,7 +320,7 @@ impl Worker {
     fn handle_closed(&mut self, closed_at: Instant) {
         self.is_open = false;
         self.closed_at = Some(closed_at);
-        self.snapshot_reload_queued = false;
+        self.catalogs.do_not_load_again();
         self.forget_query();
     }
 
@@ -370,70 +356,85 @@ impl Worker {
     }
 
     fn handle_index_changed(&mut self) {
+        self.follow_indexes();
         // Never rebuild a usable catalog while open; only retry when none is available yet.
-        if !self.is_open || self.active_catalog.is_some() {
+        let missing = self.catalogs.ids_without_catalog();
+        if !self.is_open || missing.is_empty() {
             return;
         }
         self.last_status = (self.config.status_source)();
         if self.last_status.state == "disabled" {
             self.reanswer_query();
-        } else {
-            self.request_snapshot();
+            return;
+        }
+        for id in missing {
+            self.request_snapshot(id);
+        }
+    }
+
+    /// The files of an index that is gone disappear at once.
+    fn follow_indexes(&mut self) {
+        let ids = (self.config.indexes.ids)();
+        if self.catalogs.set_indexes(&ids) {
+            self.pinned_first = None;
+            self.reanswer_text_query();
         }
     }
 
     /// Fetch the index snapshot on a short-lived helper thread so an evicted disk reload
     /// (seconds on a million-entry index) never stalls queries against an existing catalog.
-    fn request_snapshot(&mut self) {
-        if self.snapshot_loading {
-            self.snapshot_reload_queued = true;
+    fn request_snapshot(&mut self, id: IndexId) {
+        let Some(lifetime) = self.catalogs.begin_loading(id) else {
             return;
-        }
-        self.snapshot_loading = true;
-        self.snapshot_reload_queued = false;
-
-        let snapshot_source = self.config.snapshot_source.clone();
+        };
+        let load_snapshot = self.config.indexes.snapshot.clone();
         let status_source = self.config.status_source.clone();
         let shared = self.shared.clone();
         let wake = self.wake_tx.clone();
         if std::thread::Builder::new()
             .name("oriel-search-snapshot".into())
             .spawn(move || {
-                let snapshot = snapshot_source();
-                let status = status_source();
+                let loaded = LoadedSnapshot {
+                    id,
+                    lifetime,
+                    snapshot: load_snapshot(id),
+                    status: status_source(),
+                };
                 let mut inbox = shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
-                inbox.loaded_snapshot = Some(LoadedSnapshot { snapshot, status });
+                inbox.loaded_snapshots.push(loaded);
                 drop(inbox);
                 let _ = wake.try_send(());
             })
             .is_err()
         {
-            self.snapshot_loading = false;
+            self.catalogs.end_loading(id);
             self.last_status = (self.config.status_source)();
             self.reanswer_query();
         }
     }
 
     fn handle_loaded_snapshot(&mut self, loaded: LoadedSnapshot) {
+        if loaded.lifetime.upgrade().is_none() {
+            return;
+        }
         let status_before = self.current_status();
-        self.snapshot_loading = false;
+        let has_to_load_again = self.catalogs.end_loading(loaded.id);
         self.last_status = loaded.status;
 
         if !self.is_open {
-            self.snapshot_reload_queued = false;
             return;
         }
 
         if loaded.status.state == "disabled" {
             self.release_catalogs();
-            self.snapshot_reload_queued = false;
-        } else if let Some(snapshot) = loaded.snapshot {
-            self.apply_loaded_snapshot(snapshot);
-        }
-
-        if std::mem::take(&mut self.snapshot_reload_queued) && self.last_status.state != "disabled"
-        {
-            self.request_snapshot();
+            self.catalogs.do_not_load_again();
+        } else {
+            if let Some(snapshot) = loaded.snapshot {
+                self.apply_loaded_snapshot(loaded.id, snapshot);
+            }
+            if has_to_load_again {
+                self.request_snapshot(loaded.id);
+            }
         }
 
         if self.current_status() != status_before {
@@ -443,47 +444,14 @@ impl Worker {
         }
     }
 
-    fn apply_loaded_snapshot(&mut self, snapshot: Arc<IndexSnapshot>) {
-        let show_hidden = self
-            .store
-            .snapshot()
-            .bool_value(SHOW_HIDDEN_KEY)
-            .unwrap_or(false);
-        let want_key = CatalogKey {
-            content_version: snapshot.content_version(),
-            show_hidden,
-        };
-        let boost_trie = BoostTrie::from_store(&self.store);
-
-        match &self.active_catalog {
-            None => self.begin_active_catalog(snapshot, show_hidden, boost_trie),
-            Some(active) if active.key() == want_key => {
-                self.replacement_catalog = None;
-            }
-            Some(_) => {
-                let already_building_same = self
-                    .replacement_catalog
-                    .as_ref()
-                    .is_some_and(|rep| rep.key() == want_key);
-                if !already_building_same {
-                    let started_at = (self.config.clock)();
-                    self.replacement_catalog =
-                        Some(Catalog::new(snapshot, show_hidden, boost_trie, started_at));
-                }
-            }
+    fn apply_loaded_snapshot(&mut self, id: IndexId, snapshot: Arc<IndexSnapshot>) {
+        let settings = self.store.snapshot();
+        let show_hidden = settings.bool_value(SHOW_HIDDEN_KEY).unwrap_or(false);
+        let boosts = BoostTrie::from_store(&self.store);
+        let now = (self.config.clock)();
+        if self.catalogs.accept(id, snapshot, show_hidden, boosts, now) {
+            self.published_at = None;
         }
-    }
-
-    fn begin_active_catalog(
-        &mut self,
-        snapshot: Arc<IndexSnapshot>,
-        show_hidden: bool,
-        boost_trie: BoostTrie,
-    ) {
-        let started_at = (self.config.clock)();
-        self.active_catalog = Some(Catalog::new(snapshot, show_hidden, boost_trie, started_at));
-        self.replacement_catalog = None;
-        self.published_at = None;
     }
 
     fn request_merged_recent(&mut self) {
@@ -635,41 +603,21 @@ impl Worker {
     }
 
     fn ingest_active_slice(&mut self) {
-        let clock = self.config.clock.clone();
         let budget = self.config.batch_budget;
-        let Some(catalog) = self.active_catalog.as_mut() else {
-            return;
-        };
-        catalog.ingest_slice(budget, &*clock);
-        if catalog.is_complete() {
-            let entries = catalog.entry_count();
-            let ms = catalog.build_elapsed_ms(clock());
-            let bytes = catalog.corpus_heap_bytes();
-            self.record_catalog_event("built", entries, ms, bytes);
+        if let Some(built) = self.catalogs.build_active(budget, &*self.config.clock) {
+            self.record_built(built);
         }
         self.reanswer_text_query();
     }
 
     fn ingest_replacement_slice(&mut self) {
-        let Some(mut replacement) = self.replacement_catalog.take() else {
-            return;
-        };
-        replacement.ingest_slice(self.config.batch_budget, &*self.config.clock);
-        if !replacement.is_complete() {
-            self.replacement_catalog = Some(replacement);
-            return;
+        let budget = self.config.batch_budget;
+        if let Some(built) = self.catalogs.build_replacement(budget, &*self.config.clock) {
+            self.record_built(built);
+            self.pinned_first = None;
+            self.reanswer_text_query();
+            self.answer_current_query();
         }
-        let now = (self.config.clock)();
-        self.record_catalog_event(
-            "built",
-            replacement.entry_count(),
-            replacement.build_elapsed_ms(now),
-            replacement.corpus_heap_bytes(),
-        );
-        self.active_catalog = Some(replacement);
-        self.pinned_first = None;
-        self.reanswer_text_query();
-        self.answer_current_query();
     }
 
     fn should_answer_now(&self) -> bool {
@@ -682,7 +630,7 @@ impl Worker {
         if is_blank_query(&request.text) {
             return true;
         }
-        if !self.active_catalog_is_building() {
+        if !self.catalogs.is_building() {
             return true;
         }
         let now = (self.config.clock)();
@@ -732,7 +680,7 @@ impl Worker {
 
         self.mark_query_answered();
         self.pinned_first = first.kept;
-        let entries = self.searched_entries();
+        let entries = self.catalogs.entry_count();
         if keyword_rows.is_empty() && all.is_empty() && entries == 0 && !complete {
             // Saying that there is nothing would be wrong, so the old results stay.
             return;
@@ -752,9 +700,10 @@ impl Worker {
             complete,
             elapsed_ms: self.elapsed_ms_since(request.started),
         };
-        let source = match self.active_catalog {
-            Some(_) => "index",
-            None => "unavailable",
+        let source = if self.catalogs.is_empty() {
+            "unavailable"
+        } else {
+            "index"
         };
         self.publish(results, entries, source);
     }
@@ -775,12 +724,12 @@ impl Worker {
     }
 
     fn find_files(&mut self, text: &str, now: LocalDateTime) -> Option<FoundFiles> {
-        let Some(catalog) = self.active_catalog.as_mut() else {
+        if !self.catalogs.has_catalog_of(IndexId::MAIN) {
             self.last_status = (self.config.status_source)();
-            return Some(FoundFiles::default());
-        };
+        }
         let has_newer_query = || inbox_has_newer_query(&self.shared);
-        catalog.evaluate(text, now, &self.picks, &self.filters, has_newer_query)
+        self.catalogs
+            .evaluate(text, now, &self.picks, &self.filters, has_newer_query)
     }
 
     /// Among equally good matches programs come first, then settings, then files.
@@ -801,24 +750,18 @@ impl Worker {
 
     /// Nothing more will come for the current text.
     fn has_everything_arrived(&self) -> bool {
-        let is_file_list_ready = match &self.active_catalog {
-            Some(catalog) => catalog.is_complete(),
-            None => !self.snapshot_loading,
-        };
         let is_waiting = self.wanted == Wanted::Everything && self.system.is_waiting();
-        is_file_list_ready && !is_waiting
+        self.catalogs.are_complete() && !is_waiting
     }
 
     fn is_waiting_for_programs(&self) -> bool {
         self.wanted == Wanted::Everything && self.system.is_waiting_for_programs()
     }
 
-    fn searched_entries(&self) -> usize {
-        self.active_catalog.as_ref().map_or(0, Catalog::entry_count)
-    }
-
+    /// Another index has only part of the files, so it does not make the search ready.
     fn current_status(&self) -> IndexStatus {
-        IndexStatus::from_status_line(self.last_status, self.active_catalog.is_some())
+        let is_ready = self.catalogs.has_catalog_of(IndexId::MAIN);
+        IndexStatus::from_status_line(self.last_status, is_ready)
     }
 
     fn elapsed_ms_since(&self, started: Instant) -> f64 {
@@ -833,10 +776,7 @@ impl Worker {
             return None;
         }
         let closed_at = self.closed_at?;
-        let exceeds_cap = self
-            .active_catalog
-            .as_ref()
-            .is_some_and(|cat| cat.corpus_heap_bytes() > self.config.max_retained_bytes);
+        let exceeds_cap = self.catalogs.heap_bytes() > self.config.max_retained_bytes;
         exceeds_cap.then(|| closed_at + self.config.idle_release_after)
     }
 
@@ -850,16 +790,20 @@ impl Worker {
     }
 
     fn release_catalogs(&mut self) {
-        self.replacement_catalog = None;
         self.pinned_first = None;
-        if let Some(catalog) = self.active_catalog.take() {
-            let entries = catalog.entry_count();
-            let bytes = catalog.corpus_heap_bytes();
-            let started = (self.config.clock)();
-            drop(catalog);
-            let ms = self.elapsed_ms_since(started);
-            self.record_catalog_event("released", entries, ms, bytes);
+        if self.catalogs.is_empty() {
+            return;
         }
+        let entries = self.catalogs.entry_count();
+        let bytes = self.catalogs.heap_bytes();
+        let started = (self.config.clock)();
+        self.catalogs.release();
+        let ms = self.elapsed_ms_since(started);
+        self.record_catalog_event("released", entries, ms, bytes);
+    }
+
+    fn record_built(&self, built: Built) {
+        self.record_catalog_event("built", built.entries, built.ms, built.bytes);
     }
 
     fn record_catalog_event(&self, kind: &'static str, entries: usize, ms: f64, bytes: usize) {
@@ -911,7 +855,7 @@ fn inbox_has_newer_query(shared: &Shared) -> bool {
 #[cfg(test)]
 impl Worker {
     pub(super) fn is_loading_snapshot(&self) -> bool {
-        self.snapshot_loading
+        self.catalogs.is_loading()
     }
 
     pub(super) fn is_finding_programs(&self) -> bool {

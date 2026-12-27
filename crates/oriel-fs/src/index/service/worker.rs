@@ -1,0 +1,756 @@
+//! The thread behind an [`IndexService`]: loads the saved index, scans, follows changes, saves,
+//! and gives the memory back.
+
+use super::*;
+use crate::index::disk::HeaderMeta;
+use std::{cell::OnceCell, convert::Infallible};
+
+/// The service ends: nothing is published or written any more.
+struct Stopped;
+type Step<T = ()> = Result<T, Stopped>;
+
+/// How long the thread waits for more before it does something.
+#[derive(Clone, Copy)]
+pub(super) struct Timing {
+    /// From the first change that Windows reports until the folders are read.
+    pub batch: Duration,
+    /// From one save to the next.
+    pub save_cooldown: Duration,
+    /// From the last search until the index leaves the memory.
+    pub evict_idle: Duration,
+    pub rescan: RescanTiming,
+}
+
+pub(super) fn run(
+    config: IndexConfig,
+    shared: &Shared,
+    timing: Timing,
+    report: impl Fn(IndexEvent),
+) {
+    struct FinishGate<'a>(&'a Shared);
+    impl Drop for FinishGate<'_> {
+        fn drop(&mut self) {
+            self.0.load_gate.finish(true);
+            // Cancellation may exit mid-scan, before the normal worker wake.
+            let _ = self.0.persist_overflow();
+        }
+    }
+    let _finish = FinishGate(shared);
+
+    below_normal();
+    if let Ok(mut worker) = Worker::start(config, shared, timing, report) {
+        let Err(Stopped) = worker.work_until_stopped();
+    }
+}
+
+struct Worker<'a, R> {
+    shared: &'a Shared,
+    config: Arc<IndexConfig>,
+    timing: Timing,
+    report: R,
+    roots: Vec<PathBuf>,
+    /// What the user leaves out. `config.excluded` also has the files of the index itself.
+    user_excluded: Vec<PathBuf>,
+    /// Asking the drives opens them, so that waits until something is read.
+    slow_drives: OnceCell<SlowDrives>,
+    pool: Pool,
+    _watchers: Vec<Watcher>,
+    /// What searches get. `None` while only the file has the index.
+    index: Option<Arc<IndexSnapshot>>,
+    content_version: u64,
+    /// From an earlier run of the program: folders that changed after its last save.
+    changed_before_start: HashSet<PathBuf>,
+    has_caught_up: bool,
+    /// In memory or in the file.
+    has_index: bool,
+    /// `None` as well if something could not be read since then, so that the next refresh reads
+    /// everything.
+    last_scan: LastScan,
+    is_first_round: bool,
+    is_save_pending: bool,
+    last_saved_at: Option<Instant>,
+    retry_save_at: Option<Instant>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Saving {
+    NotDue,
+    Done,
+    Failed,
+}
+
+impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
+    fn start(mut config: IndexConfig, shared: &'a Shared, timing: Timing, report: R) -> Step<Self> {
+        config.excluded = config.excluded.iter().map(|p| key(p)).collect();
+        let roots = roots(&config);
+        let user_excluded = config.excluded.clone();
+        exclude_own_files(&mut config);
+        {
+            let mut meta = shared.meta.write().unwrap();
+            meta.roots = roots.iter().map(|p| key(p)).collect();
+            meta.excluded = config.excluded.clone();
+            meta.initialized = true;
+        }
+        let config = Arc::new(config);
+        let watchers = match config.updates {
+            // Arm before choosing the USN cursor or enumerating a non-journal volume.
+            IndexUpdates::Watched => watch(&roots, &config, shared)?,
+            IndexUpdates::OnRequest => Vec::new(),
+        };
+        let saved = read_header(&config.file, shared, &report)?;
+        let Ok(pool) = Pool::new(config.clone(), shared.stop.clone()) else {
+            report(IndexEvent::Error);
+            return Err(Stopped);
+        };
+        let mut worker = Self {
+            shared,
+            config,
+            timing,
+            report,
+            roots,
+            user_excluded,
+            slow_drives: OnceCell::new(),
+            pool,
+            _watchers: watchers,
+            index: None,
+            content_version: 0,
+            changed_before_start: HashSet::new(),
+            has_caught_up: false,
+            has_index: false,
+            last_scan: None,
+            is_first_round: true,
+            is_save_pending: false,
+            last_saved_at: None,
+            retry_save_at: None,
+        };
+        worker.announce(saved);
+        Ok(worker)
+    }
+
+    /// A saved index of the same folders stays in its file until somebody searches. Without one
+    /// the first round scans.
+    fn announce(&mut self, saved: Option<HeaderMeta>) {
+        let usable =
+            saved.filter(|saved| saved.roots == self.roots && saved.excluded == self.user_excluded);
+        self.has_index = usable.is_some();
+        self.is_first_round = !self.has_index;
+        if self.has_index {
+            self.take_over_unread_changes();
+            self.shared.pending.set_dormant(true);
+        }
+        self.report_state(|state| {
+            state.loads += 1;
+            state.ready = self.has_index;
+            state.scanning = !self.has_index;
+            let Some(saved) = usable else { return };
+            state.roots = self.roots.len();
+            if let Some(stats) = saved.stats {
+                state.entries = stats.entries;
+                state.dirs = stats.dirs;
+                state.distinct = stats.distinct;
+            }
+        });
+    }
+
+    fn take_over_unread_changes(&mut self) {
+        let (changed, overflow) = disk::load_dirty(&self.config.file, MAX_PENDING_DIRTY);
+        self.changed_before_start = changed;
+        if overflow {
+            let mut pending = self.shared.pending.state.lock().unwrap();
+            let now = Instant::now();
+            let quiet_already = now.checked_sub(self.timing.rescan.quiet).unwrap_or(now);
+            pending.overflow.get_or_insert(quiet_already);
+            pending.dirty.clear();
+            pending.dirty_since = None;
+        }
+    }
+
+    fn work_until_stopped(&mut self) -> Result<Infallible, Stopped> {
+        let mut work = Work {
+            rebuild: self.is_first_round,
+            ..Default::default()
+        };
+        loop {
+            self.go_on()?;
+            self.do_round(work)?;
+            work = self.wait_for_work();
+            if work.stop {
+                self.keep_unread_changes_for_the_next_start(work.dirty);
+                return Err(Stopped);
+            }
+        }
+    }
+
+    fn go_on(&self) -> Step {
+        if self.shared.stop.is_cancelled() {
+            return Err(Stopped);
+        }
+        Ok(())
+    }
+
+    fn do_round(&mut self, mut work: Work) -> Step {
+        work.refresh &= !self.has_just_scanned();
+        let has_overflowed = self.shared.pending.has_overflowed();
+        if has_overflowed {
+            self.forget_index_after_overflow();
+            work.dirty.clear();
+        }
+
+        let mut has_waiting_searches = work.load_requested;
+        // Reported changes are only here now, even if the refresh that came with them is skipped.
+        let is_index_wanted =
+            work.load_requested || work.save_now || work.refresh || !work.dirty.is_empty();
+        if self.index.is_none() && is_index_wanted && !work.rebuild {
+            // After an overflow the file is out of date as well, and a scan would take too long.
+            if !has_overflowed {
+                match self.load_saved_index(std::mem::take(&mut work.dirty))? {
+                    Some(left_to_read) => work.dirty = left_to_read,
+                    None => work.rebuild = true,
+                }
+            }
+            if std::mem::take(&mut has_waiting_searches) {
+                self.shared.load_gate.finish(false);
+            }
+        }
+
+        let has_read = self.read_what_is_due(&mut work, has_overflowed)?;
+        self.go_on()?;
+        self.shared.pending.finish_own_changes();
+        if has_waiting_searches {
+            self.shared.load_gate.finish(false);
+        }
+
+        let saving = self.save_if_due(work.save_now)?;
+        if self.is_first_round || has_read || saving != Saving::NotDue {
+            self.report_end_of_work(saving);
+        }
+        self.is_first_round = false;
+        self.free_memory_if_unused();
+        Ok(())
+    }
+
+    /// Reads all folders or only the changed ones. Returns whether there was anything to read.
+    fn read_what_is_due(&mut self, work: &mut Work, has_overflowed: bool) -> Step<bool> {
+        let is_forced = work.rebuild || work.refresh;
+        let is_scan_due = (is_forced || (has_overflowed && work.load_requested))
+            && self
+                .shared
+                .begin_scan(is_forced, self.last_scan, self.timing.rescan);
+        let has_changes = self.index.is_some() && !work.dirty.is_empty();
+        if !is_scan_due && !has_changes {
+            return Ok(false);
+        }
+        if !self.is_first_round {
+            self.report_state(|state| state.scanning = true);
+        }
+        if !is_scan_due {
+            self.follow_changes(std::mem::take(&mut work.dirty))?;
+        } else if let Some(index) = self.scan_everything()? {
+            self.go_on()?;
+            self.shared.pending.set_dormant(false);
+            self.shared.touch_access();
+            let known = self.index.take().filter(|_| !work.rebuild);
+            match known.filter(|known| known.has_same_files(&index)) {
+                // Its version stays, so whoever has built something from it can keep that.
+                Some(known) => self.publish(known, false),
+                None => {
+                    self.publish(Arc::new(index), true);
+                    self.is_save_pending = true;
+                    work.save_now = true;
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn has_just_scanned(&self) -> bool {
+        self.last_scan
+            .is_some_and(|(end, took)| end.elapsed() < rest_after_scan(took))
+    }
+
+    fn wait_for_work(&self) -> Work {
+        let is_resident = self.index.is_some();
+        let save_at = self
+            .save_at()
+            .filter(|_| is_resident && self.is_save_pending);
+        let free_at = is_resident.then(|| self.unused_at());
+        self.shared
+            .pending
+            .wait(self.timing.batch, save_at, free_at)
+    }
+
+    /// Too much has changed to know what. Only a scan can tell, and the next search asks for it.
+    fn forget_index_after_overflow(&mut self) {
+        if self.shared.persist_overflow().is_err() {
+            (self.report)(IndexEvent::Error);
+        }
+        self.shared.pending.set_dormant(true);
+        self.shared.snapshot.write().unwrap().take();
+        self.index = None;
+        self.changed_before_start.clear();
+        self.is_save_pending = false;
+        self.last_saved_at = None;
+        self.retry_save_at = None;
+    }
+
+    /// Loads the index and reads what has `changed` since it was saved. Returns the folders that
+    /// are to be read after that, or `None` if the file has no index of these folders.
+    fn load_saved_index(
+        &mut self,
+        mut changed: HashSet<PathBuf>,
+    ) -> Step<Option<HashSet<PathBuf>>> {
+        let Some(mut index) = self.read_saved_index()? else {
+            self.changed_before_start.clear();
+            self.has_index = false;
+            return Ok(None);
+        };
+        // Without a watcher the next refresh finds everything, and until then no folder is opened.
+        let is_watched = self.config.updates == IndexUpdates::Watched;
+        let is_first_load = is_watched && !std::mem::replace(&mut self.has_caught_up, true);
+        if is_first_load {
+            run_usn_catchup(&mut index, self.shared, &mut changed, &self.report);
+        }
+        changed.extend(self.changed_before_start.drain());
+        let mut index = Arc::new(index);
+        let Some(is_changed) = self.read_changed_folders(&mut index, changed)? else {
+            // This index has only a part of the changes now, but the one in the file is complete.
+            return self.load_saved_index(HashSet::new());
+        };
+        self.publish(index, is_changed);
+        self.shared.pending.finish_own_changes();
+        // The searches that wait for this index get it as it is, because a cloud drive can take
+        // many seconds.
+        let left_to_read = match &self.index {
+            Some(index) if is_first_load => folders_above_newly_entered(index),
+            _ => HashSet::new(),
+        };
+        self.shared.pending.set_dormant(false);
+        self.shared.touch_access();
+        self.report_end_of_work(Saving::NotDue);
+        if is_changed {
+            self.is_save_pending = true;
+            self.last_saved_at = Some(Instant::now());
+        }
+        Ok(Some(left_to_read))
+    }
+
+    fn read_saved_index(&self) -> Step<Option<IndexSnapshot>> {
+        let start = Instant::now();
+        let (status, index, bytes) = {
+            let _io = self
+                .shared
+                .disk_io
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            self.go_on()?;
+            disk::load(&self.config.file, &self.shared.stop)
+        };
+        self.go_on()?;
+        let index = index.filter(|index| {
+            let roots = index.roots.iter().map(|root| &root.path);
+            roots.eq(self.roots.iter()) && index.excluded == self.user_excluded
+        });
+        if let Some(index) = &index {
+            (self.report)(IndexEvent::Load {
+                ms: ms(start),
+                status,
+                entries: index.live_count(),
+                dirs: index.dir_count,
+                distinct: index.strings.len(),
+                bytes,
+            });
+        }
+        Ok(index)
+    }
+
+    fn follow_changes(&mut self, changed: HashSet<PathBuf>) -> Step {
+        let Some(mut index) = self.index.clone() else {
+            return Ok(());
+        };
+        if self.read_changed_folders(&mut index, changed)? == Some(true) {
+            self.publish(index, true);
+            self.is_save_pending = true;
+        }
+        Ok(())
+    }
+
+    /// Whether anything is different now, or `None` if the reading was stopped.
+    fn read_changed_folders(
+        &mut self,
+        index: &mut Arc<IndexSnapshot>,
+        changed: HashSet<PathBuf>,
+    ) -> Step<Option<bool>> {
+        if changed.is_empty() {
+            return Ok(Some(false));
+        }
+        let folders = changed.into_iter().collect();
+        let is_slow = |path: &Path| self.slow_drives().have(path);
+        let result = self.read_folders(|pool, stop| {
+            pool.refresh_reported_paths(index, folders, is_slow, stop)
+        })?;
+        if result.is_none() {
+            self.last_scan = None;
+        }
+        Ok(result)
+    }
+
+    fn slow_drives(&self) -> &SlowDrives {
+        self.slow_drives.get_or_init(|| SlowDrives::of(&self.roots))
+    }
+
+    /// `None` if the reading was stopped or is forbidden. All folders are closed then as well.
+    fn read_folders<T>(
+        &self,
+        read: impl FnOnce(&Pool, &CancellationToken) -> Option<T>,
+    ) -> Step<Option<T>> {
+        let Some(stop) = self.shared.pending.begin_reading() else {
+            self.go_on()?;
+            return Ok(None);
+        };
+        // A missing drive can also look like an unreadable folder in an incremental update.
+        let available = || {
+            self.config.updates == IndexUpdates::Watched
+                || self.roots.iter().all(|root| is_available(root))
+        };
+        let result = if available() {
+            read(&self.pool, &stop).filter(|_| available())
+        } else {
+            None
+        };
+        // Nobody waits for the folders when the service ends, and one can take very long.
+        self.go_on()?;
+        self.pool.close_folders();
+        self.shared.pending.end_reading();
+        Ok(result)
+    }
+
+    /// `None` if the reading was stopped, or if the drive of an index without a watcher is gone:
+    /// files that were not found there are not deleted.
+    fn scan_everything(&mut self) -> Step<Option<IndexSnapshot>> {
+        let start = Instant::now();
+        self.last_scan = None;
+        // A forced rebuild may have raced a fresh overflow since the last wake.
+        if self.shared.persist_overflow().is_err() {
+            (self.report)(IndexEvent::Error);
+        }
+        self.go_on()?;
+        self.changed_before_start.clear();
+        let Some(mut index) = self.read_folders(|pool, stop| self.read_all_roots(pool, stop))?
+        else {
+            return Ok(None);
+        };
+        index.finalize_ids();
+        index.reindex();
+        index.shrink_to_fit();
+        self.last_scan = Some((Instant::now(), start.elapsed()));
+        self.has_caught_up = true;
+        (self.report)(IndexEvent::Scan {
+            ms: ms(start),
+            entries: index.flags.len(),
+            dirs: index.dir_count,
+            threads: self.config.scan_threads,
+            hdd_gated: self.slow_drives().are_there(),
+        });
+        Ok(Some(index))
+    }
+
+    fn read_all_roots(&self, pool: &Pool, stop: &CancellationToken) -> Option<IndexSnapshot> {
+        let is_watched = self.config.updates == IndexUpdates::Watched;
+        let mut index = IndexSnapshot {
+            excluded: self.user_excluded.clone(),
+            ..Default::default()
+        };
+        let mut intern = StringInterner::with_capacity(4096);
+        let mut jobs = VecDeque::new();
+        for root in &self.roots {
+            let entry = add_root(&mut index, &mut intern, root, is_watched);
+            jobs.push_back(Job {
+                entry,
+                path: root.clone(),
+                gated: self.slow_drives().have(root),
+            });
+        }
+        pool.populate(&mut index, &mut intern, jobs, stop)?;
+        Some(index)
+    }
+
+    /// From here on searches get `index`.
+    fn publish(&mut self, mut index: Arc<IndexSnapshot>, is_changed: bool) {
+        let alive = index.alive();
+        let entries = alive.iter().filter(|&&live| live).count();
+        if is_changed && alive.len() - entries > alive.len() / 4 {
+            Arc::make_mut(&mut index).compact(alive);
+        }
+        if is_changed || self.content_version == 0 {
+            self.content_version = next_content_version();
+        }
+        // To change it copies everything if a search has it as well.
+        if index.content_version != self.content_version {
+            Arc::make_mut(&mut index).content_version = self.content_version;
+        }
+        let old = self.shared.snapshot.write().unwrap().replace(index.clone());
+        drop(old);
+        self.change_state(|state| {
+            state.entries = entries;
+            state.dirs = index.dir_count;
+            state.distinct = index.strings.len();
+            state.roots = index.roots.len();
+        });
+        self.index = Some(index);
+        self.has_index = true;
+    }
+
+    fn save_if_due(&mut self, is_requested: bool) -> Step<Saving> {
+        let Some(index) = self.index.clone() else {
+            return Ok(Saving::NotDue);
+        };
+        self.is_save_pending |= is_requested;
+        let now = Instant::now();
+        // A valid header lets the next startup defer recovery to the first search.
+        let is_worth_saving = self.is_first_round || !self.shared.pending.has_overflowed();
+        let is_due =
+            is_requested || self.is_unused() || self.save_at().is_none_or(|save_at| save_at <= now);
+        if !(self.is_save_pending && is_worth_saving && is_due) {
+            return Ok(Saving::NotDue);
+        }
+        let Ok(bytes) = self.write_file(&index)? else {
+            self.retry_save_at = Some(Instant::now() + SAVE_RETRY);
+            return Ok(Saving::Failed);
+        };
+        self.is_save_pending = false;
+        self.last_saved_at = Some(Instant::now());
+        self.retry_save_at = None;
+        self.shared.state.lock().unwrap().saves += 1;
+        (self.report)(IndexEvent::Save {
+            ms: ms(now),
+            entries: index.flags.len(),
+            bytes,
+        });
+        Ok(Saving::Done)
+    }
+
+    fn write_file(&self, index: &IndexSnapshot) -> Step<io::Result<usize>> {
+        let file = &self.config.file;
+        let written = {
+            let _io = self
+                .shared
+                .disk_io
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            self.go_on()?;
+            let written = disk::save(file, index, &self.shared.stop);
+            if written.is_ok() {
+                // Held meanwhile, so that no overflow is marked in between and lost.
+                let pending = self.shared.pending.state.lock().unwrap();
+                if pending.overflow.is_none() {
+                    disk::remove_dirty(file);
+                }
+            }
+            written
+        };
+        self.go_on()?;
+        Ok(written)
+    }
+
+    /// `None`: at once.
+    fn save_at(&self) -> Option<Instant> {
+        let after_the_last = self.last_saved_at.map(|at| at + self.timing.save_cooldown);
+        self.retry_save_at.or(after_the_last)
+    }
+
+    fn unused_at(&self) -> Instant {
+        self.shared.last_access() + self.timing.evict_idle
+    }
+
+    fn is_unused(&self) -> bool {
+        self.unused_at() <= Instant::now()
+    }
+
+    /// Only what is in the file can leave the memory.
+    fn free_memory_if_unused(&mut self) {
+        if self.index.is_none() || self.is_save_pending || !self.is_unused() {
+            return;
+        }
+        let mut pending = self.shared.pending.state.lock().unwrap();
+        let has_work = pending.stop
+            || pending.rebuild
+            || pending.load_requested
+            || pending.save_now
+            || !pending.dirty.is_empty();
+        // Asked again, because a search can have come before the lock.
+        if has_work || !self.is_unused() {
+            return;
+        }
+        pending.dormant = true;
+        drop(pending);
+        let old = self.shared.snapshot.write().unwrap().take();
+        drop(old);
+        self.index = None;
+        self.last_saved_at = None;
+        self.retry_save_at = None;
+    }
+
+    /// An index in memory has read them, and is saved with them the next time.
+    fn keep_unread_changes_for_the_next_start(&mut self, changed: HashSet<PathBuf>) {
+        if self.index.is_some() || self.shared.pending.has_overflowed() {
+            return;
+        }
+        let unread = &mut self.changed_before_start;
+        unread.extend(changed);
+        if !unread.is_empty() && unread.len() <= MAX_PENDING_DIRTY {
+            disk::save_dirty(&self.config.file, unread);
+        }
+    }
+
+    fn report_end_of_work(&self, saving: Saving) {
+        let state = self.change_state(|state| {
+            state.ready = self.has_index;
+            state.scanning = false;
+        });
+        (self.report)(match saving {
+            Saving::Failed => IndexEvent::Error,
+            Saving::NotDue | Saving::Done => IndexEvent::State(state),
+        });
+    }
+
+    fn report_state(&self, change: impl FnOnce(&mut IndexState)) {
+        let state = self.change_state(change);
+        (self.report)(IndexEvent::State(state));
+    }
+
+    /// The lock ends here, because whoever gets a report may ask for the state.
+    fn change_state(&self, change: impl FnOnce(&mut IndexState)) -> IndexState {
+        let mut state = self.shared.state.lock().unwrap();
+        change(&mut state);
+        state.clone()
+    }
+}
+
+/// The program writes these itself. They are not part of what the user leaves out.
+fn exclude_own_files(config: &mut IndexConfig) {
+    let mut own_outputs = config.own_outputs.clone();
+    own_outputs.push(config.file.clone());
+    own_outputs.push(config.file.with_extension("tmp"));
+    own_outputs.push(disk::dirty_path(&config.file));
+    for path in own_outputs {
+        let absolute = std::path::absolute(&path).unwrap_or(path);
+        config.excluded.push(key(&absolute));
+    }
+}
+
+fn watch(roots: &[PathBuf], config: &Arc<IndexConfig>, shared: &Shared) -> Step<Vec<Watcher>> {
+    let mut watchers = Vec::new();
+    for root in roots {
+        let (base, pending, c) = (root.clone(), shared.pending.clone(), config.clone());
+        let (armed, ack) = mpsc::sync_channel(1);
+        let watcher = Watcher::start_with_scope(
+            root.clone(),
+            move |event| match event {
+                WatchEvent::Ready
+                | WatchEvent::Failed {
+                    abandoned: true, ..
+                } => {
+                    let _ = armed.try_send(());
+                }
+                WatchEvent::Reload => pending.overflow(),
+                WatchEvent::Changes(changes) => {
+                    let dirs: HashSet<_> = changes
+                        .into_iter()
+                        .map(|e| base.join(e.name))
+                        .filter(|p| !skipped(p, &c.excluded))
+                        .filter_map(|p| p.parent().map(key))
+                        .collect();
+                    if !dirs.is_empty() {
+                        pending.dirty(dirs);
+                    }
+                }
+                _ => {}
+            },
+            true,
+        );
+        let Ok(watcher) = watcher else { continue };
+        while let Err(mpsc::RecvTimeoutError::Timeout) = ack.recv_timeout(Duration::from_millis(40))
+        {
+            if shared.stop.is_cancelled() {
+                return Err(Stopped);
+            }
+        }
+        watchers.push(watcher);
+    }
+    Ok(watchers)
+}
+
+fn read_header(
+    file: &Path,
+    shared: &Shared,
+    report: &impl Fn(IndexEvent),
+) -> Step<Option<HeaderMeta>> {
+    let start = Instant::now();
+    let (status, header, bytes) = {
+        let _io = shared.disk_io.lock().unwrap_or_else(|e| e.into_inner());
+        if shared.stop.is_cancelled() {
+            return Err(Stopped);
+        }
+        disk::peek_header(file)
+    };
+    let stats = header.as_ref().and_then(|header| header.stats);
+    report(IndexEvent::Load {
+        ms: ms(start),
+        status,
+        entries: stats.map_or(0, |stats| stats.entries),
+        dirs: stats.map_or(0, |stats| stats.dirs),
+        distinct: stats.map_or(0, |stats| stats.distinct),
+        bytes,
+    });
+    Ok(header)
+}
+
+/// Returns its row.
+fn add_root(
+    index: &mut IndexSnapshot,
+    intern: &mut StringInterner,
+    root: &Path,
+    is_watched: bool,
+) -> u32 {
+    let volume = root.ancestors().last().unwrap_or(root).to_owned();
+    // Only a watched index asks the journal later what has changed.
+    let cursor = is_watched.then(|| journal::cursor(&volume)).flatten();
+    let (journal, _, next) = cursor.unwrap_or_default();
+    let entry = index.push_with(intern, ROOT, "", DIR, 0, 0);
+    let id = journal::file_id(root);
+    if let Some(id) = id {
+        index.push_id_unsorted(id, entry);
+    }
+    index.roots.push(Root {
+        path: root.to_owned(),
+        entry,
+        volume,
+        serial: id.map_or(0, |id| id.volume),
+        journal,
+        next,
+    });
+    entry
+}
+
+/// The drives with moving parts. They are only read while nobody uses the computer.
+struct SlowDrives(HashSet<PathBuf>);
+
+impl SlowDrives {
+    fn of(roots: &[PathBuf]) -> Self {
+        let drives = roots.iter().filter_map(|root| root.ancestors().last());
+        let slow = drives.filter(|drive| journal::seek_penalty(drive));
+        Self(slow.map(key).collect())
+    }
+
+    fn have(&self, path: &Path) -> bool {
+        let drive = path.ancestors().last();
+        drive.is_some_and(|drive| self.0.contains(&key(drive)))
+    }
+
+    fn are_there(&self) -> bool {
+        !self.0.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests;

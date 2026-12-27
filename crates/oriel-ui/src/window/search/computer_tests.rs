@@ -104,7 +104,7 @@ impl Page {
             owner: Owner::default(),
             sources: Sources {
                 store,
-                full_snapshot: Arc::new(|_| None),
+                full_snapshots: Arc::new(|_| None),
                 index_status: Arc::new(move || status(state, 0)),
                 content_on_drive: Arc::new(|_, _, _, _| no_answer()),
                 index_check_interval: Duration::from_millis(20),
@@ -117,8 +117,12 @@ impl Page {
     }
 
     fn new(name: &str, index: Arc<IndexSnapshot>) -> Self {
+        Self::with_indexes(name, vec![index])
+    }
+
+    fn with_indexes(name: &str, indexes: Vec<Arc<IndexSnapshot>>) -> Self {
         let mut page = Self::without_index(name, "ready");
-        page.sources.full_snapshot = Arc::new(move |_| Some(index.clone()));
+        page.sources.full_snapshots = Arc::new(move |_| Some(indexes.clone()));
         page
     }
 
@@ -215,6 +219,48 @@ fn results_have_full_paths_on_every_drive() {
     assert_eq!(shown(&page.search("Users")), [(r"C:\Users", r"C:\")]);
 }
 
+/// Each index numbers its rows from zero, and both need the folder that the row is in.
+#[test]
+fn all_indexes_are_searched_as_if_they_were_one() {
+    let main = index_of(&[(
+        r"C:\",
+        &[
+            folder(None, "photos"),
+            file(Some(0), "beach.jpg"),
+            file(None, "beach plan.txt"),
+        ],
+    )]);
+    let removable = index_of(&[(
+        r"E:\backup",
+        &[
+            file(None, "other.txt"),
+            folder(None, "old"),
+            file(Some(1), "beach.jpg"),
+        ],
+    )]);
+    let mut page = Page::with_indexes("several", vec![main, removable]);
+    let beach = page.search("beach");
+    assert_eq!(
+        shown(&beach),
+        [
+            (r"C:\beach plan.txt", r"C:\"),
+            (r"C:\photos\beach.jpg", r"C:\photos"),
+            (r"E:\backup\old\beach.jpg", r"E:\backup\old"),
+        ]
+    );
+    assert!(!beach.capped);
+    // The drives only complete a path, so "E:" is not one of the results.
+    assert_eq!(page.search("e").total, 4);
+    assert_eq!(shown(&page.search("backup")), [(r"E:\backup", r"E:\")]);
+}
+
+#[test]
+fn an_index_without_files_does_not_end_the_search() {
+    let [empty, full] = [&[][..], &[file(None, "a.txt")]].map(|rows| index_of(&[(r"C:\", rows)]));
+    let mut page = Page::with_indexes("empty", vec![empty, full]);
+    assert_eq!(page.search("a.txt").total, 1);
+}
+
 #[test]
 fn drives_and_folders_that_only_complete_a_path_are_neither_shown_nor_counted() {
     let mut page = Page::new(
@@ -282,7 +328,8 @@ fn results_appear_by_themselves_once_the_index_is_ready() {
     let index: Arc<Mutex<Option<Arc<IndexSnapshot>>>> = Arc::default();
     let mut page = Page::without_index("becomes-ready", "building");
     let current = index.clone();
-    page.sources.full_snapshot = Arc::new(move |_| current.lock().unwrap().clone());
+    page.sources.full_snapshots =
+        Arc::new(move |_| current.lock().unwrap().clone().map(|index| vec![index]));
     page.sources.index_status = Arc::new(|| status("building", 42));
 
     page.type_text("report");
@@ -374,6 +421,21 @@ fn a_content_search_asks_once_for_each_indexed_drive() {
         ]
     );
     assert!(!found.is_incomplete);
+    let drives = [r"C:\", r"D:\"].map(PathBuf::from);
+    assert_eq!(*asked.lock().unwrap(), drives);
+}
+
+#[test]
+fn a_content_search_asks_only_once_for_a_drive_in_two_indexes() {
+    let indexes = [r"C:\", r"D:\one", r"D:\two"].map(|root| index_of(&[(root, &[])]));
+    let mut page = Page::with_indexes("content-in-two", indexes.to_vec());
+    let asked: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
+    let log = asked.clone();
+    page.sources.content_on_drive = Arc::new(move |drive, _, _, _| {
+        log.lock().unwrap().push(drive.to_owned());
+        answer(&[])
+    });
+    page.search("content:needle");
     let drives = [r"C:\", r"D:\"].map(PathBuf::from);
     assert_eq!(*asked.lock().unwrap(), drives);
 }

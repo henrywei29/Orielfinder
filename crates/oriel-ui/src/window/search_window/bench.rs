@@ -3,11 +3,11 @@
 use super::{
     boosts::BoostTrie,
     catalog::Catalog,
-    engine::{Engine, EngineConfig},
+    engine::{Engine, EngineConfig, IndexSource},
     rows::Results,
     tests::clean_test_path,
 };
-use crate::window::index::StatusLine;
+use crate::window::index::{IndexId, StatusLine};
 use oriel_core::{
     settings::{Settings, SettingsStore},
     test_root::TestDir,
@@ -117,6 +117,27 @@ fn speed_with_1_million_entries() {
     measure(1_000_000);
 }
 
+/// The same number of files, once in a single index and once with some of them on another drive.
+#[test]
+#[ignore = "speed measurement, takes minutes without --release"]
+fn speed_with_two_indexes() {
+    const MAIN: usize = 1_000_000;
+    const OTHER: usize = 100_000;
+    for (what, sizes) in [("one index", &[MAIN + OTHER][..]), ("two", &[MAIN, OTHER])] {
+        println!("\n== {what}: {sizes:?} entries");
+        let dir = TestDir::new("imp019-bench-two", "search-window");
+        let indexes = sizes.iter().zip([r"C:\", r"E:\"]).enumerate();
+        let indexes = indexes.map(|(number, (&size, root))| {
+            let rows = generate_synthetic_rows(size);
+            let roots = [(Path::new(root), &rows[..])];
+            Arc::new(IndexSnapshot::synthetic_for_test(&roots, number as u64 + 1))
+        });
+        let mut bench = EngineBench::start(dir.path(), indexes.collect());
+        bench.measure_reopen_after_release();
+        bench.measure_queries();
+    }
+}
+
 fn measure(size: usize) {
     println!("\n== {size} entries");
     let dir = TestDir::new(&format!("imp019-bench-{size}"), "search-window");
@@ -124,7 +145,7 @@ fn measure(size: usize) {
     let snapshot = measure_disk_reload(&base, size);
     measure_build(snapshot.clone());
 
-    let mut bench = EngineBench::start(&base, snapshot);
+    let mut bench = EngineBench::start(&base, vec![snapshot]);
     bench.measure_reopen_after_release();
     bench.measure_queries();
 }
@@ -154,8 +175,7 @@ fn measure_disk_reload(base: &Path, size: usize) -> Arc<IndexSnapshot> {
             roots: Some(vec![root]),
             excluded: Vec::new(),
             file: index_file,
-            diagnostics: None,
-            idle_check: Arc::new(|| true),
+            ..Default::default()
         },
         move |event| {
             if let IndexEvent::State(state) = event {
@@ -198,12 +218,17 @@ struct EngineBench {
 }
 
 impl EngineBench {
-    fn start(base: &Path, snapshot: Arc<IndexSnapshot>) -> Self {
+    /// The first index is the main one.
+    fn start(base: &Path, indexes: Vec<Arc<IndexSnapshot>>) -> Self {
         let store = SettingsStore::new(&Settings::default(), base.join("settings.json"));
         let (notify_tx, notified) = mpsc::channel();
         let (released_tx, released) = mpsc::channel();
+        let ids: Vec<_> = (0..indexes.len()).map(IndexId).collect();
         let config = EngineConfig {
-            snapshot_source: Arc::new(move || Some(snapshot.clone())),
+            indexes: IndexSource {
+                ids: Arc::new(move || ids.clone()),
+                snapshot: Arc::new(move |id| Some(indexes[id.0].clone())),
+            },
             status_source: Arc::new(|| StatusLine {
                 state: "ready",
                 entries: 1,

@@ -11,7 +11,7 @@ use super::{
 use crate::strings::Strings;
 use crate::window::{
     hub::{self, hub_event},
-    index::{self, StatusLine},
+    index::{self, IndexId, StatusLine},
     platform,
 };
 use oriel_core::settings::{RecentItem, RecentItems, SettingsStore};
@@ -32,7 +32,14 @@ use windows::Win32::Foundation::HWND;
 
 pub(super) const MAX_QUEUED_PICKS: usize = 256;
 
-pub(super) type SnapshotSource = Arc<dyn Fn() -> Option<Arc<IndexSnapshot>> + Send + Sync>;
+/// The indexes to search. Tests put their own in place of those of this computer.
+#[derive(Clone)]
+pub(super) struct IndexSource {
+    pub ids: Arc<dyn Fn() -> Vec<IndexId> + Send + Sync>,
+    /// Can wait for the disk.
+    pub snapshot: Arc<dyn Fn(IndexId) -> Option<Arc<IndexSnapshot>> + Send + Sync>,
+}
+
 pub(super) type StatusSource = Arc<dyn Fn() -> StatusLine + Send + Sync>;
 pub(super) type ClockFn = Arc<dyn Fn() -> Instant + Send + Sync>;
 pub(super) type RecentFetcher =
@@ -46,7 +53,7 @@ pub(super) type PerfSink = Arc<dyn Fn(&str, &[(&str, &str)]) + Send + Sync>;
 
 #[derive(Clone)]
 pub(super) struct EngineConfig {
-    pub snapshot_source: SnapshotSource,
+    pub indexes: IndexSource,
     pub status_source: StatusSource,
     pub clock: ClockFn,
     pub max_retained_bytes: usize,
@@ -67,7 +74,10 @@ pub(super) struct EngineConfig {
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
-            snapshot_source: Arc::new(index::full_snapshot),
+            indexes: IndexSource {
+                ids: Arc::new(index::ids),
+                snapshot: Arc::new(index::snapshot_of),
+            },
             status_source: Arc::new(index::status_line),
             clock: Arc::new(Instant::now),
             max_retained_bytes: RETAINED_CORPUS_MAX_BYTES,
@@ -134,6 +144,8 @@ pub(super) enum LifecycleEvent {
 }
 
 pub(super) struct LoadedSnapshot {
+    pub id: IndexId,
+    pub lifetime: std::sync::Weak<()>,
     pub snapshot: Option<Arc<IndexSnapshot>>,
     pub status: StatusLine,
 }
@@ -147,7 +159,7 @@ pub(super) struct Inbox {
     pub suggestions: Option<Reply>,
     pub picks: VecDeque<PickRecord>,
     pub merged_recent: Option<(u64, Vec<RecentItem>)>,
-    pub loaded_snapshot: Option<LoadedSnapshot>,
+    pub loaded_snapshots: Vec<LoadedSnapshot>,
     pub system_lists: Vec<SystemList>,
     pub program_files: Option<ProgramFiles>,
 }
@@ -357,6 +369,18 @@ impl Drop for Engine {
 }
 
 pub(super) use crate::window::search::scope::{normalize_pick_query, pick_key};
+
+#[cfg(test)]
+impl IndexSource {
+    pub(super) fn only_main(
+        snapshot: impl Fn() -> Option<Arc<IndexSnapshot>> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            ids: Arc::new(|| vec![IndexId::MAIN]),
+            snapshot: Arc::new(move |_| snapshot()),
+        }
+    }
+}
 
 #[cfg(test)]
 impl Engine {

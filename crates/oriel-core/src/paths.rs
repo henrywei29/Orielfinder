@@ -45,6 +45,12 @@ impl AppPaths {
         self.data.join(identity::CURRENT.name_index_file_name)
     }
 
+    /// The folder with one file for each index beside the main one.
+    pub fn other_name_indexes(&self) -> PathBuf {
+        self.data
+            .join(identity::CURRENT.other_name_indexes_dir_name)
+    }
+
     pub fn folder_tags(&self) -> PathBuf {
         self.data.join(identity::CURRENT.folder_tags_file_name)
     }
@@ -113,6 +119,7 @@ mod tests {
         assert_eq!(paths.folder_icons(), paths.data.join("folder-icons.json"));
         assert_eq!(paths.folder_icon_images(), paths.data.join("folder-icons"));
         assert_eq!(paths.name_index(), paths.data.join("name-index.bin"));
+        assert_eq!(paths.other_name_indexes(), paths.data.join("name-indexes"));
         assert_eq!(
             paths.connections(),
             paths.data.join("RemoteV2/connections.json")

@@ -12,6 +12,29 @@ struct Rank {
     place: u64,
 }
 
+/// Where a match belongs among the matches of other corpora: the smallest is the best. Mixed by
+/// it, they come in the order that a single corpus would give them.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Standing {
+    rank: Rank,
+    /// In upper case, because that is how names are compared.
+    name: String,
+}
+
+impl Standing {
+    pub fn new(corpus: &Corpus, result: SearchResult, is_picked: bool, boost: f32) -> Self {
+        let name = corpus.entries[result.entry.0 as usize].name;
+        let text = corpus.name_text(name).unwrap_or_default();
+        Self {
+            rank: Rank {
+                before_place: before_place(is_picked, result.class, boost),
+                place: place(corpus, result.entry, name),
+            },
+            name: text.chars().flat_map(char::to_uppercase).collect(),
+        }
+    }
+}
+
 fn before_place(is_picked: bool, class: MatchClass, boost: f32) -> u64 {
     let boost = if boost.is_finite() { boost } else { 0.0 };
     (u64::from(!is_picked) << 40) | ((class as u64) << 32) | u64::from(descending(boost))
@@ -252,6 +275,17 @@ mod tests {
         }
 
         fn compare(&self, picked: Option<EntryId>, a: &SearchResult, b: &SearchResult) -> Ordering {
+            self.compare_contents(picked, a, b)
+                .then_with(|| a.entry.cmp(&b.entry))
+        }
+
+        /// Everything that decides, except for the place in the corpus.
+        fn compare_contents(
+            &self,
+            picked: Option<EntryId>,
+            a: &SearchResult,
+            b: &SearchResult,
+        ) -> Ordering {
             let boost = |result: &SearchResult| {
                 let boost = self.boosts[result.entry.0 as usize];
                 if boost.is_finite() {
@@ -277,7 +311,6 @@ mod tests {
                 .then_with(|| length(a).cmp(&length(b)))
                 .then_with(|| depth(a).cmp(&depth(b)))
                 .then_with(|| uppercase(a).cmp(&uppercase(b)))
-                .then_with(|| a.entry.cmp(&b.entry))
         }
     }
 
@@ -299,6 +332,23 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn matches_of_different_corpora_compare_like_those_of_one() {
+        let search = Search::random(&mut Random(17), 80);
+        let picked = Some(search.matches[0].entry);
+        let standing = |result: &SearchResult| {
+            // The corpus of the other index has nothing in common with this one.
+            let boost = search.boosts[result.entry.0 as usize];
+            Standing::new(&search.corpus, *result, picked == Some(result.entry), boost)
+        };
+        for a in &search.matches {
+            for b in &search.matches {
+                let expected = search.compare_contents(picked, a, b);
+                assert_eq!(standing(a).cmp(&standing(b)), expected, "{a:?} {b:?}");
             }
         }
     }

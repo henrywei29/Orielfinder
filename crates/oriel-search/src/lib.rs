@@ -19,6 +19,7 @@ mod scoring;
 mod syntax;
 mod wildcard;
 
+pub use best::Standing;
 pub use corpus::{AppendEntry, AppendError, Corpus, Entry, EntryFlags, EntryId, NameId, NameInput};
 pub use date::LocalDateTime;
 pub use filters::{CompareOp, FileKind};

@@ -8,9 +8,10 @@ mod tests;
 use crate::search::{local_time, WalkEntry};
 pub use disk::LoadStatus;
 use oriel_search::PreparedName;
-pub use service::{IndexConfig, IndexEvent, IndexService, IndexState};
+pub use service::{IndexConfig, IndexEvent, IndexService, IndexState, IndexUpdates};
 use std::{
     collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
 };
 #[doc(hidden)]
@@ -244,6 +245,12 @@ fn hash_lower32(s: &str) -> u32 {
     h
 }
 
+fn hash_of(value: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn eq_lower(stored: &str, lowered_want: &str) -> bool {
     if stored.is_ascii() && lowered_want.is_ascii() {
         stored.eq_ignore_ascii_case(lowered_want)
@@ -390,6 +397,37 @@ impl IndexSnapshot {
             );
         }
         alive
+    }
+
+    /// Whether both have the same files with the same properties. Two scans find them in a
+    /// different order.
+    fn has_same_files(&self, other: &Self) -> bool {
+        self.fingerprint() == other.fingerprint()
+    }
+
+    /// The number of files, and a sum to which every file adds something.
+    fn fingerprint(&self) -> (usize, u64) {
+        let alive = self.alive();
+        let mut paths = vec![0; alive.len()];
+        for root in &self.roots {
+            paths[root.entry as usize] = hash_of(&root.path);
+        }
+        let (mut count, mut sum) = (0, 0u64);
+        for row in (0..alive.len()).filter(|&row| alive[row]) {
+            if self.parent[row] != ROOT {
+                let folder = paths[self.parent[row] as usize];
+                paths[row] = hash_of((folder, self.text(row)));
+            }
+            let properties = (
+                self.flags[row],
+                self.size[row],
+                self.modified_ticks[row],
+                self.extra_attrs.get(&(row as u32)),
+            );
+            count += 1;
+            sum = sum.wrapping_add(hash_of((paths[row], properties)));
+        }
+        (count, sum)
     }
 
     fn live_count(&self) -> usize {

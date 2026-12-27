@@ -4,6 +4,7 @@ use crate::{
     Watcher,
 };
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet, VecDeque},
     io,
     os::windows::{ffi::OsStrExt, fs::MetadataExt},
@@ -25,14 +26,48 @@ use windows::{
     },
 };
 
+mod worker;
+
 pub type IdleCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
 pub struct IndexConfig {
     pub roots: Option<Vec<PathBuf>>,
     pub excluded: Vec<PathBuf>,
     pub file: PathBuf,
-    pub diagnostics: Option<PathBuf>,
+    /// Files and folders that this program writes itself, so nobody looks for them. The files of
+    /// this index are left out anyway.
+    pub own_outputs: Vec<PathBuf>,
+    pub updates: IndexUpdates,
+    /// So many folders are read at the same time.
+    pub scan_threads: usize,
+    /// Drives with moving parts are only read while this is true.
     pub idle_check: IdleCheck,
+}
+
+/// How an index learns what has changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IndexUpdates {
+    /// Windows reports it. For that every root stays open all the time.
+    #[default]
+    Watched,
+    /// [`IndexService::refresh`] reads the folders again. Between two times nothing stays open, so
+    /// the drive can be removed.
+    OnRequest,
+}
+
+impl Default for IndexConfig {
+    fn default() -> Self {
+        let cores = thread::available_parallelism().map_or(4, |n| n.get());
+        Self {
+            roots: None,
+            excluded: Vec::new(),
+            file: PathBuf::new(),
+            own_outputs: Vec::new(),
+            updates: IndexUpdates::default(),
+            scan_threads: cores.clamp(4, 8),
+            idle_check: Arc::new(|| true),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -104,10 +139,14 @@ struct RescanTiming {
 
 impl RescanTiming {
     fn cooldown_after(self, took: Duration) -> Duration {
-        took.saturating_mul(RESCAN_COST_FACTOR)
-            .min(RESCAN_COOLDOWN_MAX)
-            .max(self.cooldown)
+        rest_after_scan(took).max(self.cooldown)
     }
+}
+
+/// How long no other scan is worth its cost.
+fn rest_after_scan(took: Duration) -> Duration {
+    took.saturating_mul(RESCAN_COST_FACTOR)
+        .min(RESCAN_COOLDOWN_MAX)
 }
 
 /// When the last full scan ended and how long it took.
@@ -123,6 +162,7 @@ struct PendingState {
     stop: bool,
     dormant: bool,
     rebuild: bool,
+    refresh: bool,
     load_requested: bool,
     overflow: Option<Instant>,
     // One worker wake to persist the marker, even if more signals arrive.
@@ -131,6 +171,15 @@ struct PendingState {
     dirty: HashSet<PathBuf>,
     dirty_since: Option<Instant>,
     own_changes: OwnChanges,
+    folder_access: FolderAccess,
+}
+
+/// Whether folders are open because the index reads them, and whether it may do that.
+#[derive(Default)]
+struct FolderAccess {
+    /// Stops what is being read now.
+    stop: Option<CancellationToken>,
+    is_forbidden: bool,
 }
 
 /// How far the changes that this program has made itself have come.
@@ -146,6 +195,7 @@ struct OwnChanges {
 struct Work {
     stop: bool,
     rebuild: bool,
+    refresh: bool,
     load_requested: bool,
     save_now: bool,
     dirty: HashSet<PathBuf>,
@@ -156,6 +206,7 @@ struct Pending {
     state: Mutex<PendingState>,
     wake: Condvar,
     own_changes_indexed: Condvar,
+    reading_ended: Condvar,
 }
 
 impl Pending {
@@ -170,8 +221,53 @@ impl Pending {
     fn rebuild(&self) {
         let mut state = self.state.lock().unwrap();
         state.rebuild = true;
+        state.folder_access.is_forbidden = false;
         state.dirty.clear();
         state.dirty_since = None;
+        self.wake.notify_one();
+    }
+
+    fn refresh(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.refresh = true;
+        state.folder_access.is_forbidden = false;
+        self.wake.notify_one();
+    }
+
+    /// Returns what ends the reading, or `None` if nothing may be read now.
+    fn begin_reading(&self) -> Option<CancellationToken> {
+        let mut state = self.state.lock().unwrap();
+        if state.stop || state.folder_access.is_forbidden {
+            return None;
+        }
+        let stop = CancellationToken::default();
+        state.folder_access.stop = Some(stop.clone());
+        Some(stop)
+    }
+
+    /// No folder is open any more.
+    fn end_reading(&self) {
+        self.state.lock().unwrap().folder_access.stop = None;
+        self.reading_ended.notify_all();
+    }
+
+    fn stop_reading(&self, limit: Duration) -> bool {
+        let mut state = self.state.lock().unwrap();
+        state.folder_access.is_forbidden = true;
+        if let Some(stop) = &state.folder_access.stop {
+            stop.cancel();
+        }
+        let is_open = |state: &mut PendingState| state.folder_access.stop.is_some();
+        let waited = self.reading_ended.wait_timeout_while(state, limit, is_open);
+        waited.unwrap().0.folder_access.stop.is_none()
+    }
+
+    fn stop(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.stop = true;
+        if let Some(stop) = &state.folder_access.stop {
+            stop.cancel();
+        }
         self.wake.notify_one();
     }
 
@@ -189,6 +285,10 @@ impl Pending {
             state.mark_overflow = true;
             self.wake.notify_one();
         }
+    }
+
+    fn has_overflowed(&self) -> bool {
+        self.state.lock().unwrap().overflow.is_some()
     }
 
     fn dirty(&self, paths: impl IntoIterator<Item = PathBuf>) {
@@ -257,6 +357,7 @@ impl Pending {
         let work = Work {
             stop: state.stop,
             rebuild: std::mem::take(&mut state.rebuild),
+            refresh: std::mem::take(&mut state.refresh),
             load_requested: std::mem::take(&mut state.load_requested),
             save_now: std::mem::take(&mut state.save_now),
             dirty: std::mem::take(&mut state.dirty),
@@ -273,7 +374,7 @@ impl Pending {
                 return Self::take_work(&mut state);
             }
             if state.dormant {
-                if state.rebuild || state.load_requested || state.save_now {
+                if state.rebuild || state.refresh || state.load_requested || state.save_now {
                     return Self::take_work(&mut state);
                 }
                 state = self.wake.wait(state).unwrap();
@@ -283,6 +384,7 @@ impl Pending {
             let now = Instant::now();
             if state.own_changes.taken < state.own_changes.reported
                 || state.rebuild
+                || state.refresh
                 || state.save_now
                 || state.load_requested
                 || due.is_some_and(|t| t <= now)
@@ -451,19 +553,15 @@ impl IndexService {
             ..Default::default()
         });
         let owner = shared.clone();
+        let timing = worker::Timing {
+            batch,
+            save_cooldown,
+            evict_idle,
+            rescan,
+        };
         thread::Builder::new()
             .name("name-index".into())
-            .spawn(move || {
-                run(
-                    config,
-                    &owner,
-                    batch,
-                    save_cooldown,
-                    evict_idle,
-                    rescan,
-                    report,
-                )
-            })?;
+            .spawn(move || worker::run(config, &owner, timing, report))?;
         Ok(Self { shared })
     }
 
@@ -568,6 +666,19 @@ impl IndexService {
         self.shared.pending.rebuild();
     }
 
+    /// Reads all folders again, unless that is only just over and nothing was left out since then.
+    /// Until it is done, searches get what was found the last time.
+    pub fn refresh(&self) {
+        self.shared.pending.refresh();
+    }
+
+    /// Closes all folders of an index that is updated on request and reads none until the next
+    /// refresh. What was found the last time stays. Returns whether everything was closed within
+    /// `limit`.
+    pub fn stop_reading(&self, limit: Duration) -> bool {
+        self.shared.pending.stop_reading(limit)
+    }
+
     /// This program has just changed something in `folders`. Windows reports that too, but only
     /// after the next search, which would then show what was there before.
     pub fn folders_changed(&self, folders: &[PathBuf]) {
@@ -588,8 +699,7 @@ impl IndexService {
 
     pub fn shutdown(&self) {
         self.shared.stop.cancel();
-        self.shared.pending.state.lock().unwrap().stop = true;
-        self.shared.pending.wake.notify_one();
+        self.shared.pending.stop();
         self.shared.load_gate.finish(true);
     }
 
@@ -616,9 +726,9 @@ mod tests {
 
     /// Hang guard only: every wait below ends on its real condition. The index threads run
     /// below normal priority, so a busy machine can hold them back for seconds.
-    const HANG: Duration = Duration::from_secs(120);
+    pub(super) const HANG: Duration = Duration::from_secs(120);
 
-    fn wait_until(what: &str, done: impl Fn() -> bool) {
+    pub(super) fn wait_until(what: &str, done: impl Fn() -> bool) {
         let start = Instant::now();
         while !done() {
             assert!(start.elapsed() < HANG, "{what}");
@@ -626,7 +736,10 @@ mod tests {
         }
     }
 
-    fn wait_for(events: &mpsc::Receiver<IndexEvent>, done: impl Fn(&IndexState) -> bool) {
+    pub(super) fn wait_for(
+        events: &mpsc::Receiver<IndexEvent>,
+        done: impl Fn(&IndexState) -> bool,
+    ) {
         let until = Instant::now() + HANG;
         loop {
             if let IndexEvent::State(state) = events
@@ -680,8 +793,7 @@ mod tests {
                 roots: Some(vec![root.clone()]),
                 excluded: vec![],
                 file: file.clone(),
-                diagnostics: None,
-                idle_check: Arc::new(|| true),
+                ..Default::default()
             },
             move |e| {
                 if matches!(e, IndexEvent::Save { .. }) {
@@ -732,8 +844,7 @@ mod tests {
                 roots: Some(vec![root.to_owned()]),
                 excluded: vec![],
                 file: file.to_owned(),
-                diagnostics: None,
-                idle_check: Arc::new(|| true),
+                ..Default::default()
             },
             |_| {},
             Duration::from_secs(3600),
@@ -932,13 +1043,13 @@ mod tests {
         service.shared.pending.wake.notify_one();
     }
 
-    fn finds(s: &IndexSnapshot, root: &Path, name: &str) -> bool {
+    pub(super) fn finds(s: &IndexSnapshot, root: &Path, name: &str) -> bool {
         s.query_subtree(root, true, 1000)
             .iter()
             .any(|r| r.name.as_str() == name)
     }
 
-    fn snapshot_when(
+    pub(super) fn snapshot_when(
         service: &IndexService,
         what: &str,
         done: impl Fn(&IndexSnapshot) -> bool,
@@ -1064,17 +1175,16 @@ mod tests {
     fn scripted_pool(
         mut read: impl FnMut(&Path, &dyn Fn() -> Listing) -> Listing + Send + 'static,
     ) -> Pool {
-        let (tx, jobs) = mpsc::channel::<Job>();
+        let (tx, jobs) = mpsc::channel::<(Job, CancellationToken)>();
         let (results, rx) = mpsc::channel();
         thread::spawn(move || {
             let config = IndexConfig {
                 roots: None,
                 excluded: vec![],
                 file: PathBuf::new(),
-                diagnostics: None,
-                idle_check: Arc::new(|| true),
+                ..Default::default()
             };
-            for job in jobs {
+            for (job, _) in jobs {
                 let rows = read(&job.path, &|| {
                     listing(&job, &config, &CancellationToken::default())
                 });
@@ -1083,7 +1193,12 @@ mod tests {
                 }
             }
         });
-        Pool { tx, rx }
+        Pool {
+            tx,
+            rx,
+            threads: 1,
+            open_jobs: Cell::new(0),
+        }
     }
 
     /// A full scan of `root`, as `run` does it.
@@ -1480,8 +1595,7 @@ mod tests {
                 roots: Some(vec![root.clone()]),
                 excluded: vec![],
                 file: file.clone(),
-                diagnostics: None,
-                idle_check: Arc::new(|| true),
+                ..Default::default()
             },
             move |e| {
                 let _ = tx.send(e);
@@ -1633,8 +1747,7 @@ mod tests {
                 roots: Some(vec![root.to_owned()]),
                 excluded: vec![],
                 file: file.to_owned(),
-                diagnostics: None,
-                idle_check: Arc::new(|| true),
+                ..Default::default()
             },
             move |event| {
                 if let IndexEvent::State(state) = &event {
@@ -1829,8 +1942,7 @@ mod tests {
             roots: Some(vec![root.clone()]),
             excluded: vec![],
             file: file.clone(),
-            diagnostics: None,
-            idle_check: Arc::new(|| true),
+            ..Default::default()
         };
         let (send_pending, pending) = mpsc::channel::<Arc<Pending>>();
         let (tx, events) = mpsc::channel();
@@ -1928,19 +2040,21 @@ mod tests {
         let (resume, delayed) = mpsc::channel();
         let path = file.clone();
         let worker = thread::spawn(move || {
-            run(
+            worker::run(
                 IndexConfig {
                     roots: Some(vec![]),
                     excluded: vec![],
                     file: path,
-                    diagnostics: None,
                     idle_check: Arc::new(|| false),
+                    ..Default::default()
                 },
                 &shared,
-                Duration::from_secs(1),
-                DEFAULT_SAVE_COOLDOWN,
-                DEFAULT_EVICT_IDLE,
-                DEFAULT_RESCAN,
+                worker::Timing {
+                    batch: Duration::from_secs(1),
+                    save_cooldown: DEFAULT_SAVE_COOLDOWN,
+                    evict_idle: DEFAULT_EVICT_IDLE,
+                    rescan: DEFAULT_RESCAN,
+                },
                 move |event| {
                     if matches!(event, IndexEvent::Load { .. }) {
                         loaded.send(()).unwrap();
@@ -1996,11 +2110,11 @@ fn roots(config: &IndexConfig) -> Vec<PathBuf> {
     roots.sort_by_key(|p| p.components().count());
     let mut chosen: Vec<PathBuf> = Vec::new();
     for p in roots {
+        // The drive of an index that is updated on request comes and goes. Whether it is there
+        // is asked each time before it is read, and until then nothing touches it.
+        let is_wanted = config.updates == IndexUpdates::OnRequest || is_available(&p);
         if crate::is_local_drive_path(&p)
-            && p.ancestors()
-                .last()
-                .is_some_and(|root| matches!(drive_type(root), 2 | 3 | 5 | 6))
-            && p.ancestors().all(can_enter)
+            && is_wanted
             && p.is_absolute()
             && !skipped(&p, &config.excluded)
             && !chosen.iter().any(|c| key(&p).starts_with(key(c)))
@@ -2009,6 +2123,12 @@ fn roots(config: &IndexConfig) -> Vec<PathBuf> {
         }
     }
     chosen
+}
+
+fn is_available(folder: &Path) -> bool {
+    let drive = folder.ancestors().last();
+    drive.is_some_and(|drive| matches!(drive_type(drive), 2 | 3 | 5 | 6))
+        && folder.ancestors().all(can_enter)
 }
 
 /// Whether the index looks into a folder. It does not if the cloud drive would have to fetch the
@@ -2266,21 +2386,21 @@ fn listing(job: &Job, config: &IndexConfig, token: &CancellationToken) -> Option
     ok.then_some(rows)
 }
 
-fn threads() -> usize {
-    thread::available_parallelism().map_or(4, |n| n.get().clamp(4, 8))
-}
-
 struct Pool {
-    tx: mpsc::Sender<Job>,
+    /// A job, and what stops it.
+    tx: mpsc::Sender<(Job, CancellationToken)>,
     rx: mpsc::Receiver<(Job, Option<Vec<Item>>)>,
+    threads: usize,
+    /// Sent and not answered yet.
+    open_jobs: Cell<usize>,
 }
 
 impl Pool {
     fn new(config: Arc<IndexConfig>, token: CancellationToken) -> io::Result<Self> {
-        let (tx, input) = mpsc::channel::<Job>();
+        let (tx, input) = mpsc::channel::<(Job, CancellationToken)>();
         let input = Arc::new(Mutex::new(input));
         let (output, rx) = mpsc::channel();
-        for i in 0..threads() {
+        for i in 0..config.scan_threads {
             let (jobs, results, c, t) =
                 (input.clone(), output.clone(), config.clone(), token.clone());
             thread::Builder::new()
@@ -2289,39 +2409,54 @@ impl Pool {
                     below_normal();
                     while !t.is_cancelled() {
                         let job = jobs.lock().unwrap().recv();
-                        let Ok(job) = job else { break };
-                        let rows = listing(&job, &c, &t);
+                        let Ok((job, stop)) = job else { break };
+                        let rows = listing(&job, &c, &stop);
                         if results.send((job, rows)).is_err() {
                             break;
                         }
                     }
                 })?;
         }
-        Ok(Self { tx, rx })
+        Ok(Self {
+            tx,
+            rx,
+            threads: config.scan_threads,
+            open_jobs: Cell::new(0),
+        })
     }
 
+    /// `None` if `token` has stopped it. Then [`Self::close_folders`] has to follow before anything
+    /// else is read.
     fn scan(
         &self,
         mut queue: VecDeque<Job>,
         token: &CancellationToken,
         mut visit: impl FnMut(Job, Option<Vec<Item>>, &mut VecDeque<Job>),
     ) -> Option<()> {
-        let mut pending = 0;
-        let limit = threads() * 2;
-        while !queue.is_empty() || pending > 0 {
+        while !queue.is_empty() || self.open_jobs.get() > 0 {
             if token.is_cancelled() {
                 return None;
             }
-            while pending < limit {
+            while self.open_jobs.get() < self.threads * 2 {
                 let Some(job) = queue.pop_front() else { break };
-                self.tx.send(job).ok()?;
-                pending += 1;
+                self.tx.send((job, token.clone())).ok()?;
+                self.open_jobs.set(self.open_jobs.get() + 1);
             }
-            let (job, rows) = self.rx.recv().ok()?;
-            pending -= 1;
+            let (job, rows) = self.next_answer()?;
             visit(job, rows, &mut queue);
         }
         Some(())
+    }
+
+    fn next_answer(&self) -> Option<(Job, Option<Vec<Item>>)> {
+        let answer = self.rx.recv().ok()?;
+        self.open_jobs.set(self.open_jobs.get() - 1);
+        Some(answer)
+    }
+
+    /// Waits for the jobs that a stopped scan has left. Their answers belong to nothing.
+    fn close_folders(&self) {
+        while self.open_jobs.get() > 0 && self.next_answer().is_some() {}
     }
 
     // Stream new trees directly into their unpublished snapshot using a temporary interner.
@@ -2794,524 +2929,5 @@ fn run_usn_catchup(
         let mut st = shared.state.lock().unwrap();
         st.usn_runs += 1;
         st.usn_fallback |= fallback;
-    }
-}
-
-fn run(
-    mut config: IndexConfig,
-    shared: &Shared,
-    batch: Duration,
-    save_cooldown: Duration,
-    evict_idle: Duration,
-    rescan: RescanTiming,
-    report: impl Fn(IndexEvent),
-) {
-    struct FinishGate<'a>(&'a Shared);
-    impl Drop for FinishGate<'_> {
-        fn drop(&mut self) {
-            self.0.load_gate.finish(true);
-            // Cancellation may exit mid-scan, before the normal worker wake.
-            let _ = self.0.persist_overflow();
-        }
-    }
-    let _finish = FinishGate(shared);
-
-    below_normal();
-    config.excluded = config.excluded.iter().map(|p| key(p)).collect();
-    let paths = roots(&config);
-    // Runtime outputs are not part of the persistent user exclusion list.
-    let excluded = config.excluded.clone();
-    for path in [
-        Some(&config.file),
-        Some(&config.file.with_extension("tmp")),
-        Some(&disk::dirty_path(&config.file)),
-        config.diagnostics.as_ref(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let absolute = std::path::absolute(path).unwrap_or_else(|_| path.clone());
-        config.excluded.push(key(&absolute));
-    }
-    {
-        let mut meta = shared.meta.write().unwrap();
-        meta.roots = paths.iter().map(|p| key(p)).collect();
-        meta.excluded = config.excluded.clone();
-        meta.initialized = true;
-    }
-    let config = Arc::new(config);
-    let mut watchers = Vec::new();
-    for root in &paths {
-        let (base, pending, c) = (root.clone(), shared.pending.clone(), config.clone());
-        let (armed, ack) = mpsc::sync_channel(1);
-        if let Ok(w) = Watcher::start_with_scope(
-            root.clone(),
-            move |event| match event {
-                WatchEvent::Ready
-                | WatchEvent::Failed {
-                    abandoned: true, ..
-                } => {
-                    let _ = armed.try_send(());
-                }
-                WatchEvent::Reload => pending.overflow(),
-                WatchEvent::Changes(changes) => {
-                    let dirs: HashSet<_> = changes
-                        .into_iter()
-                        .map(|e| base.join(e.name))
-                        .filter(|p| !skipped(p, &c.excluded))
-                        .filter_map(|p| p.parent().map(key))
-                        .collect();
-                    if !dirs.is_empty() {
-                        pending.dirty(dirs);
-                    }
-                }
-                _ => {}
-            },
-            true,
-        ) {
-            // Arm before choosing the USN cursor or enumerating a non-journal volume.
-            while let Err(mpsc::RecvTimeoutError::Timeout) =
-                ack.recv_timeout(Duration::from_millis(40))
-            {
-                if shared.stop.is_cancelled() {
-                    return;
-                }
-            }
-            watchers.push(w);
-        }
-    }
-
-    let start = Instant::now();
-    let (status, header, bytes) = {
-        let _io = shared.disk_io.lock().unwrap_or_else(|e| e.into_inner());
-        if shared.stop.is_cancelled() {
-            return;
-        }
-        disk::peek_header(&config.file)
-    };
-    let header_matches = status == LoadStatus::Ok
-        && header
-            .as_ref()
-            .is_some_and(|h| h.roots == paths && h.excluded == excluded);
-    let header_stats = header.as_ref().and_then(|h| h.stats);
-    report(IndexEvent::Load {
-        ms: ms(start),
-        status,
-        entries: header_stats.map_or(0, |s| s.entries),
-        dirs: header_stats.map_or(0, |s| s.dirs),
-        distinct: header_stats.map_or(0, |s| s.distinct),
-        bytes,
-    });
-
-    let gates: HashMap<_, _> = paths
-        .iter()
-        .filter_map(|p| p.ancestors().last())
-        .map(|p| (key(p), journal::seek_penalty(p)))
-        .collect();
-    let gated = |p: &Path| {
-        p.ancestors()
-            .last()
-            .and_then(|v| gates.get(&key(v)))
-            .copied()
-            .unwrap_or(false)
-    };
-
-    let Ok(pool) = Pool::new(config.clone(), shared.stop.clone()) else {
-        report(IndexEvent::Error);
-        return;
-    };
-
-    let mut published: Option<Arc<IndexSnapshot>> = None;
-    let mut content_version = 0u64;
-    let mut dormant_dirty: HashSet<PathBuf> = HashSet::new();
-    let mut last_scan: LastScan = None;
-    let mut usn_checked = false;
-    let mut rebuild = !header_matches;
-    let mut dirty = HashSet::new();
-    let mut load_requested = false;
-    let mut save_now = false;
-    let mut checkpoint_pending = false;
-    let mut last_saved_at: Option<Instant> = None;
-    let mut retry_at: Option<Instant> = None;
-
-    if header_matches {
-        let (saved_dirty, overflow) = disk::load_dirty(&config.file, MAX_PENDING_DIRTY);
-        dormant_dirty = saved_dirty;
-        if overflow {
-            let mut pending = shared.pending.state.lock().unwrap();
-            let now = Instant::now();
-            pending
-                .overflow
-                .get_or_insert(now.checked_sub(rescan.quiet).unwrap_or(now));
-            pending.dirty.clear();
-            pending.dirty_since = None;
-        }
-        shared.pending.set_dormant(true);
-        let mut st = shared.state.lock().unwrap();
-        st.ready = true;
-        st.scanning = false;
-        st.loads += 1;
-        st.roots = paths.len();
-        if let Some(stats) = header_stats {
-            st.entries = stats.entries;
-            st.dirs = stats.dirs;
-            st.distinct = stats.distinct;
-        }
-        let state = st.clone();
-        drop(st);
-        report(IndexEvent::State(state));
-    } else {
-        let mut st = shared.state.lock().unwrap();
-        st.scanning = true;
-        st.loads += 1;
-        let state = st.clone();
-        drop(st);
-        report(IndexEvent::State(state));
-    }
-
-    let mut initial = !header_matches;
-    while !shared.stop.is_cancelled() {
-        let overflow = shared.pending.state.lock().unwrap().overflow.is_some();
-        if overflow {
-            if shared.persist_overflow().is_err() {
-                report(IndexEvent::Error);
-            }
-            shared.pending.set_dormant(true);
-            shared.snapshot.write().unwrap().take();
-            published = None;
-            dormant_dirty.clear();
-            dirty.clear();
-            checkpoint_pending = false;
-            last_saved_at = None;
-            retry_at = None;
-        }
-        // 1. Handle on-demand load while dormant.
-        let mut notify_load = load_requested;
-        let scan_requested = overflow && load_requested;
-        if published.is_none() && (load_requested || save_now) && !rebuild {
-            if overflow {
-                if notify_load {
-                    shared.load_gate.finish(false);
-                    notify_load = false;
-                }
-            } else {
-                let load_start = Instant::now();
-                let (load_status, loaded, load_bytes) = {
-                    let _io = shared.disk_io.lock().unwrap_or_else(|e| e.into_inner());
-                    if shared.stop.is_cancelled() {
-                        return;
-                    }
-                    disk::load(&config.file, &shared.stop)
-                };
-                if shared.stop.is_cancelled() {
-                    return;
-                }
-                let valid = load_status == LoadStatus::Ok
-                    && loaded.as_ref().is_some_and(|s| {
-                        s.roots.iter().map(|r| &r.path).eq(paths.iter()) && s.excluded == excluded
-                    });
-                if let (true, Some(mut s)) = (valid, loaded) {
-                    let loaded_entries = s.live_count();
-                    report(IndexEvent::Load {
-                        ms: ms(load_start),
-                        status: LoadStatus::Ok,
-                        entries: loaded_entries,
-                        dirs: s.dir_count,
-                        distinct: s.strings.len(),
-                        bytes: load_bytes,
-                    });
-                    let is_first_load = !usn_checked;
-                    if is_first_load {
-                        usn_checked = true;
-                        run_usn_catchup(&mut s, shared, &mut dirty, &report);
-                    }
-                    dirty.extend(dormant_dirty.drain());
-                    let mut snap = Arc::new(s);
-                    let mut mutated = false;
-                    if !dirty.is_empty() {
-                        let paths = dirty.drain().collect();
-                        let Some(changed) =
-                            pool.refresh_reported_paths(&mut snap, paths, gated, &shared.stop)
-                        else {
-                            return;
-                        };
-                        mutated = changed;
-                    }
-                    let alive = snap.alive();
-                    let entries = alive.iter().filter(|&&live| live).count();
-                    if mutated && alive.len() - entries > alive.len() / 4 {
-                        Arc::make_mut(&mut snap).compact(alive);
-                    }
-                    if content_version == 0 || mutated {
-                        content_version = next_content_version();
-                    }
-                    Arc::make_mut(&mut snap).content_version = content_version;
-                    let old = shared.snapshot.write().unwrap().replace(snap.clone());
-                    drop(old);
-                    shared.pending.finish_own_changes();
-                    if is_first_load {
-                        // Step 2 reads them. The searches that wait for this index get it as it
-                        // is, because a cloud drive can take many seconds.
-                        dirty = folders_above_newly_entered(&snap);
-                    }
-                    published = Some(snap);
-                    shared.pending.set_dormant(false);
-                    shared.touch_access();
-                    {
-                        let mut st = shared.state.lock().unwrap();
-                        st.ready = true;
-                        st.scanning = false;
-                        st.entries = entries;
-                        st.dirs = published.as_ref().unwrap().dir_count;
-                        st.distinct = published.as_ref().unwrap().strings.len();
-                        st.roots = published.as_ref().unwrap().roots.len();
-                        let state = st.clone();
-                        drop(st);
-                        report(IndexEvent::State(state));
-                    }
-                    if notify_load {
-                        shared.load_gate.finish(false);
-                        notify_load = false;
-                    }
-                    checkpoint_pending |= mutated;
-                    if mutated {
-                        last_saved_at = Some(Instant::now());
-                    }
-                } else {
-                    if notify_load {
-                        shared.load_gate.finish(false);
-                        notify_load = false;
-                    }
-                    rebuild = true;
-                    dormant_dirty.clear();
-                }
-            }
-        }
-
-        // 2. Handle full rebuild or live incremental refresh while resident.
-        if rebuild || scan_requested {
-            rebuild = shared.begin_scan(rebuild, last_scan, rescan);
-        }
-        let scanning = rebuild || (published.is_some() && !dirty.is_empty());
-        let mut mutated = false;
-        if scanning {
-            if !initial {
-                let mut state = shared.state.lock().unwrap();
-                state.scanning = true;
-                let scanning_state = state.clone();
-                drop(state);
-                report(IndexEvent::State(scanning_state));
-            }
-            let start = Instant::now();
-            if rebuild {
-                let mut jobs = VecDeque::new();
-                // A forced rebuild may have raced a fresh overflow since the last wake.
-                if shared.persist_overflow().is_err() {
-                    report(IndexEvent::Error);
-                }
-                if shared.stop.is_cancelled() {
-                    return;
-                }
-                dormant_dirty.clear();
-                let mut fresh = IndexSnapshot {
-                    excluded: excluded.clone(),
-                    ..Default::default()
-                };
-                let mut intern = StringInterner::with_capacity(4096);
-                for p in &paths {
-                    let volume = p.ancestors().last().unwrap_or(p).to_owned();
-                    let (journal, _, next) = journal::cursor(&volume).unwrap_or_default();
-                    let entry = fresh.push_with(&mut intern, ROOT, "", DIR, 0, 0);
-                    let fid = journal::file_id(p);
-                    if let Some(id) = fid {
-                        fresh.push_id_unsorted(id, entry);
-                    }
-                    fresh.roots.push(Root {
-                        path: p.clone(),
-                        entry,
-                        volume,
-                        serial: fid.map_or(0, |f| f.volume),
-                        journal,
-                        next,
-                    });
-                    jobs.push_back(Job {
-                        entry,
-                        path: p.clone(),
-                        gated: gated(p),
-                    });
-                }
-                if pool
-                    .populate(&mut fresh, &mut intern, jobs, &shared.stop)
-                    .is_none()
-                    || shared.stop.is_cancelled()
-                {
-                    return;
-                }
-                drop(intern);
-                fresh.finalize_ids();
-                fresh.reindex();
-                fresh.shrink_to_fit();
-                last_scan = Some((Instant::now(), start.elapsed()));
-                report(IndexEvent::Scan {
-                    ms: ms(start),
-                    entries: fresh.flags.len(),
-                    dirs: fresh.dir_count,
-                    threads: threads(),
-                    hdd_gated: gates.values().any(|v| *v),
-                });
-                published = Some(Arc::new(fresh));
-                shared.pending.set_dormant(false);
-                shared.touch_access();
-                usn_checked = true;
-                mutated = true;
-                save_now = true;
-            } else if let Some(snap) = published.as_mut() {
-                let paths = dirty.drain().collect();
-                let Some(changed) = pool.refresh_reported_paths(snap, paths, gated, &shared.stop)
-                else {
-                    return;
-                };
-                mutated = changed;
-            }
-            dirty.clear();
-        }
-        if shared.stop.is_cancelled() {
-            return;
-        }
-        if let Some(snap) = published.as_mut() {
-            if initial || mutated {
-                let alive = snap.alive();
-                let entries = alive.iter().filter(|&&live| live).count();
-                if mutated && alive.len() - entries > alive.len() / 4 {
-                    Arc::make_mut(snap).compact(alive);
-                }
-                content_version = next_content_version();
-                Arc::make_mut(snap).content_version = content_version;
-                let old = shared.snapshot.write().unwrap().replace(snap.clone());
-                drop(old);
-                let mut st = shared.state.lock().unwrap();
-                st.entries = entries;
-                st.dirs = snap.dir_count;
-                st.distinct = snap.strings.len();
-                st.roots = snap.roots.len();
-            }
-        }
-        shared.pending.finish_own_changes();
-        if notify_load {
-            shared.load_gate.finish(false);
-        }
-
-        // 3. Checkpoint save and idle memory eviction when resident.
-        let now = Instant::now();
-        let evict_at = published
-            .as_ref()
-            .map(|_| shared.last_access() + evict_idle);
-        let evict_due = evict_at.is_some_and(|t| t <= now);
-        checkpoint_pending |= mutated || (published.is_some() && save_now);
-        let due = retry_at.or_else(|| last_saved_at.map(|t| t + save_cooldown));
-        let saving = published.is_some()
-            && checkpoint_pending
-            // A valid header lets the next startup defer recovery to the first search.
-            && (initial || shared.pending.state.lock().unwrap().overflow.is_none())
-            && (save_now || evict_due || due.is_none_or(|t| t <= now));
-        let mut failed = false;
-        if saving {
-            if let Some(snap) = published.as_ref() {
-                let start = Instant::now();
-                let saved = {
-                    let _io = shared.disk_io.lock().unwrap_or_else(|e| e.into_inner());
-                    if shared.stop.is_cancelled() {
-                        return;
-                    }
-                    let saved = disk::save(&config.file, snap, &shared.stop);
-                    if saved.is_ok() {
-                        let pending = shared.pending.state.lock().unwrap();
-                        if pending.overflow.is_none() {
-                            disk::remove_dirty(&config.file);
-                        }
-                    }
-                    saved
-                };
-                if shared.stop.is_cancelled() {
-                    return;
-                }
-                if let Ok(bytes) = saved {
-                    last_saved_at = Some(Instant::now());
-                    checkpoint_pending = false;
-                    retry_at = None;
-                    shared.state.lock().unwrap().saves += 1;
-                    report(IndexEvent::Save {
-                        ms: ms(start),
-                        entries: snap.flags.len(),
-                        bytes,
-                    });
-                } else {
-                    retry_at = Some(Instant::now() + SAVE_RETRY);
-                    failed = true;
-                }
-            }
-        }
-        if initial || scanning || saving {
-            let mut st = shared.state.lock().unwrap();
-            st.ready = true;
-            st.scanning = false;
-            let state = st.clone();
-            drop(st);
-            report(if failed {
-                IndexEvent::Error
-            } else {
-                IndexEvent::State(state)
-            });
-        }
-        initial = false;
-
-        // If resident, idle past evict_idle, and cleanly saved on disk, drop in-memory snapshot.
-        if published.is_some()
-            && !checkpoint_pending
-            && !failed
-            && shared.last_access() + evict_idle <= Instant::now()
-        {
-            let mut pending = shared.pending.state.lock().unwrap();
-            if !pending.stop
-                && !pending.rebuild
-                && !pending.load_requested
-                && !pending.save_now
-                && pending.dirty.is_empty()
-                && shared.last_access() + evict_idle <= Instant::now()
-            {
-                pending.dormant = true;
-                drop(pending);
-                let old = shared.snapshot.write().unwrap().take();
-                drop(old);
-                published = None;
-                last_saved_at = None;
-                retry_at = None;
-            }
-        }
-
-        let checkpoint_deadline = if published.is_some() && checkpoint_pending {
-            retry_at.or(due)
-        } else {
-            None
-        };
-        let evict_deadline = published
-            .as_ref()
-            .map(|_| shared.last_access() + evict_idle);
-        let work = shared
-            .pending
-            .wait(batch, checkpoint_deadline, evict_deadline);
-        if work.stop {
-            if published.is_none() && shared.pending.state.lock().unwrap().overflow.is_none() {
-                dormant_dirty.extend(work.dirty);
-                if !dormant_dirty.is_empty() && dormant_dirty.len() <= MAX_PENDING_DIRTY {
-                    disk::save_dirty(&config.file, &dormant_dirty);
-                }
-            }
-            return;
-        }
-        rebuild = work.rebuild;
-        load_requested = work.load_requested;
-        save_now = work.save_now;
-        dirty = work.dirty;
     }
 }

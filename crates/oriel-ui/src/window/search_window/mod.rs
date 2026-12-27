@@ -8,6 +8,7 @@
 mod actions;
 mod boosts;
 mod catalog;
+mod catalogs;
 mod choosing;
 mod commands;
 mod control;

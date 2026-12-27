@@ -1,6 +1,6 @@
 use super::{
     boosts::{collect_recent_boost_pairs, BoostTable, BoostTrie},
-    engine::{ClockFn, Engine, EngineConfig, PerfSink, Wanted},
+    engine::{ClockFn, Engine, EngineConfig, IndexSource, PerfSink, Wanted},
     input::Action,
     pending::{PendingAction, RowAction},
     rows::{IndexStatus, Results, Row, Setting, Target},
@@ -36,6 +36,7 @@ use std::{
 
 mod commands;
 mod saved_filters;
+mod several_indexes;
 mod suggestions;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -89,7 +90,7 @@ fn ready_status(entries: usize) -> StatusLine {
 
 fn ready_config(snapshot: Arc<IndexSnapshot>) -> EngineConfig {
     EngineConfig {
-        snapshot_source: Arc::new(move || Some(snapshot.clone())),
+        indexes: IndexSource::only_main(move || Some(snapshot.clone())),
         status_source: Arc::new(|| ready_status(1)),
         batch_budget: Duration::ZERO,
         recent_fetcher: Some(Arc::new(|history, done| done(history.local().to_vec()))),
@@ -303,8 +304,7 @@ fn two_indexed_roots_return_existing_paths_and_drive_root_has_backslash() {
                 roots: Some(vec![root_a.clone(), root_b.clone()]),
                 excluded: Vec::new(),
                 file: base.join("index.bin"),
-                diagnostics: None,
-                idle_check: Arc::new(|| true),
+                ..Default::default()
             },
             move |event| {
                 if let IndexEvent::State(state) = event {
@@ -322,7 +322,7 @@ fn two_indexed_roots_return_existing_paths_and_drive_root_has_backslash() {
     let mut engine = Engine::with_config(
         store,
         EngineConfig {
-            snapshot_source: Arc::new(move || svc.snapshot()),
+            indexes: IndexSource::only_main(move || svc.snapshot()),
             status_source: Arc::new(|| ready_status(10)),
             notify: Arc::new(move || notify_tx.send(()).is_ok()),
             ..EngineConfig::default()
@@ -408,7 +408,7 @@ fn slow_snapshot_reload_answers_immediately_from_existing_catalog() {
     let mut h = Harness::new(
         store,
         EngineConfig {
-            snapshot_source: Arc::new(move || {
+            indexes: IndexSource::only_main(move || {
                 if block_flag.load(Ordering::Acquire) {
                     rx_for_src.lock().unwrap().recv_timeout(TIMEOUT).unwrap()
                 } else {
@@ -471,7 +471,7 @@ fn slow_initial_snapshot_waits_quietly_without_flashing_unavailable() {
     let mut h = Harness::new(
         store,
         EngineConfig {
-            snapshot_source: Arc::new(move || {
+            indexes: IndexSource::only_main(move || {
                 let count = running_now.fetch_add(1, Ordering::AcqRel) + 1;
                 most_seen.fetch_max(count, Ordering::AcqRel);
                 let snapshot = snap_rx.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
@@ -870,7 +870,7 @@ fn unchanged_content_version_after_eviction_does_not_rebuild() {
     let mut h = Harness::new(
         store,
         EngineConfig {
-            snapshot_source: Arc::new(move || Some(reader.lock().unwrap().clone())),
+            indexes: IndexSource::only_main(move || Some(reader.lock().unwrap().clone())),
             status_source: Arc::new(|| ready_status(1)),
             perf_sink: perf.sink(),
             ..EngineConfig::default()
@@ -904,7 +904,7 @@ fn changed_content_version_answers_from_old_catalog_until_replacement_finishes()
     let mut h = Harness::new(
         store,
         EngineConfig {
-            snapshot_source: Arc::new(move || Some(reader.lock().unwrap().clone())),
+            indexes: IndexSource::only_main(move || Some(reader.lock().unwrap().clone())),
             status_source: Arc::new(|| ready_status(1)),
             batch_budget: Duration::ZERO,
             perf_sink: perf.sink(),
@@ -952,7 +952,7 @@ fn completed_build_releases_snapshot_arc() {
     let mut h = Harness::new(
         store,
         EngineConfig {
-            snapshot_source: Arc::new(move || reader.lock().unwrap().clone()),
+            indexes: IndexSource::only_main(move || reader.lock().unwrap().clone()),
             status_source: Arc::new(|| ready_status(1)),
             ..EngineConfig::default()
         },
@@ -1033,7 +1033,7 @@ fn large_catalog_reused_before_timeout_and_released_after_idle() {
     let mut engine = Engine::with_config(
         store,
         EngineConfig {
-            snapshot_source: Arc::new(move || Some(snap.clone())),
+            indexes: IndexSource::only_main(move || Some(snap.clone())),
             status_source: Arc::new(|| ready_status(1)),
             max_retained_bytes: 1,
             idle_release_after: Duration::from_millis(25),
@@ -1081,7 +1081,7 @@ fn missing_snapshot_reports_error_building_and_disabled_statuses() {
     let mut h = Harness::new(
         store,
         EngineConfig {
-            snapshot_source: Arc::new(|| None),
+            indexes: IndexSource::only_main(|| None),
             status_source: Arc::new(move || *status_reader.lock().unwrap()),
             ..EngineConfig::default()
         },
@@ -1143,7 +1143,7 @@ fn index_changed_fetches_snapshot_only_when_catalog_is_missing() {
     let mut h = Harness::new(
         store,
         EngineConfig {
-            snapshot_source: Arc::new(move || {
+            indexes: IndexSource::only_main(move || {
                 calls.fetch_add(1, Ordering::AcqRel);
                 snap_reader.lock().unwrap().clone()
             }),
@@ -1157,7 +1157,7 @@ fn index_changed_fetches_snapshot_only_when_catalog_is_missing() {
     let _ = h.engine.take();
     assert_eq!(snapshot_calls.load(Ordering::Acquire), 1);
 
-    // Searching while building must NOT poll `snapshot_source` again before `index_changed`.
+    // Searching while building must NOT look for a snapshot again before `index_changed`.
     let gen = h.engine.search("ready_doc", Instant::now());
     h.run_until_idle();
     assert_eq!(
@@ -1197,7 +1197,7 @@ fn blank_and_whitespace_queries_return_recent_items_even_when_index_disabled() {
     let mut h = Harness::new(
         store,
         EngineConfig {
-            snapshot_source: Arc::new(|| None),
+            indexes: IndexSource::only_main(|| None),
             status_source: Arc::new(|| StatusLine {
                 state: "disabled",
                 entries: 0,
@@ -1235,7 +1235,7 @@ fn merged_recent_items_respect_hidden_entries_and_thirty_item_cap() {
     let mut h = Harness::new(
         store,
         EngineConfig {
-            snapshot_source: Arc::new(|| None),
+            indexes: IndexSource::only_main(|| None),
             status_source: Arc::new(|| StatusLine {
                 state: "disabled",
                 entries: 0,
@@ -1524,7 +1524,7 @@ fn names(results: &Results) -> Vec<&str> {
 
 fn without_index() -> EngineConfig {
     EngineConfig {
-        snapshot_source: Arc::new(|| None),
+        indexes: IndexSource::only_main(|| None),
         status_source: Arc::new(|| StatusLine {
             state: "disabled",
             entries: 0,

@@ -1,7 +1,7 @@
 //! One lazy owner per window. UI -> latest request + bounded pick queue; walker
 //! -> bounded FIFO; owner -> one replaceable snapshot. Never a worker/UI join.
 use super::{
-    computer::{IndexNotice, Sources},
+    computer::{ComputerRows, IndexNotice, Sources},
     directory_path::DirectoryPath,
     scope::{QueuedPick, SearchScope},
 };
@@ -268,6 +268,7 @@ enum Input {
         count: usize,
         cap: usize,
     },
+    Computer(ComputerRows),
     IndexDone,
     Walk(Walk),
     Ready {
@@ -283,6 +284,7 @@ impl Input {
             Self::WaitingForIndex { .. }
             | Self::NoIndex(_)
             | Self::Index { .. }
+            | Self::Computer(_)
             | Self::IndexDone => "index",
             Self::Ready { source, .. } => source,
         }
@@ -295,7 +297,11 @@ impl Input {
     }
     /// True for a folder that is not indexed itself. It only completes the paths of others.
     fn is_path_only(&self, row_id: usize) -> bool {
-        matches!(self, Self::Index { cursor, .. } if cursor.is_path_only(row_id))
+        match self {
+            Self::Index { cursor, .. } => cursor.is_path_only(row_id),
+            Self::Computer(rows) => rows.is_path_only(row_id),
+            _ => false,
+        }
     }
     fn next(&mut self) -> Result<WalkEvent, mpsc::TryRecvError> {
         match self {
@@ -323,6 +329,18 @@ impl Input {
                     Ok(done)
                 }
             }
+            Self::Computer(rows) => {
+                if let Some(batch) = rows.next_batch() {
+                    return Ok(WalkEvent::Batch(batch));
+                }
+                // CORPUS_CAP keeps a walk from going on forever. The indexes have an end.
+                let done = WalkEvent::Done {
+                    entries: rows.rows_read(),
+                    capped: false,
+                };
+                *self = Self::IndexDone;
+                Ok(done)
+            }
             Self::WaitingForIndex { .. } | Self::NoIndex(_) | Self::IndexDone => {
                 Err(mpsc::TryRecvError::Empty)
             }
@@ -330,8 +348,8 @@ impl Input {
         }
     }
     fn for_computer(r: &Request, term: Option<&str>, sources: &Sources) -> Self {
-        let snapshot = match sources.computer_index(&r.cancel) {
-            Ok(snapshot) => snapshot,
+        let indexes = match sources.computer_indexes(&r.cancel) {
+            Ok(indexes) => indexes,
             Err(notice) if notice.is_final() => return Self::NoIndex(notice),
             Err(notice) => {
                 return Self::WaitingForIndex {
@@ -341,17 +359,11 @@ impl Input {
             }
         };
         if let Some(term) = term {
-            let found = sources.computer_content(&snapshot, term, r.hidden, &r.cancel);
+            let found = sources.computer_content(&indexes, term, r.hidden, &r.cancel);
             let rows = content_rows(&r.scope, found.hits, &r.cancel);
             return Self::ready("wsearch", rows, found.is_incomplete);
         }
-        Self::Index {
-            cursor: snapshot.everything(r.hidden),
-            snapshot,
-            count: 0,
-            // CORPUS_CAP keeps a walk from going on forever. The index has an end.
-            cap: usize::MAX,
-        }
+        Self::Computer(ComputerRows::new(indexes, r.hidden))
     }
     fn ready(source: &'static str, mut rows: Vec<WalkEntry>, is_incomplete: bool) -> Self {
         let capped = rows.len() > CORPUS_CAP;
@@ -1262,8 +1274,7 @@ mod tests {
                 roots: Some(vec![root.clone()]),
                 excluded: vec![],
                 file: path.join("index.bin"),
-                diagnostics: None,
-                idle_check: Arc::new(|| true),
+                ..Default::default()
             },
             |_| {},
         )
