@@ -6,8 +6,6 @@ use super::{record, Pane, PaneContext};
 use oriel_fs::FolderSizes;
 use std::{
     collections::{HashMap, HashSet},
-    ffi::OsString,
-    os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -165,22 +163,39 @@ impl Pane<'_> {
             ctx.changed(true);
         }
     }
-    /// F5: recalculate the sizes of this folder's subfolders.
+    /// F5 invalidates the same paths that request_folder_sizes used.
     pub(crate) fn invalidate_folder_sizes(&mut self) {
         if oriel_core::location::VirtualLocation::from_path(&self.s.model.root).is_some() {
             return;
         }
-        let Some(listing) = self.s.model.listing.clone() else {
+        let model = &self.s.model;
+        let Some(listing) = &model.listing else {
             return;
         };
-        let current = self.s.navigation.current.clone();
-        self.s.sizes.invalidate(
-            listing
-                .entries
+        let folders = listing
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.is_dir())
+            .filter_map(|(id, _)| model.path_of(id as u32));
+
+        if let Some(rows) = model.paged_search() {
+            self.s
+                .sizes
+                .invalidate(folders.chain(rows.loaded_tail_folders().cloned()));
+        } else if !model.tree.is_empty() {
+            let nested = model
+                .indices
                 .iter()
-                .filter(|e| e.is_dir())
-                .map(|e| current.join(OsString::from_wide(e.name()))),
-        );
+                .copied()
+                .filter(|&id| {
+                    id >= super::tree::BASE && model.entry(id).is_some_and(|e| e.is_dir())
+                })
+                .filter_map(|id| model.path_of(id));
+            self.s.sizes.invalidate(folders.chain(nested));
+        } else {
+            self.s.sizes.invalidate(folders);
+        }
         self.s.model.folder_sizes.clear();
         self.s.model.folder_sizes_pending.clear();
         self.s.model.size_generation += 1;
@@ -189,7 +204,103 @@ impl Pane<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::pane::format::folder_size;
+    use crate::pane::{current_folder_tests::pane, format::folder_size, model::SearchRows};
+    use crate::views::ViewMode;
+    use oriel_fs::{Entry, FolderListing, FolderSizes};
+    use std::{
+        path::Path,
+        sync::{mpsc, Arc},
+        time::Duration,
+    };
+
+    fn directory(name: &str) -> Entry {
+        Entry::new(name.encode_utf16().collect(), 0x10, 0, 0).unwrap()
+    }
+
+    fn cached_sizes(paths: &[&Path]) -> FolderSizes {
+        let (tx, rx) = mpsc::channel();
+        let service = FolderSizes::new(move || {
+            let _ = tx.send(());
+        });
+        for path in paths {
+            std::fs::create_dir_all(path).unwrap();
+            assert!(service.request(path));
+            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(service.cached(path).is_some_and(|bytes| bytes >= 0));
+        }
+        service.take_results();
+        service
+    }
+
+    #[test]
+    fn refresh_sizes_uses_search_paths_without_building_unvisited_pages() {
+        let temp = oriel_core::test_root::TestDir::new("sizes", "search");
+        let root = temp.path();
+        let first = root.join("a").join("same");
+        let later = root.join("b").join("same");
+        let unrelated = root.join("same");
+        let mut p = pane(ViewMode::Details, false);
+        p.s.model.root = root.into();
+        p.s.navigation.current = root.into();
+        let a = first.clone();
+        let b = later.clone();
+        let rows = SearchRows::paged(1, (0..256).collect(), false, move |i| {
+            assert!(i < 128, "refresh materialized an unvisited page");
+            let path = match i {
+                0 => a.clone(),
+                96 => b.clone(),
+                _ => {
+                    return (
+                        Entry::new(vec![b'x' as u16], 0, 0, 0).unwrap(),
+                        "x".into(),
+                        String::new(),
+                    )
+                }
+            };
+            (directory("same"), path, String::new())
+        });
+        p.s.model
+            .set_search_rows(rows.clone(), rows.order.clone(), true);
+        assert_eq!(p.s.model.path_of(96).as_ref(), Some(&later));
+        let service = cached_sizes(&[&first, &later, &unrelated]);
+        p.s.sizes.service = Some(service.clone());
+        p.as_pane().invalidate_folder_sizes();
+        assert_eq!(service.cached(&first), None);
+        assert_eq!(service.cached(&later), None);
+        assert_eq!(service.cached(&unrelated), Some(0));
+        p.s.sizes.shutdown();
+    }
+
+    #[test]
+    fn refresh_sizes_covers_expanded_children_and_their_parent() {
+        let temp = oriel_core::test_root::TestDir::new("sizes", "tree");
+        let root = temp.path();
+        let parent = root.join("parent");
+        let child = parent.join("child");
+        let listing = |name| {
+            Arc::new(FolderListing {
+                entries: vec![directory(name)],
+                directory_mtime: 0,
+                timings: Default::default(),
+            })
+        };
+        let mut p = pane(ViewMode::Details, false);
+        p.s.navigation.current = root.into();
+        let model = &mut p.s.model;
+        model.root = root.into();
+        model.set_listing(listing("parent"));
+        model.set_tree_enabled(true);
+        assert_eq!(model.toggle_expanded(0).as_ref(), Some(&parent));
+        assert!(model.tree_loaded(&parent, Ok(listing("child"))));
+        assert_eq!(model.path_of(model.indices[1]).as_ref(), Some(&child));
+        let service = cached_sizes(&[&parent, &child]);
+        p.s.sizes.service = Some(service.clone());
+        p.as_pane().invalidate_folder_sizes();
+        assert_eq!(service.cached(&parent), None);
+        assert_eq!(service.cached(&child), None);
+        p.s.sizes.shutdown();
+    }
+
     #[test]
     fn folder_size_text_uses_two_decimals_at_most() {
         let _language =

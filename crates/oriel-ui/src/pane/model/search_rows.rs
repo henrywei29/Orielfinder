@@ -93,6 +93,16 @@ impl SearchRows {
         })
         .get(i % PAGE)
     }
+    /// F5 must not build pages the user has never visited.
+    pub(crate) fn loaded_tail_folders(&self) -> impl Iterator<Item = &PathBuf> {
+        self.pages
+            .iter()
+            .flat_map(|pages| &pages.tail)
+            .filter_map(OnceLock::get)
+            .flatten()
+            .filter(|(entry, _, _)| entry.is_dir())
+            .map(|(_, path, _)| path)
+    }
     pub fn entry(&self, i: usize) -> Option<&Entry> {
         self.listing
             .entries
