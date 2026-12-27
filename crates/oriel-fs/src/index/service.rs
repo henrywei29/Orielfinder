@@ -725,24 +725,421 @@ mod tests {
         wait_until("new file not indexed", || indexed("Test.txt", 1).is_some());
         let (before, row) = indexed("Test.txt", 1).unwrap();
         let child = before.lookup_dir(&old.join("child")).unwrap();
-        // One batch, as a USN catch-up would deliver it: the lock keeps the watcher and the index
-        // thread from seeing the changes one by one.
-        let mut pending = service.shared.pending.state.lock().unwrap();
-        fs::rename(&old, &new).unwrap();
-        fs::rename(new.join("child/Test.txt"), new.join("child/TEST.txt")).unwrap();
-        fs::write(new.join("child/TEST.txt"), b"updated").unwrap();
-        pending
-            .dirty
-            .extend([key(&root), key(&old), key(&old.join("child"))]);
-        pending.dirty_since.get_or_insert_with(Instant::now);
-        drop(pending);
-        service.shared.pending.wake.notify_one();
+        // As a USN catch-up would deliver it.
+        let paths = [root.clone(), old.clone(), old.join("child")];
+        in_one_batch(&service, &paths, || {
+            fs::rename(&old, &new).unwrap();
+            fs::rename(new.join("child/Test.txt"), new.join("child/TEST.txt")).unwrap();
+            fs::write(new.join("child/TEST.txt"), b"updated").unwrap();
+        });
         wait_until("rename not indexed", || indexed("TEST.txt", 7).is_some());
         let (after, renamed) = indexed("TEST.txt", 7).unwrap();
         assert_eq!(renamed, row);
         assert_eq!(after.lookup_dir(&new.join("child")), Some(child));
         assert!(!after.is_root_covered(&old));
         assert_eq!(after.flags.len(), before.flags.len());
+    }
+
+    /// Makes the change and reports `paths` as one batch: the lock keeps the watcher and the index
+    /// thread from seeing the changes one by one.
+    fn in_one_batch(service: &IndexService, paths: &[PathBuf], change: impl FnOnce()) {
+        let mut pending = service.shared.pending.state.lock().unwrap();
+        change();
+        pending.dirty.extend(paths.iter().map(|p| key(p)));
+        pending.dirty_since.get_or_insert_with(Instant::now);
+        drop(pending);
+        service.shared.pending.wake.notify_one();
+    }
+
+    fn finds(s: &IndexSnapshot, root: &Path, name: &str) -> bool {
+        s.query_subtree(root, true, 1000)
+            .iter()
+            .any(|r| r.name.as_str() == name)
+    }
+
+    fn snapshot_when(
+        service: &IndexService,
+        what: &str,
+        done: impl Fn(&IndexSnapshot) -> bool,
+    ) -> Arc<IndexSnapshot> {
+        let found = std::cell::RefCell::new(None);
+        wait_until(what, || {
+            *found.borrow_mut() = service.snapshot().filter(|s| done(s));
+            found.borrow().is_some()
+        });
+        found.into_inner().unwrap()
+    }
+
+    /// `live` plus an indexed `old/child/a.txt`.
+    fn live_with_child() -> (
+        oriel_core::test_root::TestDir,
+        IndexService,
+        mpsc::Receiver<IndexEvent>,
+        PathBuf,
+        PathBuf,
+    ) {
+        let (guard, service, events, root, file) = live(Duration::ZERO);
+        in_one_batch(&service, std::slice::from_ref(&root), || {
+            fs::create_dir_all(root.join("old/child")).unwrap();
+            fs::write(root.join("old/child/a.txt"), b"x").unwrap();
+        });
+        snapshot_when(&service, "setup not indexed", |s| finds(s, &root, "a.txt"));
+        (guard, service, events, root, file)
+    }
+
+    // The OS watcher reports the same change again and would hide a loss here: the first snapshot
+    // that knows the new name must already have the new file.
+    #[test]
+    fn change_inside_a_just_renamed_directory_is_indexed() {
+        let (_guard, service, _events, root, _) = live_with_child();
+        let before = service.snapshot().unwrap();
+        let child = before.lookup_dir(&root.join("old/child")).unwrap();
+        let new = root.join("new");
+        let paths = [root.clone(), new.clone(), new.join("child")];
+        in_one_batch(&service, &paths, || {
+            fs::rename(root.join("old"), &new).unwrap();
+            fs::write(new.join("child/b.txt"), b"y").unwrap();
+        });
+        let after = snapshot_when(&service, "rename not indexed", |s| {
+            s.lookup_dir(&new).is_some()
+        });
+        assert!(finds(&after, &root, "b.txt"));
+        assert!(finds(&after, &root, "a.txt"));
+        assert_eq!(after.lookup_dir(&new.join("child")), Some(child));
+        assert_eq!(after.flags.len(), before.flags.len() + 1);
+    }
+
+    #[test]
+    fn change_below_two_just_renamed_directories_is_indexed() {
+        let (_guard, service, _events, root, _) = live_with_child();
+        let new = root.join("new");
+        let paths = [root.clone(), new.clone(), new.join("kid")];
+        in_one_batch(&service, &paths, || {
+            fs::rename(root.join("old"), &new).unwrap();
+            fs::rename(new.join("child"), new.join("kid")).unwrap();
+            fs::write(new.join("kid/b.txt"), b"y").unwrap();
+        });
+        let after = snapshot_when(&service, "b.txt lost", |s| finds(s, &root, "b.txt"));
+        assert!(finds(&after, &new.join("kid"), "a.txt"));
+    }
+
+    // Evicted, not restarted: the first load after a start also reads the USN journal, later
+    // loads have only the reported paths.
+    #[test]
+    fn change_inside_a_directory_renamed_while_dormant_is_indexed_on_load() {
+        let (_guard, service, _events, root, _) = live_with_evict(
+            Duration::ZERO,
+            Duration::from_millis(150),
+            |shared, root| {
+                fs::create_dir_all(root.join("old/child")).unwrap();
+                fs::write(root.join("old/child/a.txt"), b"x").unwrap();
+                shared.pending.dirty([key(root)]);
+            },
+        );
+        wait_until("snapshot did not evict", || {
+            service.shared.snapshot.read().unwrap().is_none()
+        });
+        let new = root.join("new");
+        let paths = [root.clone(), new.clone(), new.join("child")];
+        in_one_batch(&service, &paths, || {
+            fs::rename(root.join("old"), &new).unwrap();
+            fs::write(new.join("child/b.txt"), b"y").unwrap();
+        });
+        let loaded = snapshot_when(&service, "index not loaded", |_| true);
+        assert!(finds(&loaded, &root, "b.txt"));
+        assert!(finds(&loaded, &new.join("child"), "a.txt"));
+    }
+
+    // The index gets to the changed directory only after its parent was renamed, and the rename
+    // itself is reported in a later batch.
+    #[test]
+    fn directory_renamed_before_its_change_was_read_stays_searchable() {
+        let (_guard, service, _events, root, _) = live_with_child();
+        let new = root.join("new");
+        in_one_batch(&service, &[root.join("old/child")], || {
+            fs::write(root.join("old/child/b.txt"), b"y").unwrap();
+            fs::rename(root.join("old"), &new).unwrap();
+        });
+        let after = snapshot_when(&service, "b.txt lost", |s| finds(s, &root, "b.txt"));
+        assert!(finds(&after, &new.join("child"), "a.txt"));
+    }
+
+    #[test]
+    fn deleted_directory_leaves_the_index_without_its_parent_being_reported() {
+        let (_guard, service, _events, root, _) = live_with_child();
+        in_one_batch(&service, &[root.join("old/child")], || {
+            fs::remove_dir_all(root.join("old")).unwrap();
+        });
+        let after = snapshot_when(&service, "deleted file still indexed", |s| {
+            !finds(s, &root, "a.txt")
+        });
+        assert!(!finds(&after, &root, "old"));
+        assert!(finds(&after, &root, "3.txt"));
+    }
+
+    type Listing = Option<Vec<Item>>;
+
+    /// A pool whose reads go through `read`, so a test can change the tree at an exact point.
+    fn scripted_pool(
+        mut read: impl FnMut(&Path, &dyn Fn() -> Listing) -> Listing + Send + 'static,
+    ) -> Pool {
+        let (tx, jobs) = mpsc::channel::<Job>();
+        let (results, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let config = IndexConfig {
+                roots: None,
+                excluded: vec![],
+                file: PathBuf::new(),
+                diagnostics: None,
+                idle_check: Arc::new(|| true),
+            };
+            for job in jobs {
+                let rows = read(&job.path, &|| {
+                    listing(&job, &config, &CancellationToken::default())
+                });
+                if results.send((job, rows)).is_err() {
+                    break;
+                }
+            }
+        });
+        Pool { tx, rx }
+    }
+
+    /// A full scan of `root`, as `run` does it.
+    fn scan_all(pool: &Pool, root: &Path) -> Arc<IndexSnapshot> {
+        let mut s = IndexSnapshot::default();
+        let mut intern = StringInterner::with_capacity(16);
+        let entry = s.push_with(&mut intern, ROOT, "", DIR, 0, 0);
+        s.roots.push(Root {
+            path: key(root),
+            entry,
+            volume: PathBuf::new(),
+            serial: 0,
+            journal: 0,
+            next: 0,
+        });
+        let jobs = VecDeque::from([Job {
+            entry,
+            path: key(root),
+            gated: false,
+        }]);
+        pool.populate(&mut s, &mut intern, jobs, &CancellationToken::default())
+            .unwrap();
+        s.finalize_ids();
+        s.reindex();
+        Arc::new(s)
+    }
+
+    /// Refreshes `paths` as if the watcher had reported them; true if the index changed.
+    fn apply_report(pool: &Pool, s: &mut Arc<IndexSnapshot>, paths: &[PathBuf]) -> bool {
+        let paths = paths.iter().map(|p| key(p)).collect();
+        pool.refresh_reported_paths(s, paths, |_| false, &CancellationToken::default())
+            .unwrap()
+    }
+
+    // An unpacker writes to a temporary name and renames it while the index reads it.
+    #[test]
+    fn directory_renamed_during_its_first_read_is_read_under_the_new_name() {
+        let mut lost = Vec::new();
+        for (full_scan, renamed_before) in [
+            (false, "tmp"),
+            (false, "tmp/sub"),
+            (true, "tmp"),
+            (true, "tmp/sub"),
+        ] {
+            let guard = fixture();
+            let root = guard.path().to_owned();
+            let (temporary, finished) = (root.join("tmp"), root.join("final"));
+            let unpack = || {
+                fs::create_dir_all(temporary.join("sub/deep")).unwrap();
+                fs::write(temporary.join("sub/deep/a.txt"), b"x").unwrap();
+            };
+            if full_scan {
+                unpack();
+            }
+            let trigger = key(&root.join(renamed_before));
+            let (from, to) = (temporary.clone(), finished.clone());
+            let pool = scripted_pool(move |path, read_directory| {
+                if key(path) == trigger && from.exists() {
+                    fs::rename(&from, &to).unwrap();
+                }
+                read_directory()
+            });
+            let mut s = scan_all(&pool, &root);
+            if !full_scan {
+                unpack();
+                apply_report(&pool, &mut s, std::slice::from_ref(&root));
+            }
+            assert!(finished.exists() && !finds(&s, &root, "a.txt"));
+            // The watcher's report of the rename.
+            apply_report(&pool, &mut s, std::slice::from_ref(&root));
+            let found = finds(&s, &finished.join("sub"), "a.txt")
+                && s.lookup_dir(&finished.join("sub/deep")).is_some();
+            if !found {
+                lost.push((full_scan, renamed_before));
+            }
+        }
+        assert_eq!(lost, []);
+    }
+
+    #[test]
+    fn unreadable_directory_is_read_again_only_after_a_rename() {
+        let guard = fixture();
+        let root = guard.path().to_owned();
+        fs::create_dir_all(root.join("old/denied")).unwrap();
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let read_count = reads.clone();
+        let pool = scripted_pool(move |path, read_directory| {
+            if path.ends_with("denied") {
+                read_count.fetch_add(1, Ordering::Relaxed);
+                return None;
+            }
+            read_directory()
+        });
+        let mut s = scan_all(&pool, &root);
+        let reads_by_first_scan = reads.load(Ordering::Relaxed);
+        for i in 0..3 {
+            fs::write(root.join(format!("old/{i}.txt")), b"x").unwrap();
+            let paths = [root.clone(), root.join("old"), root.join("old/denied")];
+            assert!(apply_report(&pool, &mut s, &paths));
+        }
+        assert_eq!(reads.load(Ordering::Relaxed), reads_by_first_scan);
+        fs::rename(root.join("old"), root.join("new")).unwrap();
+        assert!(apply_report(&pool, &mut s, std::slice::from_ref(&root)));
+        assert_eq!(reads.load(Ordering::Relaxed), reads_by_first_scan + 1);
+        assert!(s.lookup_dir(&root.join("new/denied")).is_none());
+        assert!(finds(&s, &root.join("new"), "2.txt"));
+    }
+
+    #[test]
+    fn directory_renamed_away_and_back_during_a_read_stays_searchable() {
+        // It is back either before the failed read is looked into, or only when its parent is read.
+        for back_at_once in [true, false] {
+            let guard = fixture();
+            let root = guard.path().to_owned();
+            let (home, away) = (root.join("old"), root.join("away"));
+            fs::create_dir_all(home.join("child")).unwrap();
+            fs::write(home.join("child/a.txt"), b"x").unwrap();
+            let leave_on_next_read = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+            let leave = leave_on_next_read.clone();
+            let (child_key, root_key) = (key(&home.join("child")), key(&root));
+            let (from, to) = (home.clone(), away.clone());
+            let pool = scripted_pool(move |path, read_directory| {
+                if key(path) == child_key && leave.swap(false, Ordering::Relaxed) {
+                    fs::rename(&from, &to).unwrap();
+                    let rows = read_directory();
+                    if back_at_once {
+                        fs::rename(&to, &from).unwrap();
+                    }
+                    return rows;
+                }
+                if key(path) == root_key && to.exists() {
+                    fs::rename(&to, &from).unwrap();
+                }
+                read_directory()
+            });
+
+            let mut s = scan_all(&pool, &root);
+            assert!(finds(&s, &root, "a.txt"));
+            fs::write(home.join("child/b.txt"), b"y").unwrap();
+            leave_on_next_read.store(true, Ordering::Relaxed);
+            apply_report(&pool, &mut s, &[home.join("child")]);
+            assert!(home.exists() && !leave_on_next_read.load(Ordering::Relaxed));
+            assert!(finds(&s, &root, "a.txt"), "back at once: {back_at_once}");
+            assert!(finds(&s, &root, "b.txt"), "back at once: {back_at_once}");
+        }
+    }
+
+    #[test]
+    fn directory_missing_at_both_reads_keeps_its_known_contents() {
+        let guard = fixture();
+        let root = guard.path().to_owned();
+        let (home, away) = (root.join("old"), root.join("away"));
+        fs::create_dir_all(home.join("child")).unwrap();
+        fs::write(home.join("child/a.txt"), b"x").unwrap();
+        let keep_moving = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        // Every read of the child finds it gone, every read of the root finds it back.
+        let moving = keep_moving.clone();
+        let (child_key, root_key) = (key(&home.join("child")), key(&root));
+        let (from, to) = (home.clone(), away.clone());
+        let pool = scripted_pool(move |path, read_directory| {
+            if moving.load(Ordering::Relaxed) {
+                if key(path) == child_key && from.exists() {
+                    fs::rename(&from, &to).unwrap();
+                }
+                if key(path) == root_key && to.exists() {
+                    fs::rename(&to, &from).unwrap();
+                }
+            }
+            read_directory()
+        });
+
+        let mut s = scan_all(&pool, &root);
+        keep_moving.store(true, Ordering::Relaxed);
+        apply_report(&pool, &mut s, &[home.join("child")]);
+        assert!(away.exists(), "the second read must also find it gone");
+        assert!(finds(&s, &root, "a.txt"));
+
+        keep_moving.store(false, Ordering::Relaxed);
+        assert!(apply_report(&pool, &mut s, std::slice::from_ref(&root)));
+        assert!(finds(&s, &away.join("child"), "a.txt"));
+    }
+
+    #[test]
+    fn new_directory_renamed_away_and_back_during_its_first_read_is_read() {
+        let guard = fixture();
+        let root = guard.path().to_owned();
+        let (tmp, away) = (root.join("tmp"), root.join("away"));
+        fs::create_dir_all(tmp.join("sub")).unwrap();
+        fs::write(tmp.join("sub/a.txt"), b"x").unwrap();
+        let sub_key = key(&tmp.join("sub"));
+        let mut first_read = true;
+        let pool = scripted_pool(move |path, read_directory| {
+            if key(path) != sub_key || !first_read {
+                return read_directory();
+            }
+            first_read = false;
+            fs::rename(&tmp, &away).unwrap();
+            let rows = read_directory();
+            fs::rename(&away, &tmp).unwrap();
+            rows
+        });
+        let s = scan_all(&pool, &root);
+        assert!(finds(&s, &root, "a.txt"));
+    }
+
+    #[test]
+    fn directories_added_by_the_batch_are_not_read_again() {
+        let (_guard, service, _events, root, _) = live_with_child();
+        let snap = service.snapshot().unwrap();
+        let old = snap.lookup_dir(&root.join("old")).unwrap() as usize;
+        let paths = [
+            root.clone(),
+            root.join("old"),
+            root.join("OLD"),
+            root.join("later"),
+        ];
+        let directories_to_read = |rows_before_batch| {
+            let mut left = paths.to_vec();
+            let jobs = take_known_paths(&snap, &mut left, rows_before_batch, &|_| false);
+            assert_eq!(left, [root.join("later")]);
+            jobs.iter().map(|j| j.entry as usize).collect::<Vec<_>>()
+        };
+        assert_eq!(directories_to_read(snap.flags.len()), [0, old]);
+        // As if this batch had added `old`.
+        assert_eq!(directories_to_read(old), [0]);
+    }
+
+    // Only the OS watcher reports here, as in the app.
+    #[test]
+    fn watcher_reported_change_inside_a_just_renamed_directory_is_indexed() {
+        let (_guard, service, _events, root, _) = live_with_child();
+        thread::sleep(Duration::from_millis(500)); // Let the 300 ms watch batch of the setup pass.
+        fs::rename(root.join("old"), root.join("new")).unwrap();
+        fs::write(root.join("new/child/b.txt"), b"y").unwrap();
+        snapshot_when(&service, "b.txt lost", |s| finds(s, &root, "b.txt"));
     }
 
     #[test]
@@ -1675,13 +2072,131 @@ impl Pool {
         queue: VecDeque<Job>,
         token: &CancellationToken,
     ) -> Option<()> {
+        let mut failed_once = HashSet::new();
         self.scan(queue, token, |job, rows, queue| {
             if let Some(rows) = rows {
                 for item in rows {
                     item.append_with_intern(s, intern, &job, queue);
                 }
+            } else if failed_once.insert(job.entry) {
+                // It may have been renamed away and back just during this read.
+                queue.push_back(job);
             } else {
+                // Also for a directory renamed meanwhile: once the new name is reported,
+                // `compare_unreadable_after_rename` finds it by this mark.
                 s.flags[job.entry as usize] |= UNREADABLE;
+            }
+        })
+    }
+
+    /// Applies one batch of reported directories. A batch can name a directory by a new name that
+    /// the index only learns from the same batch, so the paths it does not know yet are looked up
+    /// again after every refresh that changed something.
+    fn refresh_reported_paths(
+        &self,
+        snap: &mut Arc<IndexSnapshot>,
+        mut paths: Vec<PathBuf>,
+        gated: impl Fn(&Path) -> bool,
+        token: &CancellationToken,
+    ) -> Option<bool> {
+        let rows_before_batch = snap.flags.len();
+        let mut changed = false;
+        loop {
+            let jobs = take_known_paths(snap, &mut paths, rows_before_batch, &gated);
+            let changed_this_round = self.refresh(snap, jobs, token)?;
+            if !changed_this_round {
+                return Some(changed);
+            }
+            changed = true;
+        }
+    }
+
+    /// Reads the reported directories. For one that is no longer at its path, also reads the
+    /// nearest directory above it that still exists: only that one can tell whether it was renamed
+    /// or deleted, and its own report may come in a later batch.
+    fn read_reported_directories(
+        &self,
+        s: &IndexSnapshot,
+        jobs: VecDeque<Job>,
+        token: &CancellationToken,
+    ) -> Option<Vec<(Job, Reading)>> {
+        let mut requested: HashSet<u32> = jobs.iter().map(|job| job.entry).collect();
+        let mut failed_once = HashSet::new();
+        let mut readings = Vec::with_capacity(jobs.len());
+        self.scan(jobs, token, |job, rows, queue| {
+            if let Some(rows) = rows {
+                readings.push((job, Reading::Listed(rows)));
+                return;
+            }
+            if no_longer_at_its_path(s, &job) {
+                if let Some(above) = nearest_existing_directory_above(s, &job) {
+                    if requested.insert(above.entry) {
+                        queue.push_back(above);
+                    }
+                }
+                readings.push((job, Reading::NotThere));
+                return;
+            }
+            let first_failure = failed_once.insert(job.entry);
+            if first_failure {
+                // It may have been renamed away and back just during this read.
+                queue.push_back(job);
+            } else {
+                readings.push((job, Reading::Denied));
+            }
+        })?;
+        Some(readings)
+    }
+
+    /// Reads a directory once more if the first reading was of the wrong place: this batch renamed
+    /// it or a directory above it, or it was not there.
+    fn read_again_if_moved(
+        &self,
+        s: &IndexSnapshot,
+        renamed: &HashMap<u32, Job>,
+        job: Job,
+        reading: Reading,
+        token: &CancellationToken,
+    ) -> Option<(Job, Reading)> {
+        let after_renames = job_after_renames(s, renamed, job.entry);
+        if after_renames.is_none() && !matches!(reading, Reading::NotThere) {
+            return Some((job, reading));
+        }
+        let job = after_renames.unwrap_or(job);
+        // A failure now is no proof of missing permission: the directory was just being moved.
+        let mut reading = Reading::NotThere;
+        self.scan(VecDeque::from([job.clone()]), token, |_, rows, _| {
+            if let Some(rows) = rows {
+                reading = Reading::Listed(rows);
+            }
+        })?;
+        Some((job, reading))
+    }
+
+    /// Reads the unreadable directories that this batch renamed, directly or through a directory
+    /// above them. A directory renamed during its first read is marked unreadable, and nothing
+    /// reports its contents again. All other unreadable directories are left alone, so one without
+    /// permission is not read on every refresh.
+    fn compare_unreadable_after_rename(
+        &self,
+        s: &IndexSnapshot,
+        renamed: &HashMap<u32, Job>,
+        changes: &mut Changes,
+        identified: &std::cell::OnceCell<HashSet<u32>>,
+        token: &CancellationToken,
+    ) -> Option<()> {
+        if renamed.is_empty() {
+            return Some(());
+        }
+        let jobs: VecDeque<Job> = (0..s.flags.len() as u32)
+            .filter(|&row| is_unreadable_directory(s.flags[row as usize]))
+            .filter_map(|row| job_after_renames(s, renamed, row))
+            .collect();
+        let mut prior = live_children(s, jobs.iter().map(|job| job.entry));
+        self.scan(jobs, token, |job, rows, _| {
+            if rows.is_some() {
+                let children = prior.remove(&job.entry).unwrap_or_default();
+                changes.compare(s, job, rows, children, identified);
             }
         })
     }
@@ -1696,49 +2211,32 @@ impl Pool {
             return Some(false);
         }
         let s = published.as_ref();
-        let mut prior: HashMap<u32, Vec<u32>> =
-            jobs.iter().map(|j| (j.entry, Vec::new())).collect();
-        let mut listings = Vec::with_capacity(jobs.len());
-        self.scan(jobs, token, |job, rows, _| listings.push((job, rows)))?;
-        for (i, &parent) in s.parent.iter().enumerate() {
-            if let Some(children) = prior.get_mut(&parent) {
-                if s.flags[i] & DEAD == 0 {
-                    children.push(i as u32);
-                }
-            }
-        }
+        let mut readings = self.read_reported_directories(s, jobs, token)?;
+        let mut prior = live_children(s, readings.iter().map(|(job, _)| job.entry));
 
         // A USN batch can name both a renamed directory and dirty descendants
         // under its old path. Re-read those listings at the new location.
-        listings.sort_unstable_by_key(|(job, _)| job.entry);
+        readings.sort_unstable_by_key(|(job, _)| job.entry);
         let mut renamed = HashMap::new();
         let mut changes = Changes::default();
         let identified = std::cell::OnceCell::new();
-        for (mut job, mut rows) in listings {
-            if !renamed.is_empty() {
-                let mut entry = job.entry;
-                let mut suffix = Vec::new();
-                while entry != ROOT {
-                    if let Some(path) = renamed.get(&entry) {
-                        job.path = PathBuf::from(path);
-                        job.path.extend(suffix.into_iter().rev());
-                        self.scan(VecDeque::from([job.clone()]), token, |_, new, _| rows = new)?;
-                        break;
-                    }
-                    suffix.push(s.text(entry as usize));
-                    entry = s.parent[entry as usize];
-                }
-            }
+        for (job, reading) in readings {
             let children = prior.remove(&job.entry)?;
-            let start = changes.updates.len();
-            let path = job.path.clone();
+            let (job, reading) = self.read_again_if_moved(s, &renamed, job, reading, token)?;
+            let rows = match reading {
+                Reading::Listed(rows) => Some(rows),
+                // Without rows, `compare` marks the directory unreadable.
+                Reading::Denied => None,
+                // Keep what is known: marked unreadable, a renamed directory would stay hidden.
+                Reading::NotThere => continue,
+            };
+            let directory = job.clone();
+            let updates_before = changes.updates.len();
             changes.compare(s, job, rows, children, &identified);
-            for (row, item) in &changes.updates[start..] {
-                if item.flags & DIR != 0 && item.name != s.text(*row as usize) {
-                    renamed.insert(*row, path.join(&item.name));
-                }
-            }
+            let new_updates = &changes.updates[updates_before..];
+            record_renamed_directories(s, &directory, new_updates, &mut renamed);
         }
+        self.compare_unreadable_after_rename(s, &renamed, &mut changes, &identified, token)?;
         let Changes {
             updates,
             additions,
@@ -1832,6 +2330,134 @@ impl Pool {
         }
         Some(true)
     }
+}
+
+/// What came of reading one reported directory.
+enum Reading {
+    Listed(Vec<Item>),
+    /// It is no longer at the path it was read under: renamed, moved or deleted.
+    NotThere,
+    /// It is there but cannot be read, usually for lack of permission.
+    Denied,
+}
+
+/// Takes the paths the index knows out of `paths` and returns the directories to read for them.
+fn take_known_paths(
+    s: &IndexSnapshot,
+    paths: &mut Vec<PathBuf>,
+    rows_before_batch: usize,
+    gated: &impl Fn(&Path) -> bool,
+) -> VecDeque<Job> {
+    let mut jobs = VecDeque::new();
+    let mut requested = HashSet::new();
+    let mut still_unknown = Vec::new();
+    for path in paths.drain(..) {
+        let Some(entry) = s.lookup_dir(&path) else {
+            still_unknown.push(path);
+            continue;
+        };
+        // A directory added by this batch was read in full when it was added.
+        let added_by_this_batch = entry as usize >= rows_before_batch;
+        if !added_by_this_batch && requested.insert(entry) {
+            jobs.push_back(Job {
+                entry,
+                gated: gated(&path),
+                path,
+            });
+        }
+    }
+    *paths = still_unknown;
+    jobs
+}
+
+/// The live rows directly inside each of `directories`.
+fn live_children(
+    s: &IndexSnapshot,
+    directories: impl Iterator<Item = u32>,
+) -> HashMap<u32, Vec<u32>> {
+    let mut children: HashMap<u32, Vec<u32>> =
+        directories.map(|entry| (entry, Vec::new())).collect();
+    if children.is_empty() {
+        return children;
+    }
+    for (row, parent) in s.parent.iter().enumerate() {
+        if s.flags[row] & DEAD != 0 {
+            continue;
+        }
+        if let Some(rows) = children.get_mut(parent) {
+            rows.push(row as u32);
+        }
+    }
+    children
+}
+
+fn is_unreadable_directory(flags: u8) -> bool {
+    flags & (DIR | DEAD | REPARSE | UNREADABLE) == DIR | UNREADABLE
+}
+
+/// Adds the new place of every directory inside `parent` that `updates` gives another name.
+fn record_renamed_directories(
+    s: &IndexSnapshot,
+    parent: &Job,
+    updates: &[(u32, Item)],
+    renamed: &mut HashMap<u32, Job>,
+) {
+    for (row, item) in updates {
+        let is_directory = item.flags & DIR != 0;
+        if is_directory && item.name != s.text(*row as usize) {
+            let new_place = Job {
+                entry: *row,
+                path: parent.path.join(&item.name),
+                gated: parent.gated,
+            };
+            renamed.insert(*row, new_place);
+        }
+    }
+}
+
+/// Where to read `row` now, if this batch renamed it or a directory above it. `renamed` has the
+/// new place of each directory renamed so far.
+fn job_after_renames(s: &IndexSnapshot, renamed: &HashMap<u32, Job>, row: u32) -> Option<Job> {
+    let mut entry = row;
+    let mut names_below = Vec::new();
+    while entry != ROOT && s.flags[entry as usize] & DEAD == 0 {
+        if let Some(renamed_job) = renamed.get(&entry) {
+            let mut path = renamed_job.path.clone();
+            path.extend(names_below.into_iter().rev());
+            return Some(Job {
+                entry: row,
+                path,
+                gated: renamed_job.gated,
+            });
+        }
+        names_below.push(s.text(entry as usize));
+        entry = s.parent[entry as usize];
+    }
+    None
+}
+
+fn no_longer_at_its_path(s: &IndexSnapshot, job: &Job) -> bool {
+    // A missing root means its drive is gone, not that it was renamed.
+    let is_root = s.parent[job.entry as usize] == ROOT;
+    !is_root && matches!(job.path.try_exists(), Ok(false))
+}
+
+fn nearest_existing_directory_above(s: &IndexSnapshot, job: &Job) -> Option<Job> {
+    let mut entry = job.entry;
+    for path in job.path.ancestors().skip(1) {
+        entry = s.parent[entry as usize];
+        if entry == ROOT {
+            return None;
+        }
+        if path.try_exists().ok()? {
+            return Some(Job {
+                entry,
+                path: path.to_owned(),
+                gated: job.gated,
+            });
+        }
+    }
+    None
 }
 
 fn ms(t: Instant) -> f64 {
@@ -2122,25 +2748,13 @@ fn run(
                     let mut snap = Arc::new(s);
                     let mut mutated = false;
                     if !dirty.is_empty() {
-                        let mut jobs = VecDeque::new();
-                        let mut seen = HashSet::new();
-                        for path in dirty.drain() {
-                            if let Some(entry) = snap.lookup_dir(&path) {
-                                if seen.insert(entry) {
-                                    jobs.push_back(Job {
-                                        entry,
-                                        gated: gated(&path),
-                                        path,
-                                    });
-                                }
-                            }
-                        }
-                        if !jobs.is_empty() {
-                            let Some(changed) = pool.refresh(&mut snap, jobs, &shared.stop) else {
-                                return;
-                            };
-                            mutated = changed;
-                        }
+                        let paths = dirty.drain().collect();
+                        let Some(changed) =
+                            pool.refresh_reported_paths(&mut snap, paths, gated, &shared.stop)
+                        else {
+                            return;
+                        };
+                        mutated = changed;
                     }
                     let alive = snap.alive();
                     let entries = alive.iter().filter(|&&live| live).count();
@@ -2198,8 +2812,8 @@ fn run(
                 report(IndexEvent::State(scanning_state));
             }
             let start = Instant::now();
-            let mut jobs = VecDeque::new();
             if rebuild {
+                let mut jobs = VecDeque::new();
                 // A forced rebuild may have raced a fresh overflow since the last wake.
                 if shared.persist_overflow().is_err() {
                     report(IndexEvent::Error);
@@ -2261,19 +2875,9 @@ fn run(
                 mutated = true;
                 save_now = true;
             } else if let Some(snap) = published.as_mut() {
-                let mut seen = HashSet::new();
-                for path in dirty.drain() {
-                    if let Some(entry) = snap.lookup_dir(&path) {
-                        if seen.insert(entry) {
-                            jobs.push_back(Job {
-                                entry,
-                                gated: gated(&path),
-                                path,
-                            });
-                        }
-                    }
-                }
-                let Some(changed) = pool.refresh(snap, jobs, &shared.stop) else {
+                let paths = dirty.drain().collect();
+                let Some(changed) = pool.refresh_reported_paths(snap, paths, gated, &shared.stop)
+                else {
                     return;
                 };
                 mutated = changed;
