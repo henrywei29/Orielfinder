@@ -1289,3 +1289,7 @@ ArchivePasswordName	Archivkennwort
 ArchivePasswordAction	Entpacken
 ArchivePasswordChecking	Überprüfung…
 ArchivePasswordWrong	Falsches Kennwort. Erneut versuchen.
+Settings_SidebarRestore	Standardreihenfolge wiederherstellen
+Settings_SidebarRestorePrompt	Die aktuelle Reihenfolge kann danach nicht zurückgeholt werden.
+Settings_SidebarRestoreConfirm	Wiederherstellen
+Sidebar_MoveHome	Zurück in die ursprüngliche Gruppe

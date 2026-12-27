@@ -1289,3 +1289,7 @@ ArchivePasswordName	アーカイブのパスワード
 ArchivePasswordAction	展開
 ArchivePasswordChecking	確認中…
 ArchivePasswordWrong	パスワードが違います。もう一度お試しください。
+Settings_SidebarRestore	標準の並び順に戻す
+Settings_SidebarRestorePrompt	戻すと、現在の並び順は復元できません。
+Settings_SidebarRestoreConfirm	戻す
+Sidebar_MoveHome	元のグループに戻す

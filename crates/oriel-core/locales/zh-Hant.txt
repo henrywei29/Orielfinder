@@ -1289,3 +1289,7 @@ ArchivePasswordName	壓縮檔密碼
 ArchivePasswordAction	解壓縮
 ArchivePasswordChecking	正在驗證…
 ArchivePasswordWrong	密碼不正確，請重試
+Settings_SidebarRestore	還原標準排列
+Settings_SidebarRestorePrompt	還原後，目前的排列無法找回。
+Settings_SidebarRestoreConfirm	還原
+Sidebar_MoveHome	移回原本的分類

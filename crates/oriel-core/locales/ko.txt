@@ -1289,3 +1289,7 @@ ArchivePasswordName	압축 파일 비밀번호
 ArchivePasswordAction	압축 풀기
 ArchivePasswordChecking	확인 중…
 ArchivePasswordWrong	비밀번호가 올바르지 않습니다. 다시 시도하세요.
+Settings_SidebarRestore	표준 순서로 복원
+Settings_SidebarRestorePrompt	복원하면 현재 순서를 되돌릴 수 없습니다.
+Settings_SidebarRestoreConfirm	복원
+Sidebar_MoveHome	원래 그룹으로 되돌리기

@@ -3,11 +3,14 @@
 #[allow(dead_code)]
 #[path = "../../oriel-ui/src/window/uia/client_test.rs"]
 mod client;
+#[path = "support/sidebar.rs"]
+mod sidebar;
 #[path = "support/m99.rs"]
 mod support;
 
 use client::{Client, Item};
 use oriel_core::json::Value;
+use sidebar::*;
 use std::{
     fs,
     path::Path,
@@ -17,63 +20,16 @@ use std::{
 use support::{Fixture, Run};
 use windows::Win32::{
     Foundation::{BOOL, HWND, LPARAM, POINT, RECT, WPARAM},
-    Graphics::{Gdi::*, Imaging::*},
-    System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
+    Graphics::Gdi::*,
     UI::{
-        Accessibility::UIA_ButtonControlTypeId,
-        Controls::WM_MOUSELEAVE,
-        HiDpi::{
-            GetDpiForWindow, SetThreadDpiAwarenessContext,
-            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-        },
+        Accessibility::UIA_ButtonControlTypeId, Controls::WM_MOUSELEAVE, HiDpi::GetDpiForWindow,
         WindowsAndMessaging::*,
     },
 };
 
-fn state(run: &mut Run) -> Value {
-    run.event("side:collapse", "sidebar_collapse")
-}
-
-fn wait(run: &mut Run, pinned: bool, overlay: bool) -> Value {
-    let until = Instant::now() + Duration::from_secs(10);
-    loop {
-        let s = state(run);
-        let flag = |field: &str| s[field].as_str().unwrap().parse::<bool>().unwrap();
-        if flag("pinned") == pinned && flag("overlay") == overlay && s["moving"] == "false" {
-            return s;
-        }
-        assert!(Instant::now() < until, "sidebar did not settle: {s}");
-        sleep(Duration::from_millis(30));
-    }
-}
-
-fn send(hwnd: HWND, msg: u32, wp: usize, x: i32, y: i32) {
-    let xy = (y as u16 as isize) << 16 | (x as u16 as isize);
-    // SAFETY: synchronous integer-only messages to our own isolated child window.
-    unsafe {
-        SendMessageW(hwnd, msg, WPARAM(wp), LPARAM(xy));
-    }
-}
-
-/// Over the files, right of where the names end.
-const FILES: (i32, i32) = (480, 250);
 const EDGE: (i32, i32) = (1, 250);
 /// Well past the slide and the wait for dragged files.
 const REST: Duration = Duration::from_millis(600);
-
-/// Hooks run later than the messages sent after them, so wait for this one.
-/// Otherwise the app could still see the previous cursor position.
-fn set_cursor(run: &mut Run, at: &str) {
-    run.event(&format!("side:cursor:{at}"), "sidebar_cursor");
-}
-
-/// Moves the simulated cursor and sends the move the window would get. The
-/// user's own cursor is somewhere else, so Windows answers with a real
-/// WM_MOUSELEAVE and the app asks where the cursor is, as at a window border.
-fn move_to(run: &mut Run, (x, y): (i32, i32)) {
-    set_cursor(run, &format!("{x},{y}"));
-    send(run.hwnd(), WM_MOUSEMOVE, 0, x, y);
-}
 
 /// The last move before the cursor is over another window.
 fn leave_window(run: &mut Run) {
@@ -89,104 +45,6 @@ fn stays_collapsed(run: &mut Run, why: &str) {
 fn stays_open(run: &mut Run, why: &str) {
     sleep(REST);
     assert_eq!(state(run)["overlay"], "true", "{why}");
-}
-
-/// Takes the window off every monitor, where the user's mouse cannot reach it.
-fn park(hwnd: HWND) {
-    // SAFETY: moves only this fixture's Dev window, without activating it.
-    unsafe {
-        let right = GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN);
-        SetWindowPos(
-            hwnd,
-            HWND::default(),
-            right + 200,
-            100,
-            0,
-            0,
-            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-        )
-        .unwrap();
-    }
-}
-
-fn click_at(run: &mut Run, (x, y): (i32, i32)) {
-    let hwnd = run.hwnd();
-    move_to(run, (x, y));
-    send(hwnd, WM_LBUTTONDOWN, 1, x, y);
-    send(hwnd, WM_LBUTTONUP, 0, x, y);
-}
-
-/// Waits until `current`, the row of the folder that is open, becomes `row`.
-fn wait_current(run: &mut Run, row: &str) {
-    let until = Instant::now() + Duration::from_secs(10);
-    loop {
-        let s = state(run);
-        if s["current"] == row {
-            return;
-        }
-        assert!(Instant::now() < until, "current row is not {row}: {s}");
-        sleep(Duration::from_millis(50));
-    }
-}
-
-/// The visible part of every rail cell in client pixels and what a drop there means.
-struct Cell {
-    name: String,
-    rect: [i32; 4],
-    target: String,
-}
-
-fn cells(state: &Value) -> Vec<Cell> {
-    let text = state["cells"].as_str().unwrap();
-    text.split('|')
-        .map(|cell| {
-            let (name, rest) = cell.split_once('=').unwrap();
-            let v: Vec<_> = rest.splitn(5, ',').collect();
-            Cell {
-                name: name.into(),
-                rect: std::array::from_fn(|i| v[i].parse().unwrap()),
-                target: v[4].into(),
-            }
-        })
-        .collect()
-}
-
-fn cell<'a>(cells: &'a [Cell], name: &str) -> &'a Cell {
-    cells
-        .iter()
-        .find(|c| c.name == name)
-        .unwrap_or_else(|| panic!("no visible rail cell {name}"))
-}
-
-fn middle([left, top, right, bottom]: [i32; 4]) -> (i32, i32) {
-    ((left + right) / 2, (top + bottom) / 2)
-}
-
-fn center(cells: &[Cell], name: &str) -> (i32, i32) {
-    middle(cell(cells, name).rect)
-}
-
-/// A `left,top,right,bottom` field in client pixels.
-fn rect(state: &Value, field: &str) -> [i32; 4] {
-    let mut edges = state[field].as_str().unwrap().split(',');
-    std::array::from_fn(|_| edges.next().unwrap().parse().unwrap())
-}
-
-fn resize(hwnd: HWND, width: i32, height: i32) {
-    // SAFETY: resize only this fixture's Dev window, leaving position and z-order alone.
-    unsafe {
-        let px = |dip: i32| dip * GetDpiForWindow(hwnd) as i32 / 96;
-        SetWindowPos(
-            hwnd,
-            HWND::default(),
-            0,
-            0,
-            px(width),
-            px(height),
-            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-        )
-        .unwrap();
-    }
 }
 
 /// Moves the window beside the user's own cursor but keeps it on the screen,
@@ -265,25 +123,6 @@ fn open_menu(hwnd: HWND) -> Option<RECT> {
     (found.right > found.left).then_some(found)
 }
 
-fn click_toggle(run: &mut Run) {
-    let toggle = middle(rect(&state(run), "toggle"));
-    click_at(run, toggle);
-}
-
-/// Only the active window reveals its sidebar.
-fn activate(run: &mut Run) {
-    if state(run)["active"] != "true" {
-        send(run.hwnd(), WM_ACTIVATE, WA_ACTIVE as usize, 0, 0);
-    }
-}
-
-/// Brings the pointer in from the files, so it counts as newly arrived.
-fn enter(run: &mut Run, at: (i32, i32)) {
-    activate(run);
-    move_to(run, FILES);
-    move_to(run, at);
-}
-
 fn set_auto_reveal(run: &mut Run, on: bool) {
     if state(run)["auto"] == on.to_string().as_str() {
         return;
@@ -330,32 +169,12 @@ fn button(client: &Client, root: &Item, name: &str, expanded: bool) -> Item {
     }
 }
 
-fn launch(fixture: &Fixture) -> (Run, Client) {
-    // SAFETY: affects only this test thread. Without it Windows rescales the
-    // coordinates of messages sent to the per-monitor-aware child.
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-    let run = fixture.start("uia:state", true);
-    let client = Client::new(run.hwnd().0 as isize, run.child.id()).unwrap();
-    client.timeouts(2000).unwrap();
-    (run, client)
-}
-
-/// Starts with a collapsed sidebar, off the screen. The favorites are the ones
-/// Windows shows this user in Quick Access, so a test must never change them.
-fn launch_collapsed(fixture: &Fixture) -> (Run, Client) {
-    let (mut run, client) = launch(fixture);
-    park(run.hwnd());
-    wait(&mut run, true, false);
-    click_toggle(&mut run);
-    wait(&mut run, false, false);
-    (run, client)
-}
-
 #[test]
 fn collapse_pin_restart_and_broadcast() {
     let fixture = Fixture::new();
     let (mut run, client) = launch(&fixture);
     park(run.hwnd());
+    resize(run.hwnd(), 1100, 960);
     let root = client.root();
     let initial = wait(&mut run, true, false);
     assert_ne!(initial["left"], "0");
@@ -367,9 +186,11 @@ fn collapse_pin_restart_and_broadcast() {
     assert_eq!(hidden["left"], rail);
     let rows = hidden["rail"].as_str().unwrap();
     assert!(rows.contains("Drive(0)"), "{rows}");
-    assert!(rows.split(',').all(|r| ["Favorite(", "Drive(", "Cloud("]
-        .iter()
-        .any(|k| r.starts_with(k))));
+    assert!(rows
+        .split(',')
+        .all(|r| ["Favorite(", "ColorLabel(", "Drive(", "Cloud("]
+            .iter()
+            .any(|k| r.starts_with(k))));
     button(&client, &root, "Expand sidebar", false);
     client.item("Recycle Bin").unwrap();
     assert!(client.item("Home").is_err());
@@ -385,6 +206,7 @@ fn collapse_pin_restart_and_broadcast() {
 
     let (mut run, client) = launch(&fixture);
     park(run.hwnd());
+    resize(run.hwnd(), 1100, 960);
     let root = client.root();
     let hidden = state(&mut run);
     assert_eq!(hidden["left"], rail, "collapsed at startup");
@@ -545,24 +367,6 @@ fn names_show_at_once_beside_the_icon_when_sliding_is_off() {
     run.close();
 }
 
-/// Hovers `path` over a cell until its type is known. Never drops it.
-fn hover_files(run: &mut Run, cell: &str, path: &Path, wanted: &[&str]) {
-    let mut stage = "hover";
-    let until = Instant::now() + Duration::from_secs(5);
-    loop {
-        let step = format!("side:cell:{stage}:{cell}:{}", path.display());
-        let e = run.event(&step, "test_dnd");
-        let got = e["result"].as_str().unwrap().to_owned();
-        if wanted.contains(&got.as_str()) {
-            return;
-        }
-        // The dropped paths are classified on a worker thread.
-        assert!(Instant::now() < until, "{cell}: {got}");
-        stage = "over";
-        sleep(Duration::from_millis(30));
-    }
-}
-
 /// Takes files over an icon and away again before the names may slide out.
 fn pass_files_over(run: &mut Run, cell: &str, path: &Path) {
     // The app waits 150 ms. Leave room for the time before the first event.
@@ -721,10 +525,20 @@ fn wheel_over_the_rail_moves_only_the_icons() {
     assert_eq!(end["files_scroll"], top["files_scroll"]);
     let shown = cells(&end);
     assert_eq!(fixed(&shown), bin, "bin and settings never move");
+    // SAFETY: read-only query on the fixture's live window.
+    let dpi = unsafe { GetDpiForWindow(hwnd) } as i32;
+    let full_height = |name: &str| {
+        let dip = if name.starts_with("ColorLabel(") {
+            28
+        } else {
+            38
+        };
+        dip * dpi / 96
+    };
     let last = end["rail"].as_str().unwrap().rsplit(',').next().unwrap();
     let height = |r: [i32; 4]| r[3] - r[1];
     assert!(
-        (height(cell(&shown, last).rect) - height(first)).abs() <= 1,
+        (height(cell(&shown, last).rect) - full_height(last)).abs() <= 1,
         "last icon is cut"
     );
     for pair in shown.windows(2) {
@@ -733,8 +547,12 @@ fn wheel_over_the_rail_moves_only_the_icons() {
 
     // The first row was scrolled away. It comes back when it gets the focus.
     let names = focus_first_row(&mut run);
-    let focused = cell(&cells(&names), names["focus"].as_str().unwrap()).rect;
-    assert!((height(focused) - height(first)).abs() <= 1, "focus is cut");
+    let focus_name = names["focus"].as_str().unwrap();
+    let focused = cell(&cells(&names), focus_name).rect;
+    assert!(
+        (height(focused) - full_height(focus_name)).abs() <= 1,
+        "focus is cut"
+    );
     run.hook("key:Esc");
     wait(&mut run, false, false);
 
@@ -743,8 +561,6 @@ fn wheel_over_the_rail_moves_only_the_icons() {
     }
     assert_eq!(state(&mut run)["rail_scroll"], top["rail_scroll"]);
     // Control: the same wheel over the files does scroll them.
-    // SAFETY: read-only query on the fixture's live window.
-    let dpi = unsafe { GetDpiForWindow(hwnd) } as i32;
     wheel(hwnd, 900 * dpi / 96, 250 * dpi / 96, -3);
     let until = Instant::now() + Duration::from_secs(5);
     while state(&mut run)["files_scroll"] == top["files_scroll"] {
@@ -756,60 +572,6 @@ fn wheel_over_the_rail_moves_only_the_icons() {
     run.close();
 }
 
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn PrintWindow(hwnd: HWND, dc: HDC, flags: u32) -> BOOL;
-}
-
-// PW_RENDERFULLCONTENT captures only the test window, even when partially obscured.
-fn capture(hwnd: HWND, output: &Path) {
-    use std::os::windows::ffi::OsStrExt;
-    let path = output
-        .as_os_str()
-        .encode_wide()
-        .chain([0])
-        .collect::<Vec<_>>();
-    // SAFETY: the UIA client holds the COM apartment. Each GDI handle is released
-    // once after the bitmap is deselected. WIC copies its pixels before deletion.
-    unsafe {
-        let factory: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
-        let mut r = RECT::default();
-        GetWindowRect(hwnd, &mut r).unwrap();
-        let src = GetWindowDC(hwnd);
-        let dc = CreateCompatibleDC(src);
-        let bitmap = CreateCompatibleBitmap(src, r.right - r.left, r.bottom - r.top);
-        let previous = SelectObject(dc, bitmap);
-        let printed = PrintWindow(hwnd, dc, 2);
-        SelectObject(dc, previous);
-        let _ = DeleteDC(dc);
-        ReleaseDC(hwnd, src);
-        let image =
-            factory.CreateBitmapFromHBITMAP(bitmap, HPALETTE::default(), WICBitmapIgnoreAlpha);
-        let _ = DeleteObject(bitmap);
-        assert!(printed.as_bool());
-        let stream = factory.CreateStream().unwrap();
-        stream
-            .InitializeFromFilename(windows::core::PCWSTR(path.as_ptr()), 0x4000_0000)
-            .unwrap();
-        let encoder = factory
-            .CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())
-            .unwrap();
-        encoder
-            .Initialize(&stream, WICBitmapEncoderNoCache)
-            .unwrap();
-        let (mut frame, mut bag) = (None, None);
-        encoder.CreateNewFrame(&mut frame, &mut bag).unwrap();
-        let frame = frame.unwrap();
-        frame.Initialize(bag.as_ref()).unwrap();
-        frame
-            .WriteSource(&image.unwrap(), std::ptr::null())
-            .unwrap();
-        frame.Commit().unwrap();
-        encoder.Commit().unwrap();
-    }
-}
-
 #[test]
 #[ignore = "interactive desktop and ORIEL_SIDEBAR_PNG_DIR required"]
 fn sidebar_collapse_png() {
@@ -818,7 +580,7 @@ fn sidebar_collapse_png() {
     let fixture = Fixture::new();
     let (mut run, client) = launch_collapsed(&fixture);
     let hwnd = run.hwnd();
-    resize(hwnd, 1100, 700);
+    resize(hwnd, 1100, 960);
     let picture = |name: &str| {
         sleep(Duration::from_millis(400));
         capture(hwnd, &dir.join(format!("{name}.png")));

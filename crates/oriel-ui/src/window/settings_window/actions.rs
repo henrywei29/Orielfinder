@@ -268,6 +268,9 @@ impl State {
         if matches!(page, Page::Advanced | Page::Recommended) && self.advanced_action(&id) {
             return true;
         }
+        if page == Page::Sidebar && self.sidebar_action(&id) {
+            return true;
+        }
         if page == Page::Appearance {
             if tag_names::color(&id).is_some() {
                 self.save_tag_name(i);

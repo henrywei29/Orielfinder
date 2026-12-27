@@ -1,14 +1,18 @@
 use super::*;
 use crate::{
     pane::home_page::{drive_glyph, drive_name, size_text},
-    sidebar::{badge_text, bin_full, bin_glyph},
+    sidebar::{badge_text, bin_full, bin_glyph, Group, VisibleRow},
     strings::Strings,
     theme,
 };
 use oriel_core::catalogue::Key;
 use oriel_core::view_mode::ViewMode;
 use oriel_render::{TextLayout, TextStyle};
+use std::collections::HashMap;
 
+/// The arrow in front of a favorite and one level of folders below it.
+const TREE_ARROW: f32 = 16.;
+const TREE_STEP: f32 = 16.;
 const RAIL_ICON: f32 = 18.;
 
 struct RowText {
@@ -28,7 +32,6 @@ struct PanelKey {
     width: f32,
     scroll: f32,
     show: Show,
-    expanded: bool,
     dots_enabled: bool,
     hover: Option<SideHit>,
     pressed: Option<SideHit>,
@@ -52,8 +55,14 @@ struct RailDriveText {
     letter: TextLayout,
 }
 
+enum RailMark<'a> {
+    Icon(&'a TextLayout),
+    LabelDot(usize),
+}
+
 struct RailText {
     favorites: Vec<RailRowText>,
+    labels: Vec<TextLayout>,
     drives: Vec<RailDriveText>,
     cloud: Vec<RailRowText>,
     bin: RailRowText,
@@ -94,9 +103,37 @@ struct FavoriteIconBounds {
     glyph: [f32; 4],
 }
 
+/// Entries of different kinds line up when they share a group.
+#[derive(Clone, Copy, Default)]
+struct GroupLook {
+    /// Room for the arrows of the favorites tree.
+    indent: f32,
+    /// Without other entries to line up with, the labels keep their own place.
+    only_labels: bool,
+}
+
+impl GroupLook {
+    fn new(group: &Group, favorites_tree: bool) -> Self {
+        let mut hits = group.rows.iter().map(|row| row.hit);
+        let only_labels = hits
+            .clone()
+            .all(|hit| matches!(hit, SideHit::ColorLabel(_)));
+        let has_favorite = hits.any(|hit| matches!(hit, SideHit::Favorite(_)));
+        Self {
+            indent: if favorites_tree && has_favorite {
+                TREE_ARROW
+            } else {
+                0.
+            },
+            only_labels,
+        }
+    }
+}
+
 struct FullText {
+    looks: Vec<(Section, GroupLook)>,
     home: Option<RowText>,
-    group: Option<[RowText; 2]>,
+    drives_caption: [RowText; 2],
     labels_title: RowText,
     labels: Vec<TextLayout>,
     favorites_caption: TextLayout,
@@ -114,6 +151,28 @@ struct FullText {
     log: TextLayout,
     workspace: TextLayout,
     settings: TextLayout,
+}
+
+impl FullText {
+    fn look(&self, group: Section) -> GroupLook {
+        let look = self.looks.iter().find(|look| look.0 == group);
+        look.map_or_else(GroupLook::default, |look| look.1)
+    }
+
+    /// The text of a caption or an entry that is drawn like a row of files.
+    fn row(&self, hit: SideHit, show: &Show) -> Option<&RowText> {
+        match hit {
+            SideHit::ColorLabelsToggle => Some(&self.labels_title),
+            SideHit::GroupToggle => Some(&self.drives_caption[usize::from(show.drives_expanded)]),
+            SideHit::CloudToggle => Some(&self.cloud_group[usize::from(show.cloud_expanded)]),
+            SideHit::NetworkCaption => Some(&self.network_caption),
+            SideHit::Favorite(i) => self.favorites.get(i),
+            SideHit::Drive(i) => self.drives.get(i),
+            SideHit::Cloud(i) => self.cloud_drives.get(i),
+            SideHit::Network(i) => self.network_drives.get(i),
+            _ => None,
+        }
+    }
 }
 
 enum BodyText {
@@ -165,7 +224,9 @@ fn layout_label(
 
 impl RailText {
     fn new(engine: &TextEngine, side: &SidebarState, strings: &'static Strings) -> Result<Self> {
-        let row_height = crate::sidebar::RAIL_ROW * SidebarState::row_scale();
+        let scale = SidebarState::row_scale();
+        let row_height = crate::sidebar::RAIL_ROW * scale;
+        let label_height = crate::sidebar::RAIL_LABEL_ROW * scale;
         let name_width = (side.width - 16. - crate::sidebar::RAIL).max(1.);
         let icon = |code| {
             let text = layout_glyph(engine, code, RAIL_ICON, 24., row_height)?;
@@ -187,6 +248,19 @@ impl RailText {
                     let kind = favorites::kind(&side.favorites.view.known, &r.folder.path);
                     let (code, _) = favorite_glyph_and_color(&side.favorites, &r.folder.path);
                     row(code, strings.favorite_name(kind, &r.folder.name))
+                })
+                .collect::<Result<_>>()?,
+            labels: COLORS
+                .into_iter()
+                .map(|color| {
+                    layout_label(
+                        engine,
+                        &tags::display_name(strings, color),
+                        name_width,
+                        label_height,
+                        TextStyle::Name,
+                        None,
+                    )
                 })
                 .collect::<Result<_>>()?,
             drives: side
@@ -221,13 +295,17 @@ impl RailText {
         })
     }
 
-    fn row(&self, hit: SideHit) -> Option<&RailRowText> {
+    fn cell(&self, hit: SideHit) -> Option<(RailMark<'_>, &TextLayout)> {
+        fn icon_row(row: &RailRowText) -> (RailMark<'_>, &TextLayout) {
+            (RailMark::Icon(&row.icon), &row.name)
+        }
         match hit {
-            SideHit::Favorite(i) => self.favorites.get(i),
-            SideHit::Drive(i) => self.drives.get(i).map(|drive| &drive.row),
-            SideHit::Cloud(i) => self.cloud.get(i),
-            SideHit::Bin => Some(&self.bin),
-            SideHit::Settings => Some(&self.settings),
+            SideHit::Favorite(i) => self.favorites.get(i).map(icon_row),
+            SideHit::ColorLabel(i) => self.labels.get(i).map(|name| (RailMark::LabelDot(i), name)),
+            SideHit::Drive(i) => self.drives.get(i).map(|drive| icon_row(&drive.row)),
+            SideHit::Cloud(i) => self.cloud.get(i).map(icon_row),
+            SideHit::Bin => Some(icon_row(&self.bin)),
+            SideHit::Settings => Some(icon_row(&self.settings)),
             _ => None,
         }
     }
@@ -301,44 +379,43 @@ impl Text {
                 )
             })
             .transpose()?;
-        let group = side
-            .show
-            .drives
-            .then(|| {
-                let title = |code| {
-                    row(
-                        code,
-                        24.0,
-                        30.0,
-                        crate::theme::palette().text_secondary.rgb,
-                        strings.sidebar_local_disks(),
-                        TextStyle::Strong,
-                        Some(12.0),
-                        0.0,
-                    )
-                };
-                Ok::<_, Error>([title(0xE76C)?, title(0xE70D)?])
-            })
-            .transpose()?;
-        let drives = if side.show.drives {
-            side.drives
-                .iter()
-                .map(|drive| {
-                    row(
-                        drive_glyph(drive.kind),
-                        26.0,
-                        36.0,
-                        crate::theme::palette().text_secondary.rgb,
-                        &drive_name(drive, strings),
-                        TextStyle::Name,
-                        None,
-                        0.0,
-                    )
-                })
-                .collect::<Result<_>>()?
-        } else {
-            Vec::new()
+        let drives_title = |code| {
+            row(
+                code,
+                24.0,
+                30.0,
+                crate::theme::palette().text_secondary.rgb,
+                strings.sidebar_local_disks(),
+                TextStyle::Strong,
+                Some(12.0),
+                0.0,
+            )
         };
+        let mut looks = Vec::new();
+        let mut indents = HashMap::new();
+        for group in side.groups() {
+            let look = GroupLook::new(&group, side.favorites.tree);
+            looks.push((group.section, look));
+            indents.extend(group.rows.iter().map(|row| (row.hit, look.indent)));
+        }
+        let indent = |hit| indents.get(&hit).copied().unwrap_or(0.);
+        let drives = side
+            .drives
+            .iter()
+            .enumerate()
+            .map(|(i, drive)| {
+                row(
+                    drive_glyph(drive.kind),
+                    26.0,
+                    36.0,
+                    crate::theme::palette().text_secondary.rgb,
+                    &drive_name(drive, strings),
+                    TextStyle::Name,
+                    None,
+                    indent(SideHit::Drive(i)),
+                )
+            })
+            .collect::<Result<_>>()?;
         let cloud_title = |code| {
             row(
                 code,
@@ -373,8 +450,9 @@ impl Text {
             Ok::<_, Error>(text)
         };
         let full = FullText {
+            looks,
             home,
-            group,
+            drives_caption: [drives_title(0xE76C)?, drives_title(0xE70D)?],
             labels_title: row(
                 if side.show.labels_expanded {
                     0xe70d
@@ -391,10 +469,11 @@ impl Text {
             )?,
             labels: COLORS
                 .into_iter()
-                .map(|c| {
+                .enumerate()
+                .map(|(i, c)| {
                     label(
                         &tags::display_name(strings, c),
-                        side.width - 52.,
+                        side.width - 52. - indent(SideHit::ColorLabel(i)),
                         26.,
                         TextStyle::Name,
                         None,
@@ -416,7 +495,7 @@ impl Text {
                     let kind = favorites::kind(&side.favorites.view.known, &r.folder.path);
                     let (code, color) = favorite_glyph_and_color(&side.favorites, &r.folder.path);
                     let reserved = if side.favorites.tree {
-                        16. + r.depth as f32 * 16.
+                        TREE_ARROW + r.depth as f32 * TREE_STEP
                     } else {
                         0.
                     };
@@ -438,7 +517,8 @@ impl Text {
             cloud_drives: side
                 .cloud_drives
                 .iter()
-                .map(|drive| {
+                .enumerate()
+                .map(|(i, drive)| {
                     row(
                         // Segoe Fluent / MDL2 "Cloud" (0xEB9C has no glyph in these fonts).
                         0xe753,
@@ -448,7 +528,7 @@ impl Text {
                         &drive.label,
                         TextStyle::Name,
                         None,
-                        0.,
+                        indent(SideHit::Cloud(i)),
                     )
                 })
                 .collect::<Result<_>>()?,
@@ -469,7 +549,8 @@ impl Text {
             network_drives: side
                 .network_drives
                 .iter()
-                .map(|drive| {
+                .enumerate()
+                .map(|(i, drive)| {
                     row(
                         drive_glyph(drive.kind),
                         26.,
@@ -478,7 +559,7 @@ impl Text {
                         &drive_name(drive, strings),
                         TextStyle::Name,
                         None,
-                        0.,
+                        indent(SideHit::Network(i)),
                     )
                 })
                 .collect::<Result<_>>()?,
@@ -533,11 +614,9 @@ impl App {
                 .focused_row()
                 .is_none_or(|hit| layout.visible_rect(hit).is_none())
             {
-                let first = self
-                    .sidebar
-                    .keyboard_rows()
-                    .find(|&hit| layout.visible_rect(hit).is_some())
-                    .or_else(|| self.sidebar.keyboard_rows().next());
+                let rows = self.sidebar.keyboard_rows();
+                let in_sight = |hit: &&SideHit| layout.visible_rect(**hit).is_some();
+                let first = rows.iter().find(in_sight).or(rows.first()).copied();
                 self.sidebar.focus_row(first);
                 if let Some(hit) = first {
                     self.reveal_sidebar_hit(hit);
@@ -551,7 +630,6 @@ impl App {
             let s = &self.sidebar;
             let key = AccessibilityKey {
                 show: s.show,
-                expanded: s.expanded,
                 dots: s.dots_enabled,
                 scroll: s.scroll,
                 width: s.width,
@@ -596,9 +674,11 @@ impl App {
         if tab.location != Location::Folder {
             return None;
         }
+        let label = tab.category();
         let path = &tab.navigation.current;
-        self.sidebar_layout().rail_rows().find(|hit| match *hit {
+        self.sidebar_layout().rows().find(|hit| match *hit {
             SideHit::Favorite(i) => self.sidebar.favorites.rows[i].folder.path == *path,
+            SideHit::ColorLabel(i) => label == Some(COLORS[i]),
             SideHit::Drive(i) => self.sidebar.drives[i].root == *path,
             SideHit::Cloud(i) => self.sidebar.cloud_drives[i].root == *path,
             _ => false,
@@ -807,8 +887,9 @@ impl SidebarState {
             return None;
         }
         let layout = self.layout(height);
-        (0..self.favorites.rows.len())
-            .any(|i| layout.visible_rect(SideHit::Favorite(i)).is_some())
+        let is_favorite = |row: VisibleRow| matches!(row.hit, SideHit::Favorite(_));
+        let has_favorite = layout.visible_rows().any(is_favorite);
+        has_favorite
             .then(|| self.favorites.view.first_snapshot_paint_ms())
             .flatten()
     }
@@ -835,7 +916,6 @@ impl SidebarState {
             width: self.width,
             scroll: self.scroll,
             show: self.show,
-            expanded: self.expanded,
             dots_enabled: self.dots_enabled,
             hover: self.hover,
             pressed: self.press.as_ref().and_then(|p| p.hit),
@@ -844,7 +924,7 @@ impl SidebarState {
             reorder: self
                 .drag
                 .as_ref()
-                .map(|d| (d.source, d.target.map(|t| t.line))),
+                .map(|d| (d.source, d.target.map(reorder::Target::line))),
             label_focus: self.label_focus,
             rail: self.collapsed().then_some((self.rail_scroll, self.current)),
             fade: self.fade.fingerprint(crate::anim::now_ms()),
@@ -921,13 +1001,15 @@ impl SidebarState {
         };
         let show_names = !self.icons_only();
         for hit in [SideHit::Bin, SideHit::Settings] {
-            self.draw_rail_cell(frame, &layout, hit, icons, show_names);
+            if let Some(rect) = layout.visible_rect(hit) {
+                self.draw_rail_cell(frame, hit, rect, icons, show_names);
+            }
         }
         if layout.viewport[3] > layout.viewport[1] {
             frame.clip(layout.viewport);
             layout.rail_lines().for_each(line);
-            for hit in layout.rail_rows() {
-                self.draw_rail_cell(frame, &layout, hit, icons, show_names);
+            for row in layout.visible_rows() {
+                self.draw_rail_cell(frame, row.hit, row.rect, icons, show_names);
             }
             frame.unclip();
         }
@@ -1014,15 +1096,12 @@ impl SidebarState {
     fn draw_rail_cell(
         &self,
         frame: &Frame<'_>,
-        layout: &SidebarLayout,
         hit: SideHit,
+        [l, t, r, b]: [f32; 4],
         icons: &RailText,
         show_names: bool,
     ) {
-        if layout.visible_rect(hit).is_none() {
-            return;
-        }
-        let (Some([l, t, r, b]), Some(row)) = (layout.rect(hit), icons.row(hit)) else {
+        let Some((mark, name)) = icons.cell(hit) else {
             return;
         };
         let palette = theme::palette();
@@ -1050,11 +1129,16 @@ impl SidebarState {
                 palette.accent,
             );
         }
-        self.draw_rail_icon(frame, hit, &row.icon, center, [t, b]);
-        self.draw_rail_badge(frame, hit, icons, center);
+        match mark {
+            RailMark::Icon(glyph) => {
+                self.draw_rail_icon(frame, hit, glyph, center, [t, b]);
+                self.draw_rail_badge(frame, hit, icons, center);
+            }
+            RailMark::LabelDot(index) => draw_label_dot(frame, index, center, 12.),
+        }
         if show_names {
             let color = self.rail_ink(hit, palette.text_primary.rgb);
-            frame.text_layout(&row.name, [crate::sidebar::RAIL, t, r - 8., b], color, 1.);
+            frame.text_layout(name, [crate::sidebar::RAIL, t, r - 8., b], color, 1.);
         }
     }
 
@@ -1105,92 +1189,21 @@ impl SidebarState {
                 line(y);
             }
             if let Some(text) = self.full_text() {
-                if let Some(r) = layout.rect(SideHit::ColorLabelsToggle) {
-                    if layout.visible_sections().next() != Some(Section::Labels) {
-                        line(r[1] - 1.);
+                let labels_are_first = layout.visible_sections().next() == Some(Section::Labels);
+                for row in layout.visible_rows() {
+                    if row.hit == SideHit::ColorLabelsToggle && !labels_are_first {
+                        line(row.rect[1] - 1.);
                     }
-                    self.draw_sidebar_row(
-                        frame,
-                        &layout,
-                        SideHit::ColorLabelsToggle,
-                        Some(&text.labels_title),
-                    );
-                    for (i, label) in text.labels.iter().enumerate() {
-                        let hit = SideHit::ColorLabel(i);
-                        if layout.visible_rect(hit).is_none() {
-                            continue;
-                        }
-                        if let Some([l, t, r, b]) = layout.rect(hit) {
-                            self.draw_sidebar_background(frame, hit, [l, t, r, b]);
-                            if self.label_focus == Some(i) {
-                                frame.rounded_outline(
-                                    [l, t, r, b],
-                                    8.,
-                                    1.,
-                                    theme::palette().focus_visual,
-                                );
-                            }
-                            let y = (t + b) * 0.5;
-                            frame.rounded_fill(
-                                [l + 16., y - 5., l + 26., y + 5.],
-                                5.,
-                                crate::theme::badges::tag(COLORS[i]),
-                            );
-                            frame.text_layout(
-                                label,
-                                [l + 38., t, r - 6., b],
-                                theme::palette().text_primary.rgb,
-                                1.,
-                            );
-                        }
-                    }
+                    self.draw_listed_row(frame, &row, text);
                 }
-                if let Some(r) = layout.rect(SideHit::FavoritesCaption) {
-                    frame.text_layout(
-                        &text.favorites_caption,
-                        [16., r[1], r[2] - 12., r[3]],
-                        crate::theme::palette().text_secondary.rgb,
-                        1.,
-                    );
-                    for (i, row) in text.favorites.iter().enumerate() {
-                        self.draw_sidebar_row(frame, &layout, SideHit::Favorite(i), Some(row));
-                    }
+                if let (Some(rect), Some(bin)) = (layout.visible_rect(SideHit::Bin), &text.bin) {
+                    self.draw_sidebar_row(frame, SideHit::Bin, rect, 0., bin);
                 }
-                self.draw_sidebar_row(
-                    frame,
-                    &layout,
-                    SideHit::GroupToggle,
-                    text.group
-                        .as_ref()
-                        .map(|group| &group[usize::from(self.expanded)]),
-                );
-                for (i, row) in text.drives.iter().enumerate() {
-                    self.draw_sidebar_row(frame, &layout, SideHit::Drive(i), Some(row));
-                }
-                self.draw_sidebar_row(
-                    frame,
-                    &layout,
-                    SideHit::CloudToggle,
-                    Some(&text.cloud_group[usize::from(self.show.cloud_expanded)]),
-                );
-                for (i, row) in text.cloud_drives.iter().enumerate() {
-                    self.draw_sidebar_row(frame, &layout, SideHit::Cloud(i), Some(row));
-                }
-                self.draw_sidebar_row(
-                    frame,
-                    &layout,
-                    SideHit::NetworkCaption,
-                    Some(&text.network_caption),
-                );
-                for (i, row) in text.network_drives.iter().enumerate() {
-                    self.draw_sidebar_row(frame, &layout, SideHit::Network(i), Some(row));
-                }
-                self.draw_sidebar_row(frame, &layout, SideHit::Bin, text.bin.as_ref());
                 if let Some(drag) = &self.drag {
                     let rect = if drag.source.index().is_some() {
                         layout.rect(drag.source)
                     } else {
-                        drag.source.section().and_then(|s| layout.block(s))
+                        drag.source.section().and_then(|s| layout.group_rect(s))
                     };
                     if let Some(rect) = rect {
                         let palette = theme::palette();
@@ -1206,7 +1219,7 @@ impl SidebarState {
                         );
                     }
                     if let Some(target) = drag.target {
-                        let y = layout.insertion_line_y(target.line);
+                        let y = layout.insertion_line_y(target.line());
                         frame.fill(
                             [8., y - 1., self.width - 8., y + 1.],
                             theme::palette().accent,
@@ -1219,7 +1232,9 @@ impl SidebarState {
         if let Some(text) = self.full_text() {
             if layout.bottom_line > 0.0 {
                 frame.clip([0.0, 0.0, edge, layout.bottom_line]);
-                self.draw_sidebar_row(frame, &layout, SideHit::Home, text.home.as_ref());
+                if let (Some(rect), Some(home)) = (layout.rect(SideHit::Home), &text.home) {
+                    self.draw_sidebar_row(frame, SideHit::Home, rect, 0., home);
+                }
                 if let (Some(rect), Some(icon)) =
                     (layout.visible_rect(SideHit::Toggle), self.toggle_icon())
                 {
@@ -1320,28 +1335,100 @@ impl SidebarState {
         }
     }
 
+    fn draw_listed_row(&self, frame: &Frame<'_>, row: &VisibleRow, text: &FullText) {
+        let look = text.look(row.group);
+        match row.hit {
+            SideHit::FavoritesCaption => {
+                let [_, top, right, bottom] = row.rect;
+                frame.text_layout(
+                    &text.favorites_caption,
+                    [16., top, right - 12., bottom],
+                    crate::theme::palette().text_secondary.rgb,
+                    1.,
+                );
+            }
+            SideHit::ColorLabel(i) => {
+                if let Some(name) = text.labels.get(i) {
+                    self.draw_label_row(frame, i, row.rect, look, name);
+                }
+            }
+            hit => {
+                if let Some(text) = text.row(hit, &self.show) {
+                    let indent = self.row_indent(hit, look);
+                    self.draw_sidebar_row(frame, hit, row.rect, indent, text);
+                }
+            }
+        }
+    }
+
+    fn row_indent(&self, hit: SideHit, look: GroupLook) -> f32 {
+        match hit {
+            SideHit::Favorite(i) if self.favorites.tree => {
+                let depth = self.favorites.rows.get(i).map_or(0, |row| row.depth);
+                TREE_ARROW + depth as f32 * TREE_STEP
+            }
+            _ if hit.index().is_some() => look.indent,
+            _ => 0.,
+        }
+    }
+
+    fn draw_label_row(
+        &self,
+        frame: &Frame<'_>,
+        index: usize,
+        rect @ [l, t, r, b]: [f32; 4],
+        look: GroupLook,
+        name: &TextLayout,
+    ) {
+        self.draw_sidebar_background(frame, SideHit::ColorLabel(index), rect);
+        if self.label_focus == Some(index) {
+            frame.rounded_outline(rect, 8., 1., theme::palette().focus_visual);
+        }
+        // The middle of the dot and the start of the name.
+        let (dot, text) = if look.only_labels {
+            (l + 21., l + 38.)
+        } else {
+            (l + look.indent + 16., l + look.indent + 36.)
+        };
+        draw_label_dot(frame, index, [dot, (t + b) * 0.5], 10.);
+        frame.text_layout(
+            name,
+            [text, t, r - 6., b],
+            theme::palette().text_primary.rgb,
+            1.,
+        );
+    }
+
+    fn draw_tree_arrow(&self, frame: &Frame<'_>, index: usize, [left, top, _, bottom]: [f32; 4]) {
+        let (Some(row), Some(text)) = (self.favorites.rows.get(index), self.full_text()) else {
+            return;
+        };
+        let path = &row.folder.path;
+        if !self.favorites.tree || !self.favorites.chevron(path) {
+            return;
+        }
+        let expanded = usize::from(self.favorites.expanded.contains(path));
+        let x = left + row.depth as f32 * TREE_STEP + 6.;
+        frame.text_layout(
+            &text.chevrons[expanded],
+            [x, top, x + 16., bottom],
+            crate::theme::palette().text_secondary.rgb,
+            1.,
+        );
+    }
+
     fn draw_sidebar_row(
         &self,
         frame: &Frame<'_>,
-        layout: &SidebarLayout,
         item: SideHit,
-        text: Option<&RowText>,
+        rect @ [left, top, right, bottom]: [f32; 4],
+        indent: f32,
+        text: &RowText,
     ) {
-        let Some(text) = text else { return };
-        if layout.visible_rect(item).is_none() {
-            return;
-        }
-        let Some(rect @ [l, top, right, bottom]) = layout.rect(item) else {
-            return;
-        };
         self.draw_sidebar_background(frame, item, rect);
         let hc_ink = theme::palette().row_text(false, self.hover == Some(item));
         let full_text = self.full_text();
-        let mut l = l;
         if let SideHit::Favorite(i) = item {
-            let Some(row) = self.favorites.rows.get(i) else {
-                return;
-            };
             if self.favorites.focus == Some(i) {
                 frame.rounded_outline(
                     rect,
@@ -1350,23 +1437,9 @@ impl SidebarState {
                     theme::palette().focus_visual,
                 );
             }
-            if self.favorites.tree {
-                l += row.depth as f32 * 16.;
-                if let Some(full) = full_text {
-                    if self.favorites.chevron(&row.folder.path) {
-                        let expanded =
-                            usize::from(self.favorites.expanded.contains(&row.folder.path));
-                        frame.text_layout(
-                            &full.chevrons[expanded],
-                            [l + 6., top, l + 22., bottom],
-                            crate::theme::palette().text_secondary.rgb,
-                            1.,
-                        );
-                    }
-                }
-                l += 16.;
-            }
+            self.draw_tree_arrow(frame, i, rect);
         }
+        let l = left + indent;
         let x = l + 8.0;
         let icon_rect = [x, top, l + text.inset - 12.0, bottom];
         let color = if theme::palette().is_high_contrast {
@@ -1552,6 +1625,18 @@ impl SidebarState {
         }
         frame.unclip();
     }
+}
+
+fn draw_label_dot(frame: &Frame<'_>, index: usize, [x, y]: [f32; 2], diameter: f32) {
+    let Some(&color) = COLORS.get(index) else {
+        return;
+    };
+    let radius = diameter * 0.5;
+    frame.rounded_fill(
+        [x - radius, y - radius, x + radius, y + radius],
+        radius,
+        crate::theme::badges::tag(color),
+    );
 }
 
 #[cfg(test)]

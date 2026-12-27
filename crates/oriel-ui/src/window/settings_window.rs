@@ -42,6 +42,7 @@ mod pages;
 mod recommended;
 mod shortcuts_model;
 mod shortcuts_page;
+mod sidebar_page;
 mod tag_names;
 
 pub(super) const WM_SETTINGS_WINDOW: u32 = WM_APP + 90;
@@ -346,6 +347,8 @@ pub(super) struct State {
     shortcuts: Option<shortcuts_page::View>,
     force_close: bool,
     advanced: advanced_page::Model,
+    /// The sidebar page asks whether to restore the standard order.
+    sidebar_confirming: bool,
     about: about_page::Model,
     opensource: opensource_page::View,
 }
@@ -448,6 +451,7 @@ pub(super) fn run(
             engine,
             diag: diag.clone(),
             advanced: advanced_page::Model::new(shared.paths.clone()),
+            sidebar_confirming: false,
             about: Default::default(),
             opensource: Default::default(),
             store: shared.store,
@@ -689,56 +693,6 @@ fn closed() {
     hub::set_recording_shortcut(false);
 }
 
-const SIDEBAR: [(&str, &str, TextKey, TextKey); 8] = [
-    (
-        "sidebar.showHome",
-        "SidebarShowHome",
-        TextKey::Settings_SidebarHome,
-        TextKey::Settings_SidebarHomeDescription,
-    ),
-    (
-        "sidebar.showFavorites",
-        "SidebarShowFavorites",
-        TextKey::Settings_SidebarFavorites,
-        TextKey::Settings_SidebarFavoritesDescription,
-    ),
-    (
-        "sidebar.showLocalDrives",
-        "SidebarShowLocalDrives",
-        TextKey::Settings_SidebarDrives,
-        TextKey::Settings_SidebarDrivesDescription,
-    ),
-    (
-        "sidebar.showCloud",
-        "SidebarShowCloud",
-        TextKey::Settings_SidebarCloud,
-        TextKey::Settings_SidebarCloudDescription,
-    ),
-    (
-        "sidebar.showNetwork",
-        "SidebarShowNetwork",
-        TextKey::Settings_SidebarNetwork,
-        TextKey::Settings_SidebarNetworkDescription,
-    ),
-    (
-        "sidebar.showRecycleBin",
-        "SidebarShowRecycleBin",
-        TextKey::Settings_SidebarRecycleBin,
-        TextKey::Settings_SidebarRecycleBinDescription,
-    ),
-    (
-        "sidebar.showFavoritesTree",
-        "ShowFavoritesTree",
-        TextKey::Settings_SidebarFavoritesTree,
-        TextKey::Settings_SidebarFavoritesTreeDescription,
-    ),
-    (
-        "sidebar.autoReveal",
-        "SidebarAutoReveal",
-        TextKey::Settings_SidebarAutoReveal,
-        TextKey::Settings_SidebarAutoRevealDescription,
-    ),
-];
 impl State {
     pub(super) fn number(&self) -> registry::WindowNo {
         self.no
@@ -773,15 +727,10 @@ impl State {
         }
         self.settle_scroll();
         let first = self.navigation.visit(page);
+        self.forget_sidebar_prompt();
         if first {
-            let strings = language::strings();
             let mut controls = match page {
-                Page::Sidebar => SIDEBAR
-                    .iter()
-                    .map(|&(id, key, name, description)| {
-                        Control::toggle(id, strings.t(name), strings.t(description), key, false)
-                    })
-                    .collect(),
+                Page::Sidebar => sidebar_page::build(&self.settings, self.sidebar_confirming),
                 Page::Appearance => {
                     self.appearance_assets
                         .cache_previews(self.palette.generation);
@@ -923,12 +872,7 @@ impl State {
                     gallery::relocalize(&mut page.controls);
                 }
                 if i == Page::Sidebar as usize {
-                    for (c, &(_, _, name, description)) in
-                        page.controls.iter_mut().zip(SIDEBAR.iter())
-                    {
-                        c.name = strings.t(name).into();
-                        c.description = strings.t(description).into();
-                    }
+                    page.controls = sidebar_page::build(&self.settings, self.sidebar_confirming);
                 }
                 if i == Page::Appearance as usize {
                     let mut controls = appearance_page::build(
@@ -1074,6 +1018,8 @@ impl State {
             advanced_page::cards(&self.page().controls)
         } else if self.navigation.page == Page::About {
             about_page::cards(&self.page().controls)
+        } else if self.navigation.page == Page::Sidebar {
+            sidebar_page::cards(&self.page().controls)
         } else {
             pages::cards(self.navigation.page, &self.page().controls)
         };
@@ -1849,8 +1795,11 @@ impl State {
         let _ = start;
         if self.page_action(page, i) {
             #[cfg(not(feature = "release"))]
-            if self.pages[page as usize].as_ref().unwrap().controls[i].id
-                == "appearance.accent.reset"
+            // The action may have rebuilt the page with fewer controls.
+            if self.pages[page as usize]
+                .as_ref()
+                .and_then(|p| p.controls.get(i))
+                .is_some_and(|c| c.id == "appearance.accent.reset")
             {
                 record(
                     &self.diag,

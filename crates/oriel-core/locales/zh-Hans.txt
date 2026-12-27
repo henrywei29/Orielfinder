@@ -1290,3 +1290,7 @@ ArchivePasswordName	压缩包密码
 ArchivePasswordAction	解压
 ArchivePasswordChecking	正在验证…
 ArchivePasswordWrong	密码不正确，请重试
+Settings_SidebarRestore	恢复标准排列
+Settings_SidebarRestorePrompt	恢复后，现在的排列找不回来。
+Settings_SidebarRestoreConfirm	恢复
+Sidebar_MoveHome	移回原来的分类

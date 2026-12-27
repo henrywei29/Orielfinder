@@ -1289,3 +1289,7 @@ ArchivePasswordName	Hasło do archiwum
 ArchivePasswordAction	Rozpakuj
 ArchivePasswordChecking	Weryfikowanie…
 ArchivePasswordWrong	Nieprawidłowe hasło. Spróbuj ponownie.
+Settings_SidebarRestore	Przywróć kolejność standardową
+Settings_SidebarRestorePrompt	Potem nie będzie można odzyskać bieżącej kolejności.
+Settings_SidebarRestoreConfirm	Przywróć
+Sidebar_MoveHome	Przenieś z powrotem do pierwotnej grupy

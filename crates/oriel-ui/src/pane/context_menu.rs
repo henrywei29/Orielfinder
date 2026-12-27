@@ -4,7 +4,7 @@
 //! a model into an HMENU (`window::popup`); the pane runs the chosen [`Cmd`].
 //! Extract and compress actions belong to M8.
 use crate::pane::{group::GroupBy, menu::BinAction};
-use oriel_core::view_mode::ViewMode;
+use oriel_core::{sidebar_arrangement::EntryId, view_mode::ViewMode};
 use oriel_fs::{SortColumn, SortDirection, SortOrder};
 use oriel_shell::home::DriveKind;
 
@@ -60,6 +60,10 @@ pub enum Cmd {
     Format,
     DiskCleanup,
     Bin(BinAction),
+    /// Put a sidebar entry back into the group it belongs to. It names the entry,
+    /// because the sidebar can change while the menu is open.
+    MoveHome(EntryId),
+    RestoreSidebarOrder,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Check {
@@ -722,6 +726,28 @@ pub fn favorite_menu(labels: &dyn Labels, pinned: bool, child: bool) -> Vec<Node
         ]);
     }
     rows
+}
+
+/// Appends "move back" for a misplaced sidebar entry and "restore standard
+/// order" when any sidebar order was changed, sharing one separator.
+pub fn append_sidebar_order(
+    nodes: &mut Vec<Node>,
+    labels: &dyn Labels,
+    moved_entry: Option<EntryId>,
+    restore_order: bool,
+) {
+    if moved_entry.is_none() && !restore_order {
+        return;
+    }
+    if !nodes.is_empty() {
+        nodes.push(Node::Separator);
+    }
+    if let Some(entry) = moved_entry {
+        nodes.push(item(labels, Cmd::MoveHome(entry), None, Some(glyph::UNDO)));
+    }
+    if restore_order {
+        nodes.push(item(labels, Cmd::RestoreSidebarOrder, None, None));
+    }
 }
 
 /// 04 §回收站 右键菜单: items (`selected` > 0) or the blank area. No access keys.

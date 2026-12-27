@@ -298,20 +298,17 @@ fn sidebar_order_drag_sync_cancel_and_restart() {
         && e["owns_pointer"] == "false"
         && e["timer_stopped"] == "true"
         && e["clicked"] == "false"));
-    assert!(!events.iter().any(|e| e["event"] == "settings_changed"
-        && e["keys"]
-            .as_str()
-            .is_some_and(|s| s.contains("SidebarLabelOrderJson"))));
     let settings: Value =
         json::from_slice(&fs::read(root.join("OrielFolderDev/settings.json")).unwrap()).unwrap();
-    assert_eq!(
-        settings["SidebarLabelOrderJson"].as_str().unwrap_or("[]"),
-        "[]"
-    );
-    assert!(settings["SidebarSectionOrderJson"]
-        .as_str()
-        .unwrap()
-        .starts_with(r#"["labels","favorites""#));
+    let layout: Value = json::from_str(settings["SidebarLayoutJson"].as_str().unwrap()).unwrap();
+    assert_eq!(layout[0]["section"], "labels");
+    assert_eq!(layout[1]["section"], "favorites");
+    // The two cancelled drags saved nothing about the labels.
+    assert_eq!(layout[0]["entries"].as_array().unwrap().len(), 0);
+    // Version 2.0.4 finds its own order untouched.
+    for key in ["SidebarLabelOrderJson", "SidebarSectionOrderJson"] {
+        assert_eq!(settings[key].as_str().unwrap_or("[]"), "[]", "{key}");
+    }
     let restarted = finish(
         launch(
             "restart.jsonl",

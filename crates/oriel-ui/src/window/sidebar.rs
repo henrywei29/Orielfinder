@@ -1,7 +1,11 @@
 //! Window-owned sidebar. Pointer capture and hosted EDIT updates run outside APP.
 use super::*;
 use crate::{
-    pane::{menus::Popup, special::Location},
+    pane::{
+        context_menu::append_sidebar_order,
+        menus::{Origin, Popup},
+        special::Location,
+    },
     sidebar::{
         clamp_width, keep_scroll, Debounce, DriveMask, Section, ShellColumns, Show, SideHit,
         SidebarLayout, DEBOUNCE_MS,
@@ -13,7 +17,9 @@ use oriel_shell::{
 };
 use std::time::Instant;
 
+use oriel_core::sidebar_arrangement::Arrangement;
 use oriel_core::tags::{label_uri, COLORS, DOT_COLORS};
+mod arrangement;
 mod collapse;
 mod favorite_rows;
 mod paint;
@@ -52,7 +58,6 @@ struct SplitterDrag {
 #[derive(Clone, Copy, PartialEq)]
 struct AccessibilityKey {
     show: Show,
-    expanded: bool,
     dots: bool,
     scroll: f32,
     width: f32,
@@ -69,14 +74,15 @@ pub(super) struct SidebarState {
     reveal: reveal::Reveal,
     pub(super) visible: bool,
     favorites: favorite_rows::Favorites,
-    expanded: bool,
     label_focus: Option<usize>,
     dots_enabled: bool,
     show: Show,
+    arrangement: Arrangement,
     scroll: f32,
     rail_scroll: f32,
     /// Row of the current folder, shown in the rail.
     current: Option<SideHit>,
+    // In their natural order. `groups` decides where each one is listed.
     drives: Vec<DriveInfo>,
     cloud_drives: Vec<DriveInfo>,
     network_drives: Vec<DriveInfo>,
@@ -148,25 +154,23 @@ impl SidebarState {
             reveal: reveal::Reveal::new(settings),
             visible: true,
             favorites: Default::default(),
-            expanded: flag("SidebarLocalExpanded"),
             label_focus: None,
             dots_enabled: false,
             show: Show {
-                sections: reorder::sections(settings),
-                labels: reorder::labels(settings),
-                dots: true,
-                color_labels: true,
-                labels_expanded: settings.color_labels_expanded(),
-                favorites: settings.sidebar_show_favorites().then_some(0),
                 home: flag("SidebarShowHome"),
-                drives: flag("SidebarShowLocalDrives"),
-                cloud: None,
-                // M8.8 setting: remembered cloud group expansion, default true.
-                cloud_expanded: flag("SidebarCloudExpanded"),
-                network: None,
-                network_expanded: flag("SidebarNetworkExpanded"),
+                dots: true,
                 bin: flag("SidebarShowRecycleBin"),
+                favorites: settings.sidebar_show_favorites(),
+                color_labels: true,
+                drives: flag("SidebarShowLocalDrives"),
+                cloud: flag("SidebarShowCloud"),
+                network: flag("SidebarShowNetwork"),
+                labels_expanded: settings.color_labels_expanded(),
+                drives_expanded: flag("SidebarLocalExpanded"),
+                cloud_expanded: flag("SidebarCloudExpanded"),
+                network_expanded: flag("SidebarNetworkExpanded"),
             },
+            arrangement: Arrangement::from_settings(settings),
             scroll: 0.0,
             rail_scroll: 0.0,
             current: None,
@@ -227,9 +231,6 @@ impl SidebarState {
         if !self.collapsed() {
             return self.full_layout(height);
         }
-        // Nested folders look the same as their parents without a caption.
-        let rows = self.favorites.rows.iter().enumerate();
-        let favorites: Vec<_> = rows.filter(|r| r.1.depth == 0).map(|r| r.0).collect();
         let width = if self.icons_only() {
             crate::sidebar::RAIL
         } else {
@@ -240,8 +241,7 @@ impl SidebarState {
             height,
             self.rail_scroll,
             self.show,
-            &favorites,
-            self.drives.len(),
+            &self.groups(),
             Self::row_scale(),
         )
     }
@@ -253,9 +253,8 @@ impl SidebarState {
             self.width,
             height,
             self.scroll,
-            self.expanded,
             self.show,
-            self.drives.len(),
+            &self.groups(),
             Self::row_scale(),
         )
     }
@@ -335,30 +334,22 @@ impl App {
         if !collapsed {
             out.push(tags);
         }
-        let mut hits = vec![
+        let fixed = [
             SideHit::Toggle,
             SideHit::Home,
-            SideHit::ColorLabelsToggle,
-            SideHit::FavoritesCaption,
-            SideHit::GroupToggle,
-            SideHit::CloudToggle,
-            SideHit::NetworkCaption,
             SideHit::Bin,
             SideHit::Help,
             SideHit::Log,
             SideHit::Workspace,
             SideHit::Settings,
         ];
-        hits.extend((0..DOT_COLORS.len()).map(SideHit::TagDot));
-        hits.extend((0..COLORS.len()).map(SideHit::ColorLabel));
-        hits.extend((0..self.sidebar.favorites.rows.len()).map(SideHit::Favorite));
-        hits.extend((0..self.sidebar.drives.len()).map(SideHit::Drive));
-        hits.extend((0..self.sidebar.cloud_drives.len()).map(SideHit::Cloud));
-        hits.extend((0..self.sidebar.network_drives.len()).map(SideHit::Network));
-        for hit in hits {
-            let Some(rect) = l.visible_rect(hit) else {
-                continue;
-            };
+        let dots = (0..DOT_COLORS.len()).map(SideHit::TagDot);
+        let buttons = fixed.into_iter().chain(dots);
+        let buttons = buttons.filter_map(|hit| Some((hit, None, l.visible_rect(hit)?)));
+        let rows = l
+            .visible_rows()
+            .filter_map(|row| Some((row.hit, Some(row.group), l.clip_to_viewport(row.rect)?)));
+        for (hit, group, rect) in buttons.chain(rows) {
             let (code, name, help, path, expanded, selected) = match hit {
                 SideHit::Toggle => (
                     50,
@@ -385,7 +376,7 @@ impl App {
                     self.win.active().location == Location::RecycleBin,
                 ),
                 SideHit::FavoritesCaption => (
-                    3,
+                    caption_code(Section::Favorites),
                     s.t(Key::Favorites).into(),
                     String::new(),
                     None,
@@ -393,15 +384,15 @@ impl App {
                     false,
                 ),
                 SideHit::GroupToggle => (
-                    4,
+                    caption_code(Section::Drives),
                     s.sidebar_local_disks().into(),
                     String::new(),
                     None,
-                    Some(self.sidebar.expanded),
+                    Some(self.sidebar.show.drives_expanded),
                     false,
                 ),
                 SideHit::CloudToggle => (
-                    5,
+                    caption_code(Section::Cloud),
                     s.home_sections()[1].into(),
                     String::new(),
                     None,
@@ -409,7 +400,7 @@ impl App {
                     false,
                 ),
                 SideHit::NetworkCaption => (
-                    6,
+                    caption_code(Section::Network),
                     s.t(Key::NetworkLocations).into(),
                     String::new(),
                     None,
@@ -417,7 +408,7 @@ impl App {
                     false,
                 ),
                 SideHit::ColorLabelsToggle => (
-                    7,
+                    caption_code(Section::Labels),
                     s.color_labels().into(),
                     String::new(),
                     None,
@@ -492,7 +483,7 @@ impl App {
                     String::new(),
                     None,
                     None,
-                    false,
+                    self.win.active().category() == Some(COLORS[i]),
                 ),
                 SideHit::TagDot(i) => (
                     40 + i as u32,
@@ -518,30 +509,14 @@ impl App {
             .parent(Surface::Sidebar, 0, 0);
             e = e.parent(
                 Surface::Sidebar,
-                match hit {
-                    _ if collapsed => 0,
-                    SideHit::Favorite(_) => 3,
-                    SideHit::Drive(_) => 4,
-                    SideHit::Cloud(_) => 5,
-                    SideHit::Network(_) => 6,
-                    SideHit::ColorLabel(_) => 7,
-                    _ => 0,
-                },
+                group
+                    .filter(|_| !collapsed && hit.index().is_some())
+                    .map_or(0, caption_code),
                 0,
             );
             if matches!(hit, SideHit::TagDot(_)) {
                 e = e.parent(Surface::Sidebar, 0, 2);
-            } else if !unified_button(hit)
-                && (collapsed
-                    || !matches!(
-                        hit,
-                        SideHit::Favorite(_)
-                            | SideHit::Drive(_)
-                            | SideHit::Cloud(_)
-                            | SideHit::Network(_)
-                            | SideHit::ColorLabel(_)
-                    ))
-            {
+            } else if !unified_button(hit) && (collapsed || hit.index().is_none()) {
                 e = e.parent(Surface::Sidebar, 0, 1);
             }
             if let SideHit::Favorite(i) = hit {
@@ -594,7 +569,7 @@ impl App {
     pub(super) fn activate_sidebar_element(&mut self, hit: SideHit, expand: Option<bool>) {
         let current = match hit {
             SideHit::Toggle => Some(self.sidebar.pinned()),
-            SideHit::GroupToggle => Some(self.sidebar.expanded),
+            SideHit::GroupToggle => Some(self.sidebar.show.drives_expanded),
             SideHit::CloudToggle => Some(self.sidebar.show.cloud_expanded),
             SideHit::NetworkCaption => Some(self.sidebar.show.network_expanded),
             SideHit::ColorLabelsToggle => Some(self.sidebar.show.labels_expanded),
@@ -625,11 +600,7 @@ impl App {
     pub(super) fn apply_sidebar_preferences(&mut self) {
         let before = self.sidebar.source_snapshot();
         self.apply_sidebar_order();
-        self.sidebar.expanded = self
-            .settings
-            .get_bool("SidebarLocalExpanded")
-            .unwrap_or(true);
-        if !self.settings.color_labels_expanded() {
+        if !self.settings.color_labels_expanded() && !self.sidebar.collapsed() {
             self.sidebar.label_focus = None;
         }
         self.poll_favorites();
@@ -849,27 +820,25 @@ impl App {
     pub(super) fn refresh_sidebar_shortcut(&mut self) {
         let flag = |key| self.settings.bool_value(key).unwrap_or(true);
         let before = self.sidebar.source_snapshot();
-        let old = self.sidebar.show;
+        let file_tools = self.tool.is_none() && !self.win.active().log_page.open;
         self.sidebar.show = Show {
-            sections: old.sections,
-            labels: old.labels,
-            dots: self.tool.is_none() && !self.win.active().log_page.open,
-            color_labels: self.tool.is_none() && !self.win.active().log_page.open,
-            labels_expanded: self.settings.color_labels_expanded(),
-            favorites: self.sidebar.show.favorites,
             home: flag("SidebarShowHome"),
-            drives: flag("SidebarShowLocalDrives"),
-            cloud: (flag("SidebarShowCloud") && !self.sidebar.cloud_drives.is_empty())
-                .then_some(self.sidebar.cloud_drives.len()),
-            cloud_expanded: flag("SidebarCloudExpanded"),
-            network: (flag("SidebarShowNetwork") && !self.sidebar.network_drives.is_empty())
-                .then_some(self.sidebar.network_drives.len()),
-            network_expanded: flag("SidebarNetworkExpanded"),
+            dots: file_tools,
             bin: flag("SidebarShowRecycleBin"),
+            favorites: self.sidebar.show.favorites,
+            color_labels: file_tools,
+            drives: flag("SidebarShowLocalDrives"),
+            cloud: flag("SidebarShowCloud"),
+            network: flag("SidebarShowNetwork"),
+            labels_expanded: self.settings.color_labels_expanded(),
+            drives_expanded: flag("SidebarLocalExpanded"),
+            cloud_expanded: flag("SidebarCloudExpanded"),
+            network_expanded: flag("SidebarNetworkExpanded"),
         };
         self.check_sidebar_source(before);
         self.sidebar.text = None;
         self.keep_sidebar_scroll();
+        self.refresh_sidebar_focusable();
         changed(self, true);
     }
 
@@ -951,6 +920,7 @@ impl App {
                 self.tag_preference("ColorLabelsExpanded", expanded);
                 self.sidebar.label_focus = None;
                 self.keep_sidebar_scroll();
+                self.refresh_sidebar_focusable();
                 changed(self, true);
                 return false;
             }
@@ -1000,14 +970,11 @@ impl App {
             }
             SideHit::GroupToggle => {
                 let before = self.sidebar.source_snapshot();
-                self.sidebar.expanded = !self.sidebar.expanded;
+                self.sidebar.show.drives_expanded = !self.sidebar.show.drives_expanded;
                 self.check_sidebar_source(before);
-                self.keep_sidebar_scroll();
                 self.settings
-                    .set_bool("SidebarLocalExpanded", self.sidebar.expanded);
-                self.save_sidebar_settings();
-                self.clear_sidebar_hover();
-                changed(self, true);
+                    .set_bool("SidebarLocalExpanded", self.sidebar.show.drives_expanded);
+                self.sidebar_group_toggled();
                 "toggle".into()
             }
             SideHit::CloudToggle => {
@@ -1016,11 +983,7 @@ impl App {
                 self.check_sidebar_source(before);
                 self.settings
                     .set_bool("SidebarCloudExpanded", self.sidebar.show.cloud_expanded);
-                self.save_sidebar_settings();
-                self.sidebar.text = None;
-                self.keep_sidebar_scroll();
-                self.clear_sidebar_hover();
-                changed(self, true);
+                self.sidebar_group_toggled();
                 "cloud_toggle".into()
             }
             SideHit::NetworkCaption => {
@@ -1057,6 +1020,30 @@ impl App {
     }
 
     fn sidebar_popup(&mut self, hit: Option<SideHit>, at: [i32; 2]) -> Option<Popup> {
+        let popup = self.sidebar_entry_popup(hit, at);
+        let moved_entry = hit.and_then(|hit| self.sidebar.moved_entry(hit));
+        let restore_order = arrangement::offers_restore_order(hit, &self.settings);
+        if moved_entry.is_none() && !restore_order {
+            return popup;
+        }
+        let strings = self.win.active().model.strings;
+        // Color labels and section captions have no menu of their own.
+        let mut popup = popup.unwrap_or_else(|| Popup {
+            nodes: Vec::new(),
+            point: at,
+            origin: Origin::Drive {
+                path: Default::default(),
+                letter: '\0',
+            },
+            kind: "label",
+            keyboard: false,
+            lang: strings.lang(),
+            icons: Vec::new(),
+        });
+        append_sidebar_order(&mut popup.nodes, strings, moved_entry, restore_order);
+        Some(popup)
+    }
+    fn sidebar_entry_popup(&mut self, hit: Option<SideHit>, at: [i32; 2]) -> Option<Popup> {
         if hit.is_none() {
             return self.remote_popup(None, at);
         }
@@ -1095,9 +1082,8 @@ impl App {
             })
             .collect();
         let rows = self.merged_network_rows(mapped, &rows);
-        let (mut drives, changed_network) =
+        let (drives, changed_network) =
             self.set_network_rows(rows, self.sidebar.network_roots.clone());
-        reorder::order_drives(&self.settings, Section::Network, &mut drives);
         if changed_network || drives != self.sidebar.network_drives {
             let before = self.sidebar.source_snapshot();
             self.sidebar.network_drives = drives;
@@ -1115,14 +1101,17 @@ impl App {
         self.check_sidebar_source(before);
         self.settings
             .set_bool("SidebarNetworkExpanded", self.sidebar.show.network_expanded);
+        self.sidebar_group_toggled();
+    }
+    fn sidebar_group_toggled(&mut self) {
         self.save_sidebar_settings();
         self.sidebar.text = None;
         self.keep_sidebar_scroll();
+        self.refresh_sidebar_focusable();
         self.clear_sidebar_hover();
         changed(self, true);
     }
-    pub(in crate::window) fn sidebar_cloud_changed(&mut self, mut drives: Vec<DriveInfo>) {
-        reorder::order_drives(&self.settings, Section::Cloud, &mut drives);
+    pub(in crate::window) fn sidebar_cloud_changed(&mut self, drives: Vec<DriveInfo>) {
         if self.sidebar.cloud_drives != drives {
             let before = self.sidebar.source_snapshot();
             self.sidebar.cloud_drives = drives;
@@ -1130,6 +1119,17 @@ impl App {
             self.clear_sidebar_hover();
             self.refresh_sidebar_shortcut();
         }
+    }
+}
+
+/// Identifies the caption of a group to assistive technology.
+fn caption_code(section: Section) -> u32 {
+    match section {
+        Section::Favorites => 3,
+        Section::Drives => 4,
+        Section::Cloud => 5,
+        Section::Network => 6,
+        Section::Labels => 7,
     }
 }
 
@@ -1514,16 +1514,15 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                 if a.ui.input.focused != Some(a.ui.sidebar) {
                     return false;
                 }
-                let total = a.sidebar.keyboard_rows().count();
-                if !a.sidebar.shown() || a.strip_blocked() || total == 0 {
+                if !a.sidebar.shown() || a.strip_blocked() {
                     return false;
                 }
-                let index = a
-                    .sidebar
-                    .keyboard_rows()
-                    .position(|h| Some(h) == a.sidebar.focused_row())
+                let rows = a.sidebar.keyboard_rows();
+                let index = rows
+                    .iter()
+                    .position(|&h| Some(h) == a.sidebar.focused_row())
                     .unwrap_or(0);
-                let Some(current) = a.sidebar.keyboard_rows().nth(index) else {
+                let Some(&current) = rows.get(index) else {
                     return false;
                 };
                 a.ui.input.keyboard_cues = true;
@@ -1552,9 +1551,9 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                         let next = if wp.0 == 38 {
                             index.saturating_sub(1)
                         } else {
-                            (index + 1).min(total - 1)
+                            (index + 1).min(rows.len() - 1)
                         };
-                        let next = a.sidebar.keyboard_rows().nth(next);
+                        let next = rows.get(next).copied();
                         a.sidebar.focus_row(next);
                         let layout = a.sidebar_layout();
                         if let Some(r) = next.and_then(|h| layout.rect(h)) {
@@ -1722,6 +1721,9 @@ fn set_sidebar_selection_pattern(
     )
     .then_some(selected);
 }
+
+#[cfg(test)]
+mod fixtures;
 
 #[cfg(test)]
 mod accessibility_tests {

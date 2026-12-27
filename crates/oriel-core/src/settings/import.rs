@@ -6,6 +6,7 @@ use super::*;
 use crate::{
     config_backup::write_bytes_atomic,
     named_workspaces::{NamedWorkspace, NamedWorkspaceStore},
+    sidebar_arrangement,
 };
 use std::sync::atomic::Ordering;
 
@@ -74,6 +75,9 @@ impl SettingsStore {
                     ));
                 }
                 next.write_preference(spec, value.clone())?;
+            }
+            if sidebar_arrangement::replaced_by_old_backup(&seen) {
+                sidebar_arrangement::forget_layout(&mut next);
             }
             let keys = changes::changed_keys(&shared, &next);
             next.values

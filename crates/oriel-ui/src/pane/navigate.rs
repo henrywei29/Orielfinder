@@ -3,6 +3,16 @@ use super::*;
 use crate::pane::navigation::{address_input, HistoryStep, NavigationKind};
 use oriel_fs::{FolderListing, LoadOptions};
 use std::path::PathBuf;
+impl PaneState {
+    pub(crate) fn category(&self) -> Option<oriel_core::tags::FolderTagColor> {
+        if self.location != special::Location::Folder || self.log_page.open || self.search.active()
+        {
+            return None;
+        }
+        oriel_core::tags::parse_label_uri(self.navigation.current.to_str()?)
+    }
+}
+
 pub(crate) const WM_PATH_DISPLAY: u32 = WM_APP + 10;
 
 fn note_recent_visit(
@@ -104,13 +114,7 @@ impl Pane<'_> {
         true
     }
     pub(crate) fn category(&self) -> Option<oriel_core::tags::FolderTagColor> {
-        if self.s.location != special::Location::Folder
-            || self.s.log_page.open
-            || self.s.search.active()
-        {
-            return None;
-        }
-        oriel_core::tags::parse_label_uri(self.s.navigation.current.to_str()?)
+        self.s.category()
     }
     pub(crate) fn refresh_category(&mut self, ctx: &mut PaneContext<'_>) {
         if let Some(c) = self

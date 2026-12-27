@@ -919,18 +919,24 @@ fn release_import_ignores_dev_failure_environment() {
 
 #[test]
 fn sidebar_order_settings_file_and_backup_round_trip() {
-    let keys = [
-        ("SidebarSectionOrderJson", "network"),
-        ("SidebarLabelOrderJson", "Green"),
-        ("SidebarDriveOrderJson", r"D:\"),
-        ("SidebarCloudOrderJson", r"D:\Example"),
-        ("SidebarNetworkOrderJson", "connection:123"),
-    ];
+    let layout = json!([
+        { "section": "favorites", "entries": [r"drives:C:\", "network:connection:123"] },
+        { "section": "labels", "entries": [] }
+    ]);
+    let orders = [
+        ("SidebarSectionOrderJson", json!(["network"])),
+        ("SidebarLabelOrderJson", json!(["Green"])),
+        ("SidebarDriveOrderJson", json!([r"D:\"])),
+        ("SidebarCloudOrderJson", json!([r"D:\Example"])),
+        ("SidebarNetworkOrderJson", json!(["connection:123"])),
+        ("SidebarLayoutJson", layout),
+    ]
+    .map(|(key, value)| (key, value.to_string()));
     let mut settings = Settings::default();
     let defaults = backup::export_document(&settings, &[]);
-    for (key, item) in keys {
+    for (key, order) in &orders {
         assert_eq!(defaults["preferences"][key], "[]", "{key}");
-        settings.set_string(key, &json!([item]).to_string());
+        settings.set_string(key, order);
     }
     let doc = backup::export_document(&settings, &[]);
     let import = plan(&doc).unwrap();
@@ -950,20 +956,25 @@ fn sidebar_order_settings_file_and_backup_round_trip() {
         .unwrap();
     store.close().unwrap();
     let (mut restored, _) = Settings::load(&path).unwrap();
-    for (key, item) in keys {
-        let expected = json!([item]).to_string();
-        assert_eq!(doc["preferences"][key], expected);
-        assert_eq!(restored.string_value(key), Some(expected.as_str()));
+    for (key, order) in &orders {
+        assert_eq!(doc["preferences"][key], *order);
+        assert_eq!(restored.string_value(key), Some(order.as_str()));
         restored.set_string(key, "[3]");
     }
-    restored.set_string(
-        "SidebarNetworkOrderJson",
-        r#"["sftp://example@host:22/path"]"#,
-    );
-    let normalized = backup::export_document(&restored, &[]);
-    for (key, _) in keys {
-        assert_eq!(normalized["preferences"][key], "[]");
-    }
+    let assert_nothing_exported = |settings: &Settings| {
+        let doc = backup::export_document(settings, &[]);
+        for (key, _) in &orders {
+            assert_eq!(doc["preferences"][key], "[]", "{key}");
+        }
+    };
+    assert_nothing_exported(&restored);
+    // An address with a user name must not leave this computer.
+    let address = "sftp://example@host:22/path";
+    restored.set_string("SidebarNetworkOrderJson", &json!([address]).to_string());
+    let entry = format!("network:{address}");
+    let layout = json!([{ "section": "favorites", "entries": [entry] }]);
+    restored.set_string("SidebarLayoutJson", &layout.to_string());
+    assert_nothing_exported(&restored);
 
     // The same publication path as a sidebar drop, followed by a backup restore.
     let store = SettingsStore::new(&Settings::default(), root.join("windows.json"));
@@ -971,22 +982,48 @@ fn sidebar_order_settings_file_and_backup_round_trip() {
     store.on_change(move |change| tx.send(change).unwrap());
     let mut first = store.snapshot();
     let mut second = store.snapshot();
-    for (key, _) in keys {
-        first.set_string(key, doc["preferences"][key].as_str().unwrap());
+    for (key, order) in &orders {
+        first.set_string(key, order);
     }
     store.publish_merged(&mut first, &[]).unwrap();
     store.apply_change(&mut second, &rx.try_recv().unwrap());
-    for (key, _) in keys {
-        assert_eq!(second.get(key).unwrap(), doc["preferences"][key]);
+    for (key, order) in &orders {
+        assert_eq!(second.get(key).unwrap(), order.as_str());
     }
     let reset = plan(&defaults).unwrap();
     store.import_batch(&reset.prefs, &reset.workspaces).unwrap();
     let change = rx.try_recv().unwrap();
     for window in [&mut first, &mut second] {
         store.apply_change(window, &change);
-        for (key, _) in keys {
+        for (key, _) in &orders {
             assert_eq!(window.get(key).unwrap(), "[]");
         }
     }
+    store.close().unwrap();
+}
+
+#[test]
+fn sidebar_order_of_an_old_backup_replaces_the_layout_saved_here() {
+    let layout = r#"[{"entries":["drives:C:\\"],"section":"favorites"}]"#;
+    let sections = r#"["network"]"#;
+    let mut settings = Settings::default();
+    settings.set_string("SidebarLayoutJson", layout);
+    let root = oriel_core::test_root::TestDir::new("sidebar-order", "old-backup");
+    let store = SettingsStore::new(&settings, root.path().join("settings.json"));
+    let import = |keys: &[(&str, &str)]| {
+        let prefs: Vec<_> = keys.iter().map(|&(k, v)| (k.into(), v.into())).collect();
+        store.import_batch(&prefs, &[]).unwrap();
+        let saved = store.snapshot();
+        saved.string_value("SidebarLayoutJson").unwrap().to_owned()
+    };
+    // A backup without any order leaves the layout alone.
+    assert_eq!(import(&[("Theme", "dark")]), layout);
+    assert_eq!(import(&[("SidebarSectionOrderJson", sections)]), "[]");
+    // A new backup carries both, and its own layout counts.
+    let both = [
+        ("SidebarSectionOrderJson", sections),
+        ("SidebarLayoutJson", layout),
+    ];
+    assert_eq!(import(&both), layout);
     store.close().unwrap();
 }

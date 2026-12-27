@@ -248,6 +248,9 @@ fn paths(value: &Value) -> bool {
         })
     })
 }
+fn sidebar_layout(value: &Value) -> bool {
+    parsed(value).is_some_and(|v| crate::sidebar_arrangement::is_valid(&v))
+}
 fn roots(value: &Value) -> bool {
     value.is_null() || paths(value)
 }
@@ -628,6 +631,7 @@ pub static SETTINGS: &[SettingSpec] = &[
     b!("SidebarCloudExpanded", true, Instant, false),
     b!("SidebarNetworkExpanded", true, Instant, false),
     j!("FavoritesOrderJson", "[]", paths, Instant, true),
+    j!("SidebarLayoutJson", "[]", sidebar_layout, Instant, true),
     j!("SidebarSectionOrderJson", "[]", paths, Instant, true),
     j!("SidebarLabelOrderJson", "[]", paths, Instant, true),
     j!("SidebarDriveOrderJson", "[]", paths, Instant, true),

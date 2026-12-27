@@ -84,7 +84,8 @@ pub(super) type Children = (u64, PathBuf, Vec<QuickFolder>);
 
 impl SidebarState {
     pub(super) fn tab_focusable(&self) -> bool {
-        self.show.favorites.is_some_and(|n| n > 0)
+        let rows = self.keyboard_rows();
+        rows.iter().any(|hit| matches!(hit, SideHit::Favorite(_)))
     }
 }
 
@@ -123,7 +124,7 @@ impl App {
             f.focus = None;
             f.rebuild();
         }
-        self.sidebar.show.favorites = s.sidebar_show_favorites().then_some(f.rows.len());
+        self.sidebar.show.favorites = s.sidebar_show_favorites();
         self.check_sidebar_source(before);
         if changed_rows {
             self.clear_sidebar_hover();
@@ -133,17 +134,18 @@ impl App {
             self.with_pane(|p, ctx| p.toast(ctx, msg, crate::pane::toast::ToastKind::Error, None));
         }
     }
-    fn refresh_favorite_rows(&mut self) {
-        let f = &self.sidebar.favorites;
-        if self.sidebar.show.favorites.is_some() {
-            self.sidebar.show.favorites = Some(f.rows.len());
-        }
-        if !f.custom || self.sidebar.show.favorites.is_some() {
-            favorites::icons(f.custom, f.rows.iter().map(|r| r.folder.path.clone()));
-        }
+    /// Call after rows appear or disappear, also by collapsing a group.
+    pub(super) fn refresh_sidebar_focusable(&mut self) {
         if let Some(side) = self.ui.tree.get_mut(self.ui.sidebar) {
             side.focusable = self.sidebar.tab_focusable();
         }
+    }
+    fn refresh_favorite_rows(&mut self) {
+        let f = &self.sidebar.favorites;
+        if !f.custom || self.sidebar.show.favorites {
+            favorites::icons(f.custom, f.rows.iter().map(|r| r.folder.path.clone()));
+        }
+        self.refresh_sidebar_focusable();
         self.sidebar.text = None;
         self.keep_sidebar_scroll();
         changed(self, true);

@@ -173,18 +173,11 @@ impl App {
                     .cloned()
                     .collect();
                 drives.retain(|d| d.kind != oriel_shell::home::DriveKind::Network);
-                reorder::order_drives(&self.settings, Section::Drives, &mut drives);
                 if self.sidebar.drives != drives || self.sidebar.network_roots != network {
                     let before = self.sidebar.source_snapshot();
                     self.sidebar.drives = drives;
                     self.sidebar.network_roots = network;
                     self.refresh_remote_sidebar();
-                    self.sidebar.show.network = (self
-                        .settings
-                        .bool_value("SidebarShowNetwork")
-                        .unwrap_or(true)
-                        && !self.sidebar.network_drives.is_empty())
-                    .then_some(self.sidebar.network_drives.len());
                     self.check_sidebar_source(before);
                     self.sidebar.text = None;
                     self.keep_sidebar_scroll();

@@ -68,6 +68,8 @@ impl Labels for Strings {
             Cmd::Format => self.t(Key::Ui_menu_cmd_16),
             Cmd::DiskCleanup => self.t(Key::DiskCleanup),
             Cmd::Bin(action) => self.bin_menu()[action.index()],
+            Cmd::MoveHome(_) => self.t(Key::Sidebar_MoveHome),
+            Cmd::RestoreSidebarOrder => self.t(Key::Settings_SidebarRestore),
         };
         text.to_string()
     }

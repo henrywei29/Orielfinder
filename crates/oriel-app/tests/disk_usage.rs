@@ -3,6 +3,8 @@
 #[allow(dead_code)] // Shared helpers; this target uses a few of them.
 #[path = "../../oriel-ui/src/window/uia/client_test.rs"]
 mod client;
+#[path = "support/dialog.rs"]
+mod dialog;
 #[path = "support/m99.rs"]
 mod support;
 
@@ -14,17 +16,14 @@ use std::{
     time::{Duration, Instant},
 };
 use support::{count, number, Fixture, Run};
-use windows::{
-    core::w,
-    Win32::{
-        Foundation::{BOOL, HWND, LPARAM, WPARAM},
-        UI::{
-            HiDpi::{
-                GetDpiForWindow, SetProcessDpiAwarenessContext,
-                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-            },
-            WindowsAndMessaging::*,
+use windows::Win32::{
+    Foundation::{LPARAM, WPARAM},
+    UI::{
+        HiDpi::{
+            GetDpiForWindow, SetProcessDpiAwarenessContext,
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         },
+        WindowsAndMessaging::*,
     },
 };
 
@@ -82,45 +81,6 @@ fn click(run: &Run, tile: &str) {
         PostMessageW(hwnd, WM_LBUTTONUP, WPARAM(0), at).unwrap();
     }
 }
-/// Presses the first button of this child's own delete confirmation.
-fn confirm(run: &Run) {
-    unsafe extern "system" fn dialog(hwnd: HWND, out: LPARAM) -> BOOL {
-        let mut class = [0u16; 16];
-        // SAFETY: EnumWindows passes live windows; `out` is the caller's (pid, found) pair.
-        unsafe {
-            let found = &mut *(out.0 as *mut (u32, Option<HWND>));
-            let mut pid = 0;
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            let n = GetClassNameW(hwnd, &mut class) as usize;
-            if pid == found.0
-                && IsWindowVisible(hwnd).as_bool()
-                && class[..n] == *w!("#32770").as_wide()
-            {
-                found.1 = Some(hwnd);
-            }
-        }
-        true.into()
-    }
-    const TDM_CLICK_BUTTON: u32 = WM_USER + 102;
-    let start = Instant::now();
-    let mut pressed = false;
-    loop {
-        let mut found = (run.child.id(), None::<HWND>);
-        // SAFETY: `found` outlives the synchronous enumeration.
-        unsafe {
-            let _ = EnumWindows(Some(dialog), LPARAM(&mut found as *mut _ as isize));
-            if let Some(hwnd) = found.1 {
-                PostMessageW(hwnd, TDM_CLICK_BUTTON, WPARAM(PRIMARY), LPARAM(0)).unwrap();
-                pressed = true;
-            } else if pressed {
-                return;
-            }
-        }
-        assert!(start.elapsed() < Duration::from_secs(10), "no confirmation");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-const PRIMARY: usize = 100;
 
 fn sample(f: &Fixture) -> std::path::PathBuf {
     let root = f.root.join("sample");
@@ -240,7 +200,7 @@ fn disk_page_navigates_deletes_and_restores() {
     // The normal permanent delete, with its confirmation, leaves the totals.
     run.hook("key:Home");
     run.hook("key:Shift+Delete");
-    confirm(&run);
+    dialog::confirm(&run, dialog::PRIMARY);
     let v = view(&mut run, |v| number(v, "size") < 4_500_700.);
     assert_eq!((number(&v, "size"), number(&v, "files")), (500_700., 2.));
     assert_eq!(v["top"], "small");

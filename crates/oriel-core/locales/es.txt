@@ -1289,3 +1289,7 @@ ArchivePasswordName	Contraseña del archivo comprimido
 ArchivePasswordAction	Extraer
 ArchivePasswordChecking	Verificando…
 ArchivePasswordWrong	Contraseña incorrecta. Vuelve a intentarlo.
+Settings_SidebarRestore	Restaurar el orden estándar
+Settings_SidebarRestorePrompt	Después no podrás recuperar el orden actual.
+Settings_SidebarRestoreConfirm	Restaurar
+Sidebar_MoveHome	Devolver a su grupo original

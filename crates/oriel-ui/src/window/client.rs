@@ -308,6 +308,7 @@ pub(super) fn show_menu(hwnd: HWND, popup: crate::pane::menus::Popup, started: s
         keyboard,
         ..
     } = popup;
+    let mut restore_prompt = None;
     with_app(|a| {
         if let Some(shown) = shown {
             record(
@@ -322,7 +323,14 @@ pub(super) fn show_menu(hwnd: HWND, popup: crate::pane::menus::Popup, started: s
                 ],
             );
         }
-        if a.network_menu(&origin, cmd.as_ref()) || a.remote_menu(&origin, cmd.as_ref()) {
+        if cmd == Some(Cmd::RestoreSidebarOrder) {
+            restore_prompt = Some(a.restore_sidebar_order_dialog());
+            return;
+        }
+        if a.network_menu(&origin, cmd.as_ref())
+            || a.remote_menu(&origin, cmd.as_ref())
+            || a.sidebar_menu(cmd.as_ref())
+        {
             return;
         }
         if let Some((tab, pane)) = owner {
@@ -335,6 +343,11 @@ pub(super) fn show_menu(hwnd: HWND, popup: crate::pane::menus::Popup, started: s
             }
         }
     });
+    if let Some(texts) = restore_prompt {
+        if recycle::confirm_dialog(hwnd, &texts) {
+            with_app(App::restore_sidebar_order);
+        }
+    }
 }
 /// `WM_APP+36` Shell menu events / `+37` ShellNew results (an open 新建 submenu gets
 /// them at once). The wakes are coalesced: when the App is busy (a nested loop

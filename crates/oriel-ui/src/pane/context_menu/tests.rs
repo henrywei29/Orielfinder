@@ -652,3 +652,43 @@ fn local_tag_menus_keep_the_bitmap_and_mark_the_current_colour() {
         }
     }
 }
+
+#[test]
+fn moving_an_entry_home_is_the_last_row_or_the_only_one() {
+    use oriel_core::sidebar_arrangement::Section;
+    let entry = EntryId::new(Section::Drives, r"C:\");
+    let move_row = format!("MoveHome({entry:?})");
+    let base = favorite_menu(&EN, true, false);
+    let base_rows = rows(&base);
+    let cases: &[(Option<EntryId>, bool, &[&str])] = &[
+        (None, false, &[]),
+        (Some(entry.clone()), false, &[move_row.as_str()]),
+        (None, true, &["RestoreSidebarOrder"]),
+        (
+            Some(entry.clone()),
+            true,
+            &[move_row.as_str(), "RestoreSidebarOrder"],
+        ),
+    ];
+    for (moved, restore, tail) in cases {
+        let mut only = Vec::new();
+        append_sidebar_order(&mut only, &EN, moved.clone(), *restore);
+        assert_eq!(rows(&only), *tail, "empty menu: {moved:?} {restore}");
+
+        let mut with_own = base.clone();
+        append_sidebar_order(&mut with_own, &EN, moved.clone(), *restore);
+        let mut expected = base_rows.clone();
+        if !tail.is_empty() {
+            expected.push("|".into());
+            expected.extend(tail.iter().map(|s| (*s).to_owned()));
+        }
+        assert_eq!(rows(&with_own), expected, "full menu: {moved:?} {restore}");
+        for labels in [&EN, &ZH] {
+            let mut localized = favorite_menu(labels, true, false);
+            append_sidebar_order(&mut localized, labels, moved.clone(), *restore);
+            let keys: Vec<_> = menu_keys(&localized).into_iter().flatten().collect();
+            let unique: std::collections::BTreeSet<_> = keys.iter().copied().collect();
+            assert_eq!(keys.len(), unique.len());
+        }
+    }
+}

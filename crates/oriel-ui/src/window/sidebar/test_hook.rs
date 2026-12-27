@@ -194,7 +194,7 @@ impl App {
                                 .to_string(),
                         ),
                         ("tree", &f.tree.to_string()),
-                        ("show", &self.sidebar.show.favorites.is_some().to_string()),
+                        ("show", &self.sidebar.show.favorites.to_string()),
                         ("custom_icons", &f.custom.to_string()),
                         ("edit_version", &f.view.version.to_string()),
                     ],
@@ -276,7 +276,7 @@ impl App {
             }
             "reorder" if !self.sidebar.favorites.tree => {
                 if let Some((a, b)) = pair() {
-                    favorites::reorder(a, b);
+                    self.reorder_favorites(a, b);
                 }
             }
             "tree" | "show" | "custom_icons" if matches!(arg, "0" | "1") => {
@@ -333,20 +333,54 @@ impl App {
             _ => {}
         }
     }
-    // Natural indices expose order without logging paths or connection details.
+    fn reorder_favorites(&self, from: usize, to: usize) {
+        let rows = self.sidebar.favorites.rows.iter();
+        let mut paths: Vec<_> = rows.map(|row| row.folder.path.clone()).collect();
+        if from < paths.len() && to < paths.len() {
+            let moved = paths.remove(from);
+            paths.insert(to, moved);
+            favorites::set_order(&paths);
+        }
+    }
+
+    /// `favorites=favorites.0,drives.1|labels=…`: every group with what it lists.
+    /// Indices expose the order without logging paths or connection details.
+    fn arrangement_text(&self) -> String {
+        let entry = |hit: SideHit| {
+            let (section, index) = (hit.section()?, hit.index()?);
+            Some(format!("{}.{index}", section.name()))
+        };
+        let groups = self.sidebar.groups();
+        let texts: Vec<_> = groups
+            .iter()
+            .map(|group| {
+                let rows: Vec<_> = group.rows.iter().filter_map(|row| entry(row.hit)).collect();
+                format!("{}={}", group.section.name(), rows.join(","))
+            })
+            .collect();
+        texts.join("|")
+    }
+
     fn record_sidebar_order(&self, event: &str) {
         if !self.diag.try_borrow().is_ok_and(|d| d.perf.is_some()) {
             return;
         }
-        let ranks = |rows: &[DriveInfo], natural: Vec<DriveInfo>| {
-            rows.iter()
-                .filter_map(|d| natural.iter().position(|r| r.root == d.root))
-                .map(|i| i.to_string())
-                .collect::<Vec<_>>()
-                .join(",")
-        };
         let side = &self.sidebar;
-        let drives: String = side.drives.iter().map(|d| d.letter).collect();
+        let groups = side.groups();
+        let rows = || groups.iter().flat_map(|group| &group.rows);
+        let drives: String = rows()
+            .filter_map(|row| match row.hit {
+                SideHit::Drive(i) => Some(side.drives.get(i)?.letter),
+                _ => None,
+            })
+            .collect();
+        let labels: Vec<_> = rows()
+            .filter_map(|row| match row.hit {
+                SideHit::ColorLabel(i) => Some(COLORS[i].as_str()),
+                _ => None,
+            })
+            .collect();
+        let sections: Vec<_> = side.arrangement.sections().map(Section::name).collect();
         let items = side
             .items()
             .map_or_else(|| "unknown".into(), |n| n.to_string());
@@ -356,12 +390,12 @@ impl App {
             &[
                 ("visible", &side.visible.to_string()),
                 ("width", &side.width.to_string()),
-                ("expanded", &side.expanded.to_string()),
+                ("expanded", &side.show.drives_expanded.to_string()),
                 ("scroll", &side.scroll.to_string()),
                 ("drives", &drives),
                 ("bin_items", &items),
                 ("left_px", &SHELL_LEFT.get().to_string()),
-                ("sections", &side.show.sections.map(Section::name).join(",")),
+                ("sections", &sections.join(",")),
                 (
                     "visible_sections",
                     &self
@@ -371,16 +405,8 @@ impl App {
                         .collect::<Vec<_>>()
                         .join(","),
                 ),
-                (
-                    "labels",
-                    &side
-                        .show
-                        .labels
-                        .map(|i| COLORS[i as usize].as_str())
-                        .join(","),
-                ),
-                ("cloud", &ranks(&side.cloud_drives, cloud::drives())),
-                ("network", &ranks(&side.network_drives, network::drives())),
+                ("labels", &labels.join(",")),
+                ("rows", &self.arrangement_text()),
             ],
         );
     }
@@ -404,7 +430,7 @@ impl App {
     fn test_sidebar_drag(&mut self, arg: &str, verb: &str) -> Option<()> {
         let parse = |name: &str| {
             if let Some(s) = Section::ALL.into_iter().find(|s| s.name() == name) {
-                return Some(s.header());
+                return Some(SideHit::header(s));
             }
             if let Some(i) = COLORS.iter().position(|c| c.as_str() == name) {
                 return Some(SideHit::ColorLabel(i));
@@ -413,12 +439,10 @@ impl App {
                 return Some(SideHit::Bin);
             }
             let (group, index) = name.split_once('.')?;
-            Some(
-                Section::ALL
-                    .into_iter()
-                    .find(|s| s.name() == group)?
-                    .item(index.parse().ok()?),
-            )
+            Some(SideHit::entry(
+                Section::from_name(group)?,
+                index.parse().ok()?,
+            ))
         };
         let (start, end) = arg.split_once(':')?;
         let (source, destination) = (parse(start)?, parse(end)?);
@@ -531,7 +555,10 @@ impl App {
                 let state = self.sidebar.reveal.state;
                 let layout = self.sidebar_layout();
                 let [l, t, r, b] = layout.visible_rect(SideHit::Toggle).unwrap_or_default();
-                let rail: Vec<_> = layout.rail_rows().map(|h| format!("{h:?}")).collect();
+                let rail: Vec<_> = layout
+                    .visible_rows()
+                    .map(|row| format!("{:?}", row.hit))
+                    .collect();
                 let scale = self.sidebar_scale();
                 let px_rect = |rect: [f32; 4]| {
                     let [l, t, r, b] = rect.map(|v| (v * scale).round() as i32);
@@ -663,11 +690,10 @@ impl App {
                 let _ = platform::post(self.hwnd, crate::pane::drag::WM_DND_TEST);
             }
             "menu" => {
-                if let Some(hit) = self.test_drive(arg) {
-                    if let Some(popup) = self.sidebar_popup(Some(hit), [0, 0]) {
-                        let labels = menu_labels(&popup);
-                        record(&self.diag, "sidebar_menu", &[("items", &labels)]);
-                    }
+                if let Some(hit) = self.test_menu_hit(arg) {
+                    let popup = self.sidebar_popup(hit, [0, 0]);
+                    let labels = popup.as_ref().map_or_else(String::new, menu_labels);
+                    record(&self.diag, "sidebar_menu", &[("items", &labels)]);
                 }
             }
             "home" | "bin" | "toggle" | "help" | "log" | "drive" | "mid" => {
@@ -691,7 +717,8 @@ impl App {
 
     fn rail_cells(&self) -> Vec<SideHit> {
         self.sidebar_layout()
-            .rail_rows()
+            .visible_rows()
+            .map(|row| row.hit)
             .chain([SideHit::Bin, SideHit::Settings])
             .collect()
     }
@@ -703,6 +730,46 @@ impl App {
             .iter()
             .position(|d| d.letter == letter)
             .map(SideHit::Drive)
+    }
+
+    fn test_menu_hit(&self, arg: &str) -> Option<Option<SideHit>> {
+        use SideHit::*;
+        if arg.is_empty() || arg == "blank" {
+            return Some(None);
+        }
+        if let Some(hit) = self.test_drive(arg) {
+            return Some(Some(hit));
+        }
+        for hit in [
+            Toggle,
+            Home,
+            ColorLabelsToggle,
+            FavoritesCaption,
+            GroupToggle,
+            CloudToggle,
+            NetworkCaption,
+            Bin,
+            Help,
+            Log,
+            Workspace,
+            Settings,
+        ] {
+            if format!("{hit:?}") == arg {
+                return Some(Some(hit));
+            }
+        }
+        let (kind, rest) = arg.split_once('(')?;
+        let index: usize = rest.strip_suffix(')')?.parse().ok()?;
+        let hit = match kind {
+            "TagDot" => TagDot(index),
+            "ColorLabel" => ColorLabel(index),
+            "Favorite" => Favorite(index),
+            "Drive" => Drive(index),
+            "Cloud" => Cloud(index),
+            "Network" => Network(index),
+            _ => return None,
+        };
+        Some(Some(hit))
     }
 
     fn test_sidebar_drop(&mut self, arg: &str, stage: &str, target: SideHit) {

@@ -1,6 +1,7 @@
 //! Sidebar layout and event rules in window DIPs, with no HWND dependencies.
 
 use crate::geometry::Rect;
+pub use oriel_core::sidebar_arrangement::Section;
 use oriel_ops::jobs::JobSpec;
 use std::path::PathBuf;
 
@@ -11,6 +12,9 @@ pub const SPLITTER: f32 = 6.0;
 /// Total width of the icon rail that replaces the collapsed sidebar.
 pub const RAIL: f32 = 56.0;
 pub(crate) const RAIL_ROW: f32 = 38.0;
+/// Dots are smaller than icons, so seven of them in a column should not fill
+/// the icon bar.
+pub(crate) const RAIL_LABEL_ROW: f32 = 28.0;
 pub const DEBOUNCE_MS: u64 = 1000;
 
 pub fn clamp_width(width: f64) -> f32 {
@@ -50,70 +54,62 @@ impl ShellColumns {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Section {
-    Favorites,
-    Labels,
-    Drives,
-    Cloud,
-    Network,
-}
-
-impl Section {
-    pub const ALL: [Self; 5] = [
-        Self::Favorites,
-        Self::Labels,
-        Self::Drives,
-        Self::Cloud,
-        Self::Network,
-    ];
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Favorites => "favorites",
-            Self::Labels => "labels",
-            Self::Drives => "drives",
-            Self::Cloud => "cloud",
-            Self::Network => "network",
-        }
-    }
-    pub fn header(self) -> SideHit {
-        match self {
-            Self::Favorites => SideHit::FavoritesCaption,
-            Self::Labels => SideHit::ColorLabelsToggle,
-            Self::Drives => SideHit::GroupToggle,
-            Self::Cloud => SideHit::CloudToggle,
-            Self::Network => SideHit::NetworkCaption,
-        }
-    }
-    pub fn item(self, i: usize) -> SideHit {
-        match self {
-            Self::Favorites => SideHit::Favorite(i),
-            Self::Labels => SideHit::ColorLabel(i),
-            Self::Drives => SideHit::Drive(i),
-            Self::Cloud => SideHit::Cloud(i),
-            Self::Network => SideHit::Network(i),
-        }
-    }
-}
-
+/// What the settings and the current page allow to be shown.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Show {
-    pub sections: [Section; 5],
-    pub labels: [u8; 7],
-    pub dots: bool,
-    pub color_labels: bool,
-    pub labels_expanded: bool,
     pub home: bool,
-    pub favorites: Option<usize>,
-    pub drives: bool,
-    pub cloud: Option<usize>,
-    pub cloud_expanded: bool,
-    pub network: Option<usize>,
-    pub network_expanded: bool,
+    pub dots: bool,
     pub bin: bool,
+    // Kinds of entries. They are hidden wherever they have been moved to.
+    pub favorites: bool,
+    pub color_labels: bool,
+    pub drives: bool,
+    pub cloud: bool,
+    pub network: bool,
+    // Groups that can be collapsed.
+    pub labels_expanded: bool,
+    pub drives_expanded: bool,
+    pub cloud_expanded: bool,
+    pub network_expanded: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+impl Show {
+    pub fn entries_of(&self, section: Section) -> bool {
+        match section {
+            Section::Favorites => self.favorites,
+            Section::Labels => self.color_labels,
+            Section::Drives => self.drives,
+            Section::Cloud => self.cloud,
+            Section::Network => self.network,
+        }
+    }
+    pub fn expanded(&self, section: Section) -> bool {
+        match section {
+            Section::Favorites => true,
+            Section::Labels => self.labels_expanded,
+            Section::Drives => self.drives_expanded,
+            Section::Cloud => self.cloud_expanded,
+            Section::Network => self.network_expanded,
+        }
+    }
+}
+
+/// One group as the sidebar lists it: a caption and the rows placed under it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub section: Section,
+    pub expanded: bool,
+    pub rows: Vec<GroupRow>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroupRow {
+    pub hit: SideHit,
+    /// A folder listed inside the favorite above it. It always stays with it.
+    pub nested: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SideHit {
     Toggle,
     Home,
@@ -136,6 +132,27 @@ pub enum SideHit {
 }
 
 impl SideHit {
+    /// The caption of a group.
+    pub fn header(section: Section) -> Self {
+        match section {
+            Section::Favorites => Self::FavoritesCaption,
+            Section::Labels => Self::ColorLabelsToggle,
+            Section::Drives => Self::GroupToggle,
+            Section::Cloud => Self::CloudToggle,
+            Section::Network => Self::NetworkCaption,
+        }
+    }
+    /// An entry by its index in the list of its own kind, wherever it is shown.
+    pub fn entry(kind: Section, index: usize) -> Self {
+        match kind {
+            Section::Favorites => Self::Favorite(index),
+            Section::Labels => Self::ColorLabel(index),
+            Section::Drives => Self::Drive(index),
+            Section::Cloud => Self::Cloud(index),
+            Section::Network => Self::Network(index),
+        }
+    }
+    /// The kind of an entry, or the group of a caption.
     pub fn section(self) -> Option<Section> {
         use SideHit::*;
         Some(match self {
@@ -156,16 +173,50 @@ impl SideHit {
     }
 }
 
-/// Icon rows of the rail, as offsets from the start of the scrollable content.
+/// A caption or an entry in the scrolling part. Vertical positions count from
+/// the start of the content.
 #[derive(Clone)]
-struct Rail {
-    rows: Vec<(SideHit, f32)>,
-    lines: Vec<f32>,
+struct Row {
+    hit: SideHit,
+    group: Section,
+    nested: bool,
+    top: f32,
+    bottom: f32,
 }
 
+/// The room a group takes, including the gap above the caption of the labels.
+#[derive(Clone)]
+struct Block {
+    section: Section,
+    expanded: bool,
+    top: f32,
+    bottom: f32,
+}
+
+pub struct VisibleRow {
+    pub hit: SideHit,
+    /// The group that lists the row, which need not be the one it belongs to.
+    pub group: Section,
+    /// The whole row, even if part of it is scrolled away.
+    pub rect: [f32; 4],
+}
+
+/// Where a dragged entry would land.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EntrySlot {
+    pub section: Section,
+    /// The entry above the new place, or `None` at the start of the group.
+    pub after: Option<SideHit>,
+    /// Height of the insertion line.
+    pub line: f32,
+}
+
+/// Painting, clicks, drop positions, keyboard and accessibility all read the
+/// same `rows`, so they can never disagree about what is where.
 #[derive(Clone)]
 pub struct SidebarLayout {
-    rail: Option<Rail>,
+    /// The icon bar or the panel with the names beside the same icons.
+    rail: bool,
     row_scale: f32,
     pub viewport: [f32; 4],
     pub header_line: Option<f32>,
@@ -173,19 +224,23 @@ pub struct SidebarLayout {
     pub bottom_line: f32,
     pub scroll: f32,
     pub max_scroll: f32,
-    // Unscaled offsets relative to the start of the scrollable content.
-    blocks: [Option<(f32, usize)>; 5],
+    rows: Vec<Row>,
+    blocks: Vec<Block>,
+    /// Lines between the groups of the rail, which has no captions.
+    rail_lines: Vec<f32>,
     show: Show,
 }
+
+const ENTRY_HEIGHT: f32 = 26.;
+const HEADER_HEIGHT: f32 = 24.;
 
 impl SidebarLayout {
     pub fn compute_scaled(
         width: f32,
         height: f32,
         scroll: f32,
-        expanded: bool,
         show: Show,
-        drive_count: usize,
+        groups: &[Group],
         row_scale: f32,
     ) -> Self {
         let row_scale = row_scale.max(1.);
@@ -194,13 +249,12 @@ impl SidebarLayout {
             width,
             height / row_scale,
             scroll / row_scale,
-            expanded,
             Show {
                 home: true,
                 dots: show.home && show.dots,
                 ..show
             },
-            drive_count,
+            groups,
         );
         layout.show.home = show.home;
         layout.scale_y(row_scale);
@@ -215,38 +269,50 @@ impl SidebarLayout {
         self.bottom_line *= factor;
         self.scroll *= factor;
         self.max_scroll *= factor;
+        for row in &mut self.rows {
+            row.top *= factor;
+            row.bottom *= factor;
+        }
+        for block in &mut self.blocks {
+            block.top *= factor;
+            block.bottom *= factor;
+        }
     }
-    pub fn compute(
-        width: f32,
-        height: f32,
-        scroll: f32,
-        expanded: bool,
-        mut show: Show,
-        drive_count: usize,
-    ) -> Self {
-        show.cloud = show.cloud.filter(|&n| n > 0);
-        show.network = show.network.filter(|&n| n > 0);
-        let mut blocks = [None; 5];
+    pub fn compute(width: f32, height: f32, scroll: f32, show: Show, groups: &[Group]) -> Self {
+        let mut rows = Vec::new();
+        let mut blocks = Vec::new();
         let mut content = 0.;
-        for section in show.sections {
-            let rows = match section {
-                Section::Favorites => show.favorites,
-                Section::Labels => {
-                    show.color_labels
-                        .then_some(if show.labels_expanded { 7 } else { 0 })
-                }
-                Section::Drives => show
-                    .drives
-                    .then_some(if expanded { drive_count } else { 0 }),
-                Section::Cloud => show.cloud.map(|n| if show.cloud_expanded { n } else { 0 }),
-                Section::Network => show
-                    .network
-                    .map(|n| if show.network_expanded { n } else { 0 }),
+        for group in groups {
+            let top = content;
+            let caption = GroupRow {
+                hit: SideHit::header(group.section),
+                nested: false,
             };
-            if let Some(count) = rows {
-                blocks[section as usize] = Some((content, count));
-                content += Self::header_height(section) + 26. * count as f32;
+            if group.section == Section::Labels {
+                content += 1.;
             }
+            let entries = group.rows.iter().filter(|_| group.expanded);
+            for row in std::iter::once(&caption).chain(entries) {
+                let height = if row.hit.index().is_some() {
+                    ENTRY_HEIGHT
+                } else {
+                    HEADER_HEIGHT
+                };
+                rows.push(Row {
+                    hit: row.hit,
+                    group: group.section,
+                    nested: row.nested,
+                    top: content,
+                    bottom: content + height,
+                });
+                content += height;
+            }
+            blocks.push(Block {
+                section: group.section,
+                expanded: group.expanded,
+                top,
+                bottom: content,
+            });
         }
         let bin_height = if show.bin { 36. } else { 0. };
         let separator = if show.bin && content > 0. { 25. } else { 0. };
@@ -262,7 +328,7 @@ impl SidebarLayout {
         let max_scroll = (content + separator + bin_height - (bottom - top)).max(0.);
         let scroll = scroll.clamp(0.0, max_scroll);
         Self {
-            rail: None,
+            rail: false,
             row_scale: 1.,
             viewport: [0.0, top, width, bottom],
             header_line: show.home.then_some(top - 1.),
@@ -270,41 +336,52 @@ impl SidebarLayout {
             bottom_line,
             scroll,
             max_scroll,
+            rows,
             blocks,
+            rail_lines: Vec::new(),
             show,
         }
     }
 
     /// The collapsed sidebar: the narrow icon bar (`RAIL`) or the slid-out panel
-    /// showing names beside the same fixed icons. Collapsed groups are listed too,
-    /// because there are no captions to expand them with.
+    /// showing names beside the same fixed icons. Entries of collapsed groups are
+    /// listed too, because there are no captions to expand them with.
     pub fn rail(
         width: f32,
         height: f32,
         scroll: f32,
         show: Show,
-        favorites: &[usize],
-        drive_count: usize,
+        groups: &[Group],
         row_scale: f32,
     ) -> Self {
         let width = width.max(RAIL);
         let scale = row_scale.max(1.);
         let pitch = RAIL_ROW * scale;
-        let (mut rows, mut lines, mut content) = (Vec::new(), Vec::new(), 0.);
-        for section in show.sections {
-            let items: Vec<usize> = match section {
-                Section::Favorites if show.favorites.is_some() => favorites.to_vec(),
-                Section::Drives if show.drives => (0..drive_count).collect(),
-                Section::Cloud => (0..show.cloud.unwrap_or(0)).collect(),
-                _ => Vec::new(),
-            };
-            if !items.is_empty() && content > 0. {
-                lines.push(content + 5.);
+        // Nested folders look the same as their parents without a name.
+        let has_icon = |row: &&GroupRow| {
+            use SideHit::*;
+            !row.nested && matches!(row.hit, Favorite(_) | ColorLabel(_) | Drive(_) | Cloud(_))
+        };
+        let (mut rows, mut rail_lines, mut content) = (Vec::new(), Vec::new(), 0.);
+        for group in groups {
+            let mut entries = group.rows.iter().filter(has_icon).peekable();
+            if entries.peek().is_some() && content > 0. {
+                rail_lines.push(content + 5.);
                 content += 10.;
             }
-            for index in items {
-                rows.push((section.item(index), content));
-                content += pitch;
+            for row in entries {
+                let row_height = match row.hit {
+                    SideHit::ColorLabel(_) => RAIL_LABEL_ROW * scale,
+                    _ => pitch,
+                };
+                rows.push(Row {
+                    hit: row.hit,
+                    group: group.section,
+                    nested: false,
+                    top: content,
+                    bottom: content + row_height,
+                });
+                content += row_height;
             }
         }
         let top = 49. * scale;
@@ -313,7 +390,7 @@ impl SidebarLayout {
         let bottom = group_line.unwrap_or(bottom_line).max(top);
         let max_scroll = (content - (bottom - top)).max(0.);
         Self {
-            rail: Some(Rail { rows, lines }),
+            rail: true,
             row_scale: scale,
             viewport: [0., top, width, bottom],
             header_line: Some(top - 1.),
@@ -321,40 +398,78 @@ impl SidebarLayout {
             bottom_line,
             scroll: scroll.clamp(0., max_scroll),
             max_scroll,
-            blocks: [None; 5],
+            rows,
+            blocks: Vec::new(),
+            rail_lines,
             show,
         }
     }
-    /// Icon rows inside the scrolling part of the rail; empty for the full sidebar.
-    pub fn rail_rows(&self) -> impl Iterator<Item = SideHit> + '_ {
-        self.rail.iter().flat_map(|r| r.rows.iter().map(|r| r.0))
+
+    /// Captions and entries from top to bottom, including those scrolled away.
+    pub fn rows(&self) -> impl Iterator<Item = SideHit> + '_ {
+        self.rows.iter().map(|row| row.hit)
+    }
+    /// The rows in sight. Use this instead of asking for every row by name: an
+    /// open favorite can hold thousands of folders.
+    pub fn visible_rows(&self) -> impl Iterator<Item = VisibleRow> + '_ {
+        let [_, top, _, bottom] = self.viewport;
+        let first = self
+            .rows
+            .partition_point(|row| self.content_y(row.bottom) <= top);
+        self.rows[first..]
+            .iter()
+            .take_while(move |row| self.content_y(row.top) < bottom)
+            .map(|row| VisibleRow {
+                hit: row.hit,
+                group: row.group,
+                rect: self.row_rect(row),
+            })
     }
     pub fn rail_lines(&self) -> impl Iterator<Item = f32> + '_ {
-        let top = self.viewport[1] - self.scroll;
-        self.rail
-            .iter()
-            .flat_map(move |r| r.lines.iter().map(move |y| top + y))
+        self.rail_lines.iter().map(|&y| self.content_y(y))
     }
-    fn rail_rect(&self, rail: &Rail, item: SideHit) -> Option<[f32; 4]> {
-        let cell = |y: f32| [8., y, self.viewport[2] - 8., y + RAIL_ROW * self.row_scale];
-        Some(match item {
-            SideHit::Toggle => [14., 12. * self.row_scale, 42., 40. * self.row_scale],
-            SideHit::Bin => cell(self.group_line? + 5.),
-            SideHit::Settings => cell(self.bottom_line + 5.),
-            _ => {
-                let row = rail.rows.iter().find(|r| r.0 == item)?;
-                cell(self.viewport[1] - self.scroll + row.1)
-            }
-        })
+
+    // Rows share their edges, so fractional scrolling and font scaling never
+    // make neighbors overlap through independent rounding.
+    fn content_y(&self, offset: f32) -> f32 {
+        self.viewport[1] - self.scroll + offset
+    }
+    fn row_rect(&self, row: &Row) -> [f32; 4] {
+        self.content_rect(row.top, row.bottom)
+    }
+    fn content_rect(&self, top: f32, bottom: f32) -> [f32; 4] {
+        let margin = if self.rail { 8. } else { 4. };
+        [
+            margin,
+            self.content_y(top),
+            self.viewport[2] - margin,
+            self.content_y(bottom),
+        ]
     }
 
     pub fn rect(&self, item: SideHit) -> Option<[f32; 4]> {
-        use SideHit::*;
-        if let Some(rail) = &self.rail {
-            return self.rail_rect(rail, item);
+        if item.section().is_some() {
+            let row = self.rows.iter().find(|row| row.hit == item)?;
+            return Some(self.row_rect(row));
         }
+        if self.rail {
+            self.rail_button(item)
+        } else {
+            self.button(item)
+        }
+    }
+    fn rail_button(&self, item: SideHit) -> Option<[f32; 4]> {
+        let cell = |y: f32| [8., y, self.viewport[2] - 8., y + RAIL_ROW * self.row_scale];
+        match item {
+            SideHit::Toggle => Some([14., 12. * self.row_scale, 42., 40. * self.row_scale]),
+            SideHit::Bin => Some(cell(self.group_line? + 5.)),
+            SideHit::Settings => Some(cell(self.bottom_line + 5.)),
+            _ => None,
+        }
+    }
+    fn button(&self, item: SideHit) -> Option<[f32; 4]> {
+        use SideHit::*;
         let scale = self.row_scale;
-        let top = self.viewport[1] - self.scroll;
         let row = |y, h| [4., y, self.viewport[2] - 4., y + h * scale];
         let button = |x| {
             [
@@ -377,25 +492,8 @@ impl SidebarLayout {
                 let w = self.viewport[2] / 8.;
                 Some([w * i as f32, 42. * scale, w * (i + 1) as f32, 68. * scale])
             }
-            h if h.section().is_some() => {
-                let section = h.section()?;
-                let (offset, count) = self.blocks[section as usize]?;
-                let first = offset + Self::header_height(section);
-                if let Some(i) = h.index() {
-                    let pos = if section == Section::Labels {
-                        self.show
-                            .labels
-                            .iter()
-                            .position(|&label| label as usize == i)?
-                    } else {
-                        i
-                    };
-                    (pos < count).then(|| self.content_row(first + 26. * pos as f32, 26.))
-                } else {
-                    Some(self.content_row(first - 24., 24.))
-                }
-            }
             Bin if self.show.bin => {
+                let top = self.content_y(0.);
                 Some(row(self.group_line.map_or(top, |y| y + 13.0 * scale), 36.0))
             }
             Help => Some(button(8.0)),
@@ -407,32 +505,21 @@ impl SidebarLayout {
     }
 
     pub fn visible_rect(&self, item: SideHit) -> Option<[f32; 4]> {
-        let mut rect = self.rect(item)?;
-        if self.rail.is_some() {
-            if item.section().is_some() {
-                rect[1] = rect[1].max(self.viewport[1]);
-                rect[3] = rect[3].min(self.viewport[3]);
-            }
-        } else if matches!(
-            item,
-            SideHit::FavoritesCaption
-                | SideHit::ColorLabel(_)
-                | SideHit::ColorLabelsToggle
-                | SideHit::Favorite(_)
-                | SideHit::GroupToggle
-                | SideHit::Drive(_)
-                | SideHit::CloudToggle
-                | SideHit::Cloud(_)
-                | SideHit::NetworkCaption
-                | SideHit::Network(_)
-                | SideHit::Bin
-        ) {
-            rect[1] = rect[1].max(self.viewport[1]);
-            rect[3] = rect[3].min(self.viewport[3]);
-        } else if matches!(item, SideHit::Toggle | SideHit::Home | SideHit::TagDot(_)) {
-            rect[3] = rect[3].min(self.bottom_line);
+        let rect = self.rect(item)?;
+        let scrolls = item.section().is_some() || (item == SideHit::Bin && !self.rail);
+        if scrolls {
+            return self.clip_to_viewport(rect);
         }
-        (rect[3] > rect[1]).then_some(rect)
+        let [l, t, r, mut b] = rect;
+        if !self.rail && matches!(item, SideHit::Toggle | SideHit::Home | SideHit::TagDot(_)) {
+            b = b.min(self.bottom_line);
+        }
+        (b > t).then_some([l, t, r, b])
+    }
+    /// The part of a scrolling row that is in sight.
+    pub fn clip_to_viewport(&self, [l, t, r, b]: [f32; 4]) -> Option<[f32; 4]> {
+        let (t, b) = (t.max(self.viewport[1]), b.min(self.viewport[3]));
+        (b > t).then_some([l, t, r, b])
     }
 
     pub fn hit(&self, x: f32, y: f32) -> Option<SideHit> {
@@ -441,30 +528,19 @@ impl SidebarLayout {
             self.visible_rect(h)
                 .is_some_and(|[l, t, r, b]| x >= l && x < r && y >= t && y < b)
         };
-        if self.rail.is_some() {
-            return [Toggle, Bin, Settings]
-                .into_iter()
-                .chain(self.rail_rows())
-                .find(contains);
-        }
         if self.in_viewport([x, y]) {
-            for s in self.visible_sections() {
-                let (offset, count) = self.blocks[s as usize]?;
-                let first = self.content_y(offset + Self::header_height(s));
-                if y < first {
-                    return Some(s.header()).filter(contains);
-                }
-                let i = ((y - first) / (26. * self.row_scale)).floor() as usize;
-                if i < count {
-                    let index = if s == Section::Labels {
-                        self.show.labels[i] as usize
-                    } else {
-                        i
-                    };
-                    return Some(s.item(index)).filter(contains);
-                }
+            let row = self
+                .rows
+                .partition_point(|row| self.content_y(row.bottom) <= y);
+            if let Some(row) = self.rows.get(row) {
+                let [l, t, r, _] = self.row_rect(row);
+                return (x >= l && x < r && y >= t).then_some(row.hit);
             }
-            return Some(Bin).filter(contains);
+            let on_bin = !self.rail && contains(&Bin);
+            return on_bin.then_some(Bin);
+        }
+        if self.rail {
+            return [Toggle, Bin, Settings].into_iter().find(contains);
         }
         [
             Toggle,
@@ -479,36 +555,13 @@ impl SidebarLayout {
         .find(contains)
     }
 
-    // Project shared edges once, so fractional scroll and font scaling never
-    // make adjacent rows overlap through independent rounding.
-    fn content_y(&self, offset: f32) -> f32 {
-        self.viewport[1] - self.scroll + offset * self.row_scale
-    }
-    fn content_row(&self, offset: f32, height: f32) -> [f32; 4] {
-        [
-            4.,
-            self.content_y(offset),
-            self.viewport[2] - 4.,
-            self.content_y(offset + height),
-        ]
-    }
-    fn header_height(s: Section) -> f32 {
-        if s == Section::Labels {
-            25.
-        } else {
-            24.
-        }
-    }
-
     pub fn visible_sections(&self) -> impl Iterator<Item = Section> + '_ {
-        self.show
-            .sections
-            .into_iter()
-            .filter(|s| self.blocks[*s as usize].is_some())
+        self.blocks.iter().map(|block| block.section)
     }
-    pub fn block(&self, s: Section) -> Option<[f32; 4]> {
-        let (offset, count) = self.blocks[s as usize]?;
-        Some(self.content_row(offset, Self::header_height(s) + 26. * count as f32))
+    /// The caption of a group together with its rows.
+    pub fn group_rect(&self, section: Section) -> Option<[f32; 4]> {
+        let block = self.blocks.iter().find(|block| block.section == section)?;
+        Some(self.content_rect(block.top, block.bottom))
     }
     pub fn in_viewport(&self, [x, y]: [f32; 2]) -> bool {
         let [l, t, r, b] = self.viewport;
@@ -521,37 +574,58 @@ impl SidebarLayout {
         }
         line.clamp(top + 1., bottom - 1.)
     }
-    pub fn section_slot(&self, source: Section, y: f32) -> Option<(usize, f32)> {
+    /// Where a dragged group would land: its new neighbor below (`None` at the
+    /// end) and the height of the insertion line.
+    pub fn section_slot(&self, source: Section, y: f32) -> Option<(Option<Section>, f32)> {
         if !(self.viewport[1]..self.viewport[3]).contains(&y) {
             return None;
         }
         let from = self.visible_sections().position(|s| s == source)?;
-        let mut slot = 0;
-        let mut line = self.viewport[1] - self.scroll;
-        for s in self.visible_sections() {
-            let [_, top, _, bottom] = self.block(s)?;
-            if y < (top + bottom) * 0.5 {
-                break;
-            }
-            slot += 1;
-            line = bottom;
-        }
-        (slot != from && slot != from + 1).then_some((slot, line))
-    }
-    pub fn item_slot(&self, s: Section, count: usize, from: usize, y: f32) -> Option<(usize, f32)> {
-        let [_, top, _, bottom] = self.block(s)?;
-        let pitch = 26. * self.row_scale;
-        if !(self.viewport[1]..self.viewport[3]).contains(&y)
-            || from >= count
-            || self.blocks[s as usize]?.1 != count
-            || y < top
-            || y > bottom + pitch * 0.5
-        {
+        let slot = self
+            .blocks
+            .partition_point(|block| self.content_y((block.top + block.bottom) * 0.5) <= y);
+        if slot == from || slot == from + 1 {
             return None;
         }
-        let first = self.rect(s.header())?[3];
-        let slot = (((y - first) / pitch).round() as usize).min(count);
-        (slot != from && slot != from + 1).then_some((slot, first + slot as f32 * pitch))
+        let line = slot.checked_sub(1).map_or(0., |i| self.blocks[i].bottom);
+        let before = self.blocks.get(slot).map(|block| block.section);
+        Some((before, self.content_y(line)))
+    }
+    /// Where a dragged entry would land. The pointer picks the gap above or below
+    /// the row it is on, whichever is nearer.
+    pub fn entry_slot(&self, source: SideHit, y: f32) -> Option<EntrySlot> {
+        let [_, top, _, bottom] = self.viewport;
+        let end = self.content_y(self.rows.last()?.bottom) + ENTRY_HEIGHT * self.row_scale * 0.5;
+        if self.rail || !(top..bottom).contains(&y) || y > end {
+            return None;
+        }
+        let mut below = self
+            .rows
+            .partition_point(|row| self.content_y((row.top + row.bottom) * 0.5) <= y);
+        // Folders listed inside a favorite are not a place for other entries.
+        while self.rows.get(below).is_some_and(|row| row.nested) {
+            below += 1;
+        }
+        let above = self.rows[..below].last()?;
+        let block = self.blocks.iter().find(|b| b.section == above.group)?;
+        if !block.expanded {
+            // The entry would disappear in the collapsed group.
+            return None;
+        }
+        let after = self.entry_above(below);
+        let source_row = self.rows.iter().position(|row| row.hit == source)?;
+        let stays = self.rows[source_row].group == above.group
+            && (after == Some(source) || after == self.entry_above(source_row));
+        (!stays).then_some(EntrySlot {
+            section: above.group,
+            after,
+            line: self.content_y(above.bottom),
+        })
+    }
+    /// The entry above row `index`, or `None` when that is a caption.
+    fn entry_above(&self, index: usize) -> Option<SideHit> {
+        let above = self.rows[..index].iter().rfind(|row| !row.nested)?;
+        above.hit.index().is_some().then_some(above.hit)
     }
 }
 

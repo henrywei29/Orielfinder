@@ -550,7 +550,9 @@ fn run_window_test_step(op: &str) -> bool {
         "multi:",
         "tray:",
         "shelf:",
+        "side:state",
         "side:collapse",
+        "side:menu",
         "side:cursor:",
         "side:cell:",
         "side:edge-drag:",
@@ -597,6 +599,7 @@ mod tests {
     #[test]
     fn uia_hook_routes_through_settings_run() {
         assert!(super::run_window_test_step("anim:state"));
+        assert!(super::run_window_test_step("side:menu:ColorLabel(0)"));
         assert!(super::run_window_test_step("uia:state"));
         assert!(super::run_window_test_step("sys:hcset:aquatic"));
         assert!(super::run_window_test_step("progress:demo"));

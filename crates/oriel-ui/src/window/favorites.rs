@@ -235,6 +235,12 @@ pub(super) fn apply_saved_preference() {
         s.order_dirty = false;
         s.version
     };
+    if c.store.favorites_order().is_empty() {
+        // Back to the order of Windows, which has to be read again.
+        drop(active);
+        refresh();
+        return;
+    }
     let (state, store) = (c.state.clone(), c.store.clone());
     if c.worker
         .submit(move |_| {
@@ -324,20 +330,21 @@ pub(crate) fn edit(path: PathBuf, pin: bool) {
         report(&c.state, e)
     }
 }
-pub(super) fn reorder(from: usize, to: usize) {
+/// Changes only the order OrielFolder shows, never Windows' own Quick Access.
+pub(super) fn set_order(order: &[PathBuf]) {
     let active = lock(&ACTIVE);
     let Some(c) = active.as_ref() else { return };
     let mut s = lock(&c.state);
-    if from >= s.items.len() || to >= s.items.len() || from == to {
+    let mut rows = s.items.as_ref().clone();
+    apply_saved_order(&mut rows, order);
+    if same_entries(&s.items, &rows) {
         return;
     }
     s.version += 1;
     s.order_dirty = true;
     let reconcile = s.reading;
     s.snapshot = None;
-    let rows = Arc::make_mut(&mut s.items);
-    let row = rows.remove(from);
-    rows.insert(to, row);
+    s.items = Arc::new(rows);
     let rows = s.items.clone();
     let (state, store, file) = (c.state.clone(), c.store.clone(), c.file.clone());
     let version = s.version;

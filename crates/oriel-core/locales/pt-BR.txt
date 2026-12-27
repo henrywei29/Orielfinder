@@ -1289,3 +1289,7 @@ ArchivePasswordName	Senha do arquivo compactado
 ArchivePasswordAction	Extrair
 ArchivePasswordChecking	Verificando…
 ArchivePasswordWrong	Senha incorreta. Tente novamente.
+Settings_SidebarRestore	Restaurar a ordem padrão
+Settings_SidebarRestorePrompt	Depois disso, não será possível recuperar a ordem atual.
+Settings_SidebarRestoreConfirm	Restaurar
+Sidebar_MoveHome	Mover de volta para o grupo original

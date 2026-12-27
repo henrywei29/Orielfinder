@@ -1289,3 +1289,7 @@ ArchivePasswordName	Mot de passe de l’archive
 ArchivePasswordAction	Extraire
 ArchivePasswordChecking	Vérification…
 ArchivePasswordWrong	Mot de passe incorrect. Réessayez.
+Settings_SidebarRestore	Rétablir l’ordre standard
+Settings_SidebarRestorePrompt	L’ordre actuel ne pourra pas être récupéré ensuite.
+Settings_SidebarRestoreConfirm	Rétablir
+Sidebar_MoveHome	Remettre dans le groupe d’origine

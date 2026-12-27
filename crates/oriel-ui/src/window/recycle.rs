@@ -33,7 +33,7 @@ pub(super) fn confirm(hwnd: HWND, wp: WPARAM) -> LRESULT {
     let Some(texts) = pending else {
         return LRESULT(0);
     };
-    let ok = task_dialog(hwnd, &texts).unwrap_or_else(|| message_box(hwnd, &texts));
+    let ok = confirm_dialog(hwnd, &texts);
     with_app(|a| a.with_pane(|p, ctx| p.bin_confirmed(ctx, serial, ok)));
     LRESULT(0)
 }
@@ -62,7 +62,7 @@ pub(super) fn confirm_delete(hwnd: HWND, wp: WPARAM) -> LRESULT {
     };
     // Delete from Quick Look (M6.5): the dialog belongs to the Quick Look window.
     let owner = with_app(|a| a.quick_look_owner()).flatten().unwrap_or(hwnd);
-    let ok = task_dialog(owner, &texts).unwrap_or_else(|| message_box(owner, &texts));
+    let ok = confirm_dialog(owner, &texts);
     // The captured pane decides (M5.1); a pane closed meanwhile drops the delete.
     with_app(|a| {
         if a.with_pane_id(pane, |p, ctx| p.delete_confirmed(ctx, serial, ok))
@@ -72,6 +72,18 @@ pub(super) fn confirm_delete(hwnd: HWND, wp: WPARAM) -> LRESULT {
         }
     });
     LRESULT(0)
+}
+
+pub(super) fn confirm_dialog(owner: HWND, texts: &[String; 5]) -> bool {
+    task_dialog(owner, texts).unwrap_or_else(|| message_box(owner, texts))
+}
+
+fn dialog_body(instruction: &str, content: &str) -> String {
+    if content.is_empty() {
+        instruction.to_owned()
+    } else {
+        format!("{instruction}\n\n{content}")
+    }
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -112,7 +124,11 @@ fn task_dialog(owner: HWND, texts: &[String; 5]) -> Option<bool> {
                 pszMainIcon: TD_WARNING_ICON,
             },
             pszMainInstruction: PCWSTR(instruction.as_ptr()),
-            pszContent: PCWSTR(content.as_ptr()),
+            pszContent: if texts[2].is_empty() {
+                PCWSTR::null()
+            } else {
+                PCWSTR(content.as_ptr())
+            },
             cButtons: buttons.len() as u32,
             pButtons: buttons.as_ptr(),
             nDefaultButton: IDCANCEL.0,
@@ -135,7 +151,7 @@ fn task_dialog(owner: HWND, texts: &[String; 5]) -> Option<bool> {
 
 fn message_box(owner: HWND, texts: &[String; 5]) -> bool {
     let title = wide(&texts[0]);
-    let body = wide(&format!("{}\n\n{}", texts[1], texts[2]));
+    let body = wide(&dialog_body(&texts[1], &texts[2]));
     // SAFETY: synchronous modal call; both strings outlive it.
     let answer = unsafe {
         MessageBoxW(
@@ -146,4 +162,15 @@ fn message_box(owner: HWND, texts: &[String; 5]) -> bool {
         )
     };
     answer == IDOK
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dialog_body;
+
+    #[test]
+    fn single_paragraph_dialog_body_has_no_trailing_blank_lines() {
+        assert_eq!(dialog_body("Only one sentence.", ""), "Only one sentence.");
+        assert_eq!(dialog_body("Heading?", "Details."), "Heading?\n\nDetails.");
+    }
 }
