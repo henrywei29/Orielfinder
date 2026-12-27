@@ -1,16 +1,11 @@
 //! Cloud registration and attribute-only sync state. Detection is blocking and
 //! belongs exclusively on a worker, after the first painted frame.
 mod native;
-use oriel_core::location::VirtualLocation;
+use oriel_core::{cloud::is_cloud_tag, location::VirtualLocation};
 use std::path::{Path, PathBuf};
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 pub use oriel_preview::RECALL_ATTRIBUTES;
-
-/// The files and folders of a cloud drive have this tag. Bits 12 to 15 tell the drives apart.
-fn is_cloud_tag(tag: u32) -> bool {
-    tag & !0xf000 == 0x9000_001a
-}
 
 /// Whether a folder leads to another place. Its content belongs to that place, and following
 /// it could go round in circles. The folder of a cloud drive has a reparse point too, but its

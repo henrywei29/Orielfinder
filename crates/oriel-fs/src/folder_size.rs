@@ -1,9 +1,10 @@
 //! Background folder sizes for the Details Size column (spec 13 "FolderSizeService",
-//! 03 §5.6): two workers, recursion depth 8 (level 8 and below count 0), reparse
-//! points (links / junctions) skipped, inaccessible children ignored, no sizes for
+//! 03 §5.6): two workers, recursion depth 8 (level 8 and below count 0), directory
+//! links and cloud-only entries skipped, inaccessible children ignored, no sizes for
 //! server roots or their shares. Results are cached per path (failure = -1) and
 //! handed to the UI through `take_results` after a payload-free `notify` wake.
-use crate::{enumerate::scan, CancellationToken, FsError};
+use crate::{enumerate::scan, path::wide_path, CancellationToken, FsError};
+use oriel_core::cloud::{local_entry, local_path};
 use std::{
     collections::{HashMap, VecDeque},
     os::windows::ffi::OsStrExt,
@@ -14,7 +15,19 @@ use std::{
 pub const CONCURRENCY: usize = 2;
 pub const MAX_DEPTH: u32 = 8;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
-const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+#[test]
+fn folder_size_includes_local_cloud_entries_but_not_links_or_recall() {
+    for tag in [0x9000_301a, 0x9000_701a] {
+        assert!(local_entry(0x431, tag));
+        assert!(local_entry(0x420, tag));
+        assert!(!local_entry(0x1431, tag));
+        assert!(!local_entry(0x400420, tag));
+    }
+    for tag in [0, 0xa000_0003, 0xa000_000c] {
+        assert!(!local_entry(0x410, tag));
+    }
+}
 
 /// Recursive size in bytes. `depth` levels below `path` are counted (the folder
 /// itself is level 0); deeper levels count 0. Errors below the root are ignored.
@@ -30,7 +43,7 @@ pub fn folder_size(
     let attributes = std::fs::symlink_metadata(path)
         .map_err(|e| FsError::from_win32(e.raw_os_error().unwrap_or(1) as u32, false))?
         .file_attributes();
-    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 || oriel_preview::cloud_only(attributes) {
+    if !local_path(attributes, || wide_path(path).ok()) {
         return Ok(0);
     }
     fn walk(path: &Path, depth: u32, max: u32, cancel: &CancellationToken) -> Result<u64, FsError> {
@@ -41,9 +54,7 @@ pub fn folder_size(
         let mut folders = Vec::new();
         scan(path, true, cancel, |name, data| {
             let attributes = data.dwFileAttributes;
-            if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
-                || oriel_preview::cloud_only(attributes)
-            {
+            if !local_entry(attributes, data.dwReserved0) {
                 return;
             }
             if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {

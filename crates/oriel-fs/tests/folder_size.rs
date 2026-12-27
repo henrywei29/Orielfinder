@@ -59,12 +59,39 @@ fn sizes_sum_eight_levels_and_skip_junctions() {
         .output()
         .unwrap();
     assert!(status.status.success(), "mklink /J");
+    assert_eq!(
+        folder_size(&tree.join("link"), MAX_DEPTH, &cancel).unwrap(),
+        0
+    );
     assert_eq!(folder_size(&tree, MAX_DEPTH, &cancel).unwrap(), expected);
     // Missing folder: error (shown empty); cancelled: stops early.
     assert!(folder_size(&dir.0.join("missing"), MAX_DEPTH, &cancel).is_err());
     let cancelled = CancellationToken::default();
     cancelled.cancel();
     assert_eq!(folder_size(&tree, MAX_DEPTH, &cancelled).unwrap_or(0), 0);
+}
+
+#[test]
+fn offline_children_and_an_offline_root_contribute_no_bytes() {
+    use windows::{
+        core::HSTRING,
+        Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_OFFLINE},
+    };
+    let dir = TestDir::new();
+    let sub = dir.0.join("offline");
+    let file = dir.0.join("offline.bin");
+    fs::create_dir(&sub).unwrap();
+    write(&dir.0.join("local.bin"), 11);
+    write(&sub.join("nested.bin"), 22);
+    write(&file, 33);
+    for path in [&file, &sub] {
+        // SAFETY: local test paths only. The temporary UTF-16 buffer lives through the call.
+        unsafe { SetFileAttributesW(&HSTRING::from(path.as_os_str()), FILE_ATTRIBUTE_OFFLINE) }
+            .unwrap();
+    }
+    let cancel = CancellationToken::default();
+    assert_eq!(folder_size(&dir.0, MAX_DEPTH, &cancel).unwrap(), 11);
+    assert_eq!(folder_size(&sub, MAX_DEPTH, &cancel).unwrap(), 0);
 }
 
 #[test]

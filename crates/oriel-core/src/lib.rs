@@ -4,6 +4,7 @@ pub mod autostart;
 pub mod build_info;
 pub mod catalogue;
 pub mod cli;
+pub mod cloud;
 pub mod command_line;
 pub mod config_backup;
 pub mod connections;

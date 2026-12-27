@@ -44,11 +44,7 @@ pub enum PreviewType {
 
 pub const SNIFF_BYTES: usize = 4096;
 
-/// Metadata-only decision shared by thumbnails, browsing and preview workers.
-pub const RECALL_ATTRIBUTES: u32 = 0x0040_0000 | 0x0004_0000 | 0x0000_1000;
-pub fn cloud_only(attributes: u32) -> bool {
-    attributes & RECALL_ATTRIBUTES != 0
-}
+pub use oriel_core::cloud::{cloud_only, RECALL_ATTRIBUTES};
 
 #[cfg(test)]
 #[test]

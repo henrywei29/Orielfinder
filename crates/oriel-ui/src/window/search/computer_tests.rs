@@ -46,6 +46,10 @@ fn folder(parent: Option<usize>, name: &str) -> SyntheticRow {
     row(parent, name, true)
 }
 
+/// Only stops a test that hangs. A search through a million entries takes 5 s in a debug build,
+/// and much longer while all the other tests run beside it.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
 fn index_of(roots: &[(&str, &[SyntheticRow])]) -> Arc<IndexSnapshot> {
     let roots: Vec<_> = roots
         .iter()
@@ -149,7 +153,7 @@ impl Page {
                     return snapshot;
                 }
             }
-            assert!(started.elapsed() < Duration::from_secs(15), "no answer");
+            assert!(started.elapsed() < LONGEST_WAIT, "no answer");
             std::thread::sleep(Duration::from_millis(2));
         }
     }
@@ -446,7 +450,7 @@ fn wait_for_pick(store: &SettingsStore, query: &str) -> Vec<(String, String)> {
         if picks.iter().any(|(saved, _)| saved == query) {
             return picks;
         }
-        assert!(started.elapsed() < Duration::from_secs(15), "not saved");
+        assert!(started.elapsed() < LONGEST_WAIT, "not saved");
         std::thread::sleep(Duration::from_millis(2));
     }
 }

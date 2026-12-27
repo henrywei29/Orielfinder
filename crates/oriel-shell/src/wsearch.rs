@@ -267,7 +267,12 @@ fn query_windows_search(
         }
     })
 }
-fn allowed(attributes: u32, hidden: bool) -> bool {
+fn fallback_allowed(path: &Path, attributes: u32, hidden: bool) -> bool {
+    (hidden || attributes & 2 == 0)
+        && oriel_core::cloud::local_path(attributes, || crate::fileops::wide_path(path).ok())
+}
+
+fn catalog_allowed(attributes: u32, hidden: bool) -> bool {
     attributes & 0x400 == 0 && (hidden || attributes & 2 == 0)
 }
 fn hit(path: PathBuf, m: &fs::Metadata) -> ContentHit {
@@ -369,7 +374,8 @@ fn provider(q: &Request) -> ProviderResult {
             };
             let p = q.root.join(relative);
             if !p.ancestors().take_while(|a| *a != q.root).all(|a| {
-                fs::symlink_metadata(a).is_ok_and(|m| allowed(m.file_attributes(), q.hidden))
+                fs::symlink_metadata(a)
+                    .is_ok_and(|m| catalog_allowed(m.file_attributes(), q.hidden))
             }) {
                 continue;
             }
@@ -439,7 +445,9 @@ fn fallback(
         if stopped() || hits.len() >= cap {
             break;
         }
-        if fs::symlink_metadata(&dir).map_or(true, |m| m.file_attributes() & 0x400 != 0) {
+        if !fs::symlink_metadata(&dir)
+            .is_ok_and(|m| fallback_allowed(&dir, m.file_attributes(), true))
+        {
             continue;
         }
         let Ok(list) = fs::read_dir(dir) else {
@@ -451,10 +459,10 @@ fn fallback(
             }
             visited += 1;
             let Ok(m) = entry.metadata() else { continue };
-            if !allowed(m.file_attributes(), hidden) {
+            let p = entry.path();
+            if !fallback_allowed(&p, m.file_attributes(), hidden) {
                 continue;
             }
-            let p = entry.path();
             if m.is_dir() {
                 dirs.push(p)
             } else if m.is_file() && contains(&p, &needle, &stopped) {
@@ -511,6 +519,41 @@ fn contains(p: &Path, needle: &str, cancel: &dyn Fn() -> bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fallback_skips_recall_even_without_a_reparse_point() {
+        let path = Path::new("unused");
+        for recall in [0x1000, 0x40000, 0x400000] {
+            for attributes in [recall, recall | 0x10] {
+                assert!(!fallback_allowed(path, attributes, true), "{attributes:#x}");
+            }
+        }
+        assert!(fallback_allowed(path, 0x100020, false));
+        assert!(!fallback_allowed(path, 0x22, false));
+        assert!(fallback_allowed(path, 0x22, true));
+    }
+
+    #[test]
+    fn fallback_skips_offline_files_and_whole_offline_directories() {
+        use windows::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_OFFLINE};
+        let temp = oriel_core::test_root::TestDir::new("m79-it", "offline");
+        let root = temp.path();
+        let dir = root.join("offline");
+        let file = root.join("offline.txt");
+        fs::create_dir(&dir).unwrap();
+        for path in [&file, &dir.join("nested.txt"), &root.join("local.txt")] {
+            fs::write(path, b"needle").unwrap();
+        }
+        for path in [&file, &dir] {
+            // SAFETY: only the two local fixtures are marked, no cloud provider is involved.
+            unsafe { SetFileAttributesW(&HSTRING::from(path.as_os_str()), FILE_ATTRIBUTE_OFFLINE) }
+                .unwrap();
+        }
+        let hits = fallback(root, "needle", true, 10, &|| false);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, root.join("local.txt"));
+        assert!(fallback(&dir, "needle", true, 10, &|| false).is_empty());
+    }
+
     #[test]
     fn normalized_scope_and_literal_sql() {
         let s = sql(Path::new(r"D:\Bob's files"), r#"a "quote" and it's"#);
