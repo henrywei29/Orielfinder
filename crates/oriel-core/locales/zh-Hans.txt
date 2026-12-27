@@ -1007,6 +1007,11 @@ Settings_CommandLine	命令行
 Settings_CommandFormat	关键词不能有空格，引号要成对，{0} 和 {1} 只能用作程序的普通参数。
 Settings_Actions	自定义动作
 Settings_ActionFormat	引号要成对，{0} 和 {1} 只能用作程序的普通参数。
+Settings_Filters	自定义筛选
+Settings_FilterCondition	搜索条件
+Settings_FilterFormat	名称里不能有空格、冒号、引号和斜杠，不能以减号开头，也不能是单个英文字母或 doc、ext 这样已有的写法。
+Settings_FilterNameExample	图纸
+Settings_FilterConditionExample	D:\\工程\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	“{0}”已被其他程序占用，按下后不会打开搜索窗。
 SearchWindow_Actions	动作
 SearchWindow_ControlPanel	控制面板

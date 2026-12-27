@@ -1114,6 +1114,11 @@ Settings_CommandLine	Línea de comandos
 Settings_CommandFormat	Sin espacios en la palabra clave. Cierre todas las comillas. Use {0} y {1} solo como argumentos normales del programa.
 Settings_Actions	Acciones personalizadas
 Settings_ActionFormat	Cierre todas las comillas. Use {0} y {1} solo como argumentos normales del programa.
+Settings_Filters	Filtros personalizados
+Settings_FilterCondition	Condición de búsqueda
+Settings_FilterFormat	El nombre no puede contener espacios, dos puntos, comillas ni barras, ni empezar con un signo menos. Tampoco puede ser una sola letra de la A a la Z ni un prefijo existente como doc o ext.
+Settings_FilterNameExample	planos
+Settings_FilterConditionExample	D:\\Proyectos\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	«{0}» está en uso por otra aplicación, por lo que no abre la ventana de búsqueda.
 SearchWindow_Actions	Acciones
 SearchWindow_ControlPanel	Panel de control

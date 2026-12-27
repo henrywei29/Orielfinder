@@ -1,6 +1,6 @@
 use oriel_search::{
-    is_content_filter, matched_ranges, CompareOp as Op, EntryFacts, FileKind, LocalDateTime,
-    NameScorer, PreparedName, SearchQuery,
+    matched_ranges, CompareOp as Op, EntryFacts, FileKind, LocalDateTime, NameScorer, PreparedName,
+    SearchQuery,
 };
 
 fn now() -> LocalDateTime {
@@ -93,10 +93,10 @@ fn chinese_colon_works_for_every_known_prefix() {
         assert!(!q.is_plain_name(), "{text}");
     }
     for word in ["content:", "content：", "CONTENT：预算", r#"content:"词"#] {
-        assert!(is_content_filter(word), "{word}");
+        assert!(parse(word).is_content_query(), "{word}");
     }
     for word in ["报告：2026", "foo：bar", "-content：预算", "content"] {
-        assert!(!is_content_filter(word), "{word}");
+        assert!(!parse(word).is_content_query(), "{word}");
     }
 
     assert_eq!(

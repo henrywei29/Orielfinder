@@ -35,6 +35,7 @@ mod appearance_hooks;
 pub(super) mod appearance_page;
 mod command_rows;
 pub(super) mod edit_faces;
+mod filter_rows;
 #[cfg(not(feature = "release"))]
 mod gallery;
 mod native_edit;
@@ -365,6 +366,7 @@ pub(super) struct State {
     web_searches: pair_list::Editing<oriel_core::web_search::WebSearch>,
     commands: pair_list::Editing<oriel_core::custom_command::CustomCommand>,
     custom_actions: pair_list::Editing<oriel_core::custom_action::CustomAction>,
+    search_filters: pair_list::Editing<oriel_core::search_filter::SearchFilter>,
     /// Of the commands and the actions.
     programs: command_rows::Programs,
     about: about_page::Model,
@@ -474,6 +476,7 @@ pub(super) fn run(
             web_searches: Default::default(),
             commands: Default::default(),
             custom_actions: Default::default(),
+            search_filters: Default::default(),
             programs: Default::default(),
             about: Default::default(),
             opensource: Default::default(),
@@ -942,6 +945,7 @@ impl State {
                         self.web_searches.keep_boxes(&mut page.controls, &mut old);
                         self.commands.keep_boxes(&mut page.controls, &mut old);
                         self.custom_actions.keep_boxes(&mut page.controls, &mut old);
+                        self.search_filters.keep_boxes(&mut page.controls, &mut old);
                     }
                 }
                 if i == Page::Recommended as usize {

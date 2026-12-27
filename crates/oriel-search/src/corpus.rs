@@ -173,6 +173,8 @@ fn map_bytes<K, V>(map: &HashMap<K, V>) -> usize {
 /// allocating. Iteration decodes rows on the fly; reads never mutate the corpus.
 /// Workers prepare names; one owner appends, then shares immutable borrows.
 pub struct Corpus {
+    /// The folders that hold all entries, from the drive down.
+    pub(crate) ancestors: Vec<PreparedName>,
     pub(crate) identity: u64,
     pub(crate) entries: Vec<PackedEntry>,
     names: Vec<NameHeader>,
@@ -193,6 +195,7 @@ impl Default for Corpus {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             identity: NEXT.fetch_add(1, Ordering::Relaxed),
+            ancestors: Vec::new(),
             entries: Vec::new(),
             names: Vec::new(),
             arena: Vec::new(),
@@ -210,6 +213,15 @@ impl Default for Corpus {
     }
 }
 impl Corpus {
+    /// `names` are the folders from the drive down to the one that holds all entries. Only a
+    /// path that begins with a drive looks at them, and they are never results.
+    pub fn with_ancestors<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+        Self {
+            ancestors: names.into_iter().map(PreparedName::new).collect(),
+            ..Self::default()
+        }
+    }
+
     /// Append valid rows; each parent must already exist and be a directory.
     pub fn append_batch<'a>(
         &mut self,
@@ -571,6 +583,12 @@ impl Corpus {
             + map_bytes(&self.date_ids)
             + map_bytes(&self.deep)
             + self.folder_names.capacity() * std::mem::size_of::<NameId>()
+            + self.ancestors.capacity() * std::mem::size_of::<PreparedName>()
+            + self
+                .ancestors
+                .iter()
+                .map(PreparedName::heap_bytes)
+                .sum::<usize>()
     }
 }
 

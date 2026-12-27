@@ -1114,6 +1114,11 @@ Settings_CommandLine	Ligne de commande
 Settings_CommandFormat	Pas d’espace dans le mot-clé. Fermez tous les guillemets. Utilisez {0} et {1} uniquement comme arguments simples du programme.
 Settings_Actions	Actions personnalisées
 Settings_ActionFormat	Fermez tous les guillemets. Utilisez {0} et {1} uniquement comme arguments simples du programme.
+Settings_Filters	Filtres personnalisés
+Settings_FilterCondition	Critère de recherche
+Settings_FilterFormat	Le nom ne peut contenir ni espaces, ni deux-points, ni guillemets, ni barres obliques, ni commencer par un signe moins. Une seule lettre de A à Z ou un préfixe existant comme doc ou ext ne convient pas.
+Settings_FilterNameExample	plans
+Settings_FilterConditionExample	D:\\Projets\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	« {0} » est utilisé par une autre application et n’ouvre donc pas la fenêtre de recherche.
 SearchWindow_Actions	Actions
 SearchWindow_ControlPanel	Panneau de configuration

@@ -1007,6 +1007,11 @@ Settings_CommandLine	Command line
 Settings_CommandFormat	No spaces in the keyword. Close all quotes. Use {0} and {1} only as plain arguments of the program.
 Settings_Actions	Custom actions
 Settings_ActionFormat	Close all quotes. Use {0} and {1} only as plain arguments of the program.
+Settings_Filters	Custom filters
+Settings_FilterCondition	Search condition
+Settings_FilterFormat	Names can’t contain spaces, colons, quotes or slashes, or start with a minus sign. A single English letter or a built-in prefix like doc or ext can’t be used as a name.
+Settings_FilterNameExample	drawings
+Settings_FilterConditionExample	D:\\Projects\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	“{0}” is in use by another app, so it does not open the search window.
 SearchWindow_Actions	Actions
 SearchWindow_ControlPanel	Control Panel

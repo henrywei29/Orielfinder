@@ -1087,6 +1087,11 @@ Settings_CommandLine	命令列
 Settings_CommandFormat	關鍵字不能有空格，引號要成對，{0} 和 {1} 只能用作程式的一般參數。
 Settings_Actions	自訂動作
 Settings_ActionFormat	引號要成對，{0} 和 {1} 只能用作程式的一般參數。
+Settings_Filters	自訂篩選
+Settings_FilterCondition	搜尋條件
+Settings_FilterFormat	名稱中不能有空格、冒號、引號或斜線，不能以減號開頭，也不能是單一英文字母或 doc、ext 這類已有的寫法。
+Settings_FilterNameExample	圖紙
+Settings_FilterConditionExample	D:\\工程\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	「{0}」已被其他程式佔用，按下後不會開啟搜尋視窗。
 SearchWindow_Actions	動作
 SearchWindow_ControlPanel	控制台

@@ -12,7 +12,9 @@ use crate::{
         trigger,
     },
 };
-use oriel_core::{custom_action::CustomAction, custom_command::CustomCommand};
+use oriel_core::{
+    custom_action::CustomAction, custom_command::CustomCommand, search_filter::SearchFilter,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_ESCAPE};
 
 const SWITCH: &str = "search.windowEnabled";
@@ -68,6 +70,7 @@ pub(super) fn card(controls: &[Control]) -> Option<Card> {
     card.rows.extend(web_search_rows::rows(controls));
     card.rows.extend(pair_list::rows::<CustomCommand>(controls));
     card.rows.extend(pair_list::rows::<CustomAction>(controls));
+    card.rows.extend(pair_list::rows::<SearchFilter>(controls));
     Some(card)
 }
 
@@ -367,6 +370,29 @@ mod tests {
         let controls = shown(&settings(true, "Ctrl+Alt+K"), None, false);
         assert_eq!(control(&controls, SHORTCUT).name, "Ctrl+Alt+K");
         assert!(control(&controls, RESET).visible);
+    }
+
+    #[test]
+    fn filter_boxes_fit_the_narrowest_card_at_the_largest_text_size() {
+        use pair_list::Pair;
+        let settings = settings(false, "DoubleCtrl");
+        let mut controls = shown(&settings, None, false);
+        controls.extend(pair_list::build::<SearchFilter>(&settings));
+        let editing = pair_list::Editing::<SearchFilter>::open(&settings);
+        pair_list::update(&mut controls, &settings, &editing);
+        let cards = [card(&controls).unwrap()];
+        let first = SearchFilter::LIST.start(&controls).unwrap();
+        for width in [126., 366., 756.] {
+            let layout = controls::PageLayout::new(&controls, &cards, &[], width, 5., 2.);
+            let mut edge = 0.;
+            for index in [first, first + 1] {
+                let slot = layout.slots[index];
+                assert!(slot.visible);
+                let rect = controls::control_box_rect(&controls[index], slot.rect);
+                assert!(edge < rect[0] && rect[0] < rect[2] && rect[2] <= width);
+                edge = rect[2];
+            }
+        }
     }
 
     #[test]

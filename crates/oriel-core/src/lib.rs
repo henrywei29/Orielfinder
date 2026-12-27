@@ -28,6 +28,7 @@ mod path_records;
 pub mod paths;
 pub mod perf;
 pub mod product_icon;
+pub mod search_filter;
 pub mod session;
 pub mod settings;
 pub mod shelf;

@@ -9,8 +9,8 @@ use super::{
 use crate::window::search::worker::entry_flags;
 use oriel_fs::index::{IndexSnapshot, Subtree};
 use oriel_search::{
-    is_content_filter, tokenize, AppendEntry, Corpus, EntryId, LocalDateTime, Picks, SearchHooks,
-    SearchQuery, Session,
+    AppendEntry, Corpus, EntryId, LocalDateTime, Picks, SavedFilters, SearchHooks, SearchQuery,
+    Session,
 };
 use std::{
     sync::Arc,
@@ -21,12 +21,6 @@ use std::{
 pub(super) struct CatalogKey {
     pub content_version: u64,
     pub show_hidden: bool,
-}
-
-/// Pane search answers `content:...` through Windows Search. The search window only knows names,
-/// so it answers with nothing: ignoring the filter would list the whole index instead.
-pub(super) fn is_content_query(text: &str, parsed: &SearchQuery) -> bool {
-    parsed.content_filter().is_some() || tokenize(text).into_iter().any(is_content_filter)
 }
 
 #[derive(Default)]
@@ -149,15 +143,17 @@ impl Catalog {
         text: &str,
         now: LocalDateTime,
         picks: &Picks,
+        filters: &SavedFilters,
         superseded: impl Fn() -> bool,
     ) -> Option<FoundFiles> {
-        let parsed = SearchQuery::parse(text, now);
-        if is_content_query(text, &parsed) {
+        let parsed = SearchQuery::parse_with_filters(text, now, filters);
+        if parsed.is_content_query() {
             return Some(FoundFiles::default());
         }
 
         let boosts = &self.boosts;
         let hooks = SearchHooks {
+            filters,
             boost: &|id| boosts.get(id),
             picks: Some(picks),
             limit: SEARCH_RESULT_LIMIT,

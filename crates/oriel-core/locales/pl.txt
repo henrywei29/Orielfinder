@@ -1114,6 +1114,11 @@ Settings_CommandLine	Wiersz polecenia
 Settings_CommandFormat	Bez spacji w słowie kluczowym. Zamknij wszystkie cudzysłowy. Używaj {0} i {1} tylko jako zwykłych argumentów programu.
 Settings_Actions	Własne akcje
 Settings_ActionFormat	Zamknij wszystkie cudzysłowy. Używaj {0} i {1} tylko jako zwykłych argumentów programu.
+Settings_Filters	Własne filtry
+Settings_FilterCondition	Warunek wyszukiwania
+Settings_FilterFormat	Nazwa nie może zawierać spacji, dwukropków, cudzysłowów ani ukośników ani zaczynać się od znaku minus. Nie może też być pojedynczą literą od A do Z ani istniejącym prefiksem, takim jak doc lub ext.
+Settings_FilterNameExample	rysunki
+Settings_FilterConditionExample	D:\\Projekty\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	„{0}” jest używany przez inną aplikację, więc nie otwiera okna wyszukiwania.
 SearchWindow_Actions	Akcje
 SearchWindow_ControlPanel	Panel sterowania

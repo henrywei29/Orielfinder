@@ -7,7 +7,8 @@ use oriel_fs::{
     CancellationToken, Entry, FolderListing,
 };
 use oriel_search::{
-    AppendEntry, Corpus, EntryFlags, EntryId, LocalDateTime, Picks, SearchHooks, Session,
+    AppendEntry, Corpus, EntryFlags, EntryId, LocalDateTime, Picks, SavedFilters, SearchHooks,
+    Session,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -35,6 +36,7 @@ pub(crate) struct Request {
     pub generation: u64,
     pub root: PathBuf,
     pub archive_from_root: bool,
+    pub filters: Arc<SavedFilters>,
     pub text: String,
     pub hidden: bool,
     pub started: Instant,
@@ -389,8 +391,26 @@ impl Input {
         })
     }
 }
-pub(crate) fn content_term(text: &str) -> Option<String> {
-    oriel_search::SearchQuery::parse(text, now())
+pub(crate) fn saved_filters(settings: &oriel_core::settings::Settings) -> SavedFilters {
+    let filters = settings.search_filters();
+    SavedFilters::new(filters.iter().map(|filter| {
+        let [name, condition] = filter.fields();
+        (name, condition)
+    }))
+}
+
+/// An archive or a share is not below a drive, so there `D:\work\` can find nothing.
+fn corpus_for_root(root: &Path) -> Corpus {
+    if !oriel_fs::is_local_drive_path(root) {
+        return Corpus::default();
+    }
+    let path = root.to_string_lossy();
+    let local = path.strip_prefix(r"\\?\").unwrap_or(&path);
+    Corpus::with_ancestors(local.split(['\\', '/']).filter(|part| !part.is_empty()))
+}
+
+pub(crate) fn content_term(text: &str, filters: &SavedFilters) -> Option<String> {
+    oriel_search::SearchQuery::parse_with_filters(text, now(), filters)
         .content_filter()
         .map(str::to_owned)
 }
@@ -620,7 +640,7 @@ fn run(
                 }
                 continue;
             }
-            let content = content_term(&request.text);
+            let content = content_term(&request.text, &request.filters);
             if current.as_ref().is_none_or(|s| {
                 s.request.run != request.run
                     || s.request.pane != request.pane
@@ -656,6 +676,8 @@ fn run(
                 match Input::start(&mut request, content.as_deref(), wake.clone()) {
                     Ok(input) => {
                         let root_boost = boost_for(&request.root, &recent);
+                        // Input::start has resolved the actual root of nested archives.
+                        let corpus = corpus_for_root(&request.root);
                         current = Some(Search {
                             initial_ws,
                             root_path: Arc::new(DirectoryPath {
@@ -666,7 +688,7 @@ fn run(
                             input,
                             row_identity,
                             content,
-                            corpus: Corpus::default(),
+                            corpus,
                             session: Session::default(),
                             ids: Vec::new(),
                             facts: Vec::new(),
@@ -863,6 +885,7 @@ fn run(
                     || search.published.elapsed() >= Duration::from_millis(100))
             {
                 let hooks = SearchHooks {
+                    filters: &search.request.filters,
                     boost: &|id| search.facts.get(id.0 as usize).map_or(0.0, |f| f.2),
                     picks: Some(&picks),
                     ..Default::default()
@@ -1225,6 +1248,80 @@ mod tests {
         }
     }
     #[test]
+    fn saved_filters_supply_the_content_term() {
+        let filters = SavedFilters::new([("body", r#"content:"two words""#)]);
+        assert_eq!(
+            content_term("body:report", &filters).as_deref(),
+            Some("two words")
+        );
+        assert_eq!(content_term("body:report", &SavedFilters::default()), None);
+    }
+
+    #[test]
+    fn saved_filters_use_ancestors_only_for_local_drives() {
+        for (root, expected) in [
+            (r"D:\工程\2026", 1),
+            (r"\\?\D:\工程\2026", 1),
+            (r"\\server\D:\工程", 0),
+            (r"\\?\UNC\server\D:\工程", 0),
+            (r"archive://D:\工程\outer.zip/inner", 0),
+            (r"archive://D:\工程\outer.zip", 0),
+        ] {
+            let mut corpus = corpus_for_root(Path::new(root));
+            corpus
+                .append_batch([AppendEntry::new("main.dwg", None)])
+                .unwrap();
+            let mut session = Session::default();
+            let hooks = SearchHooks {
+                filters: &SavedFilters::new([("tz", r"D:\工程\ ext:dwg")]),
+                ..Default::default()
+            };
+            assert_eq!(
+                session.update(&corpus, "tz:", now(), &hooks).len(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn saved_filters_change_worker_results_for_the_same_text() {
+        let (_guard, root, store) = fixture();
+        std::fs::write(root.join("alpha.txt"), "fresh apple").unwrap();
+        std::fs::write(root.join("beta.txt"), "ripe plum").unwrap();
+        let mut owner = Owner::default();
+        let mut request = Request {
+            pane: PaneId(1),
+            run: 1,
+            generation: 0,
+            root: root.clone(),
+            archive_from_root: false,
+            filters: Arc::default(),
+            text: "fruit:".into(),
+            hidden: false,
+            started: Instant::now(),
+            cancel: Default::default(),
+        };
+        for (condition, name) in [
+            ("alpha", "alpha.txt"),
+            ("beta", "beta.txt"),
+            ("content:apple", "alpha.txt"),
+            ("content:plum", "beta.txt"),
+        ] {
+            request.generation += 1;
+            request.filters = Arc::new(SavedFilters::new([("fruit", condition)]));
+            owner
+                .submit(request.clone(), store.clone(), Arc::default())
+                .unwrap();
+            let snapshot = wait(&owner, request.generation);
+            assert_eq!(snapshot.rows.paths.as_slice(), [root.join(name)]);
+            if condition.starts_with("content:") {
+                assert!(matches!(snapshot.source, "wsearch" | "content_fallback"));
+            }
+        }
+        owner.shutdown();
+    }
+
+    #[test]
     fn archive_search_paths_keep_the_zip_boundary_and_slashes() {
         let dir = DirectoryPath {
             absolute: r"archive://D:\outer.zip\real.zip/docs".into(),
@@ -1247,6 +1344,7 @@ mod tests {
             generation: 2,
             root: PathBuf::new(),
             archive_from_root: false,
+            filters: Arc::default(),
             text: "report".into(),
             hidden: false,
             started: Instant::now(),
@@ -1284,6 +1382,7 @@ mod tests {
             generation: 1,
             root: root.clone(),
             archive_from_root: false,
+            filters: Arc::default(),
             text: "txt".into(),
             hidden: false,
             started: Instant::now(),
@@ -1338,6 +1437,7 @@ mod tests {
             generation: 1,
             root: root.clone(),
             archive_from_root: false,
+            filters: Arc::default(),
             text: "baogao".into(),
             hidden: false,
             started: Instant::now(),
@@ -1495,6 +1595,7 @@ mod tests {
                 generation: 1,
                 root: root.clone(),
                 archive_from_root: false,
+                filters: Arc::default(),
                 text: "report".into(),
                 hidden: false,
                 started: Instant::now(),

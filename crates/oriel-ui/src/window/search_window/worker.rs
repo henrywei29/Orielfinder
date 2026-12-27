@@ -16,13 +16,17 @@ use super::{
     PUBLISH_INTERVAL,
 };
 use crate::strings::Strings;
-use crate::window::{index::StatusLine, search::worker::now as current_local_time, split::profile};
+use crate::window::{
+    index::StatusLine,
+    search::worker::{now as current_local_time, saved_filters},
+    split::profile,
+};
 use oriel_core::{
     custom_action::CustomAction,
     settings::{decode_search_picks, RecentItem, SettingsStore, SEARCH_WINDOW_PICKS_JSON},
 };
 use oriel_fs::index::IndexSnapshot;
-use oriel_search::{LocalDateTime, Picks};
+use oriel_search::{LocalDateTime, Picks, SavedFilters};
 use oriel_shell::home::HomeService;
 use std::{
     collections::VecDeque,
@@ -60,6 +64,7 @@ pub(super) struct Worker {
     system: SystemItems,
     websites: Option<Websites>,
     commands: Commands,
+    filters: SavedFilters,
     is_finding_programs: bool,
 }
 
@@ -100,6 +105,7 @@ impl Worker {
             pinned_first: None,
             websites: None,
             commands: Commands::default(),
+            filters: SavedFilters::default(),
             is_finding_programs: false,
         }
     }
@@ -148,6 +154,10 @@ impl Worker {
 
         if inbox.index_changed {
             self.handle_index_changed();
+        }
+
+        if inbox.settings_changed && self.is_open {
+            self.reload_filters();
         }
 
         if let Some((generation, items)) = inbox.merged_recent {
@@ -265,6 +275,7 @@ impl Worker {
         self.websites = None;
         self.commands.clear();
         let settings = self.store.snapshot();
+        self.filters = saved_filters(&settings);
         if wanted == Wanted::Everything {
             self.load_system_lists();
             self.websites = Websites::from_settings(&settings, strings);
@@ -282,6 +293,17 @@ impl Worker {
             self.snapshot_reload_queued = false;
         } else {
             self.request_snapshot();
+        }
+    }
+
+    fn reload_filters(&mut self) {
+        let filters = saved_filters(&self.store.snapshot());
+        if filters != self.filters {
+            self.filters = filters;
+            // The old first row may no longer match, even while the text stays the same.
+            self.pinned_first = None;
+            self.published_at = None;
+            self.reanswer_text_query();
         }
     }
 
@@ -712,7 +734,7 @@ impl Worker {
             return Some(FoundFiles::default());
         };
         let has_newer_query = || inbox_has_newer_query(&self.shared);
-        catalog.evaluate(text, now, &self.picks, has_newer_query)
+        catalog.evaluate(text, now, &self.picks, &self.filters, has_newer_query)
     }
 
     /// Among equally good matches programs come first, then settings, then files.
@@ -725,7 +747,7 @@ impl Worker {
         if self.wanted == Wanted::Files {
             return merged([found.files]);
         }
-        let system = self.system.find(text, now, &self.picks);
+        let system = self.system.find(text, now, &self.picks, &self.filters);
         self.system
             .remove_repeats(&mut found.files, &system.programs);
         merged([system.programs, system.settings, found.files])

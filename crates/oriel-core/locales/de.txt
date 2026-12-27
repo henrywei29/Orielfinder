@@ -1116,6 +1116,11 @@ Settings_CommandLine	Befehlszeile
 Settings_CommandFormat	Keine Leerzeichen im Stichwort. Alle Anführungszeichen schließen. {0} und {1} nur als einfache Argumente des Programms verwenden.
 Settings_Actions	Eigene Aktionen
 Settings_ActionFormat	Alle Anführungszeichen schließen. {0} und {1} nur als einfache Argumente des Programms verwenden.
+Settings_Filters	Eigene Filter
+Settings_FilterCondition	Suchbedingung
+Settings_FilterFormat	Namen dürfen keine Leerzeichen, Doppelpunkte, Anführungszeichen oder Schrägstriche enthalten und nicht mit einem Minuszeichen beginnen. Einzelne Buchstaben von A bis Z und vorhandene Präfixe wie doc oder ext sind nicht zulässig.
+Settings_FilterNameExample	Zeichnungen
+Settings_FilterConditionExample	D:\\Projekte\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	„{0}“ wird von einer anderen App verwendet und öffnet das Suchfenster daher nicht.
 SearchWindow_Actions	Aktionen
 SearchWindow_ControlPanel	Systemsteuerung

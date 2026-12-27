@@ -3,7 +3,7 @@ use super::*;
 use crate::controls::{ButtonStyle, Card, CardRow, Combo, TextBox};
 use oriel_core::{
     autostart, catalogue::Key as TextKey, custom_action::CustomAction,
-    custom_command::CustomCommand, json::Value,
+    custom_command::CustomCommand, json::Value, search_filter::SearchFilter,
 };
 
 fn text(id: &str, name: TextKey, description: TextKey, kind: Kind) -> Control {
@@ -562,6 +562,7 @@ fn search(settings: &Settings) -> Vec<Control> {
     c.extend(web_search_rows::build(settings));
     c.extend(pair_list::build::<CustomCommand>(settings));
     c.extend(pair_list::build::<CustomAction>(settings));
+    c.extend(pair_list::build::<SearchFilter>(settings));
     c
 }
 pub(super) fn env_roots_active() -> bool {
@@ -792,6 +793,10 @@ mod tests {
             "windowActionsReset",
             "windowActions.0.left",
             "windowActions.0.right",
+            "filtersEdit",
+            "filtersReset",
+            "filters.0.left",
+            "filters.0.right",
         ] {
             assert!(
                 search.iter().any(|c| c.id == format!("search.{id}")),

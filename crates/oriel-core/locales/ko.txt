@@ -1086,6 +1086,11 @@ Settings_CommandLine	명령줄
 Settings_CommandFormat	키워드에는 공백을 쓸 수 없습니다. 따옴표는 짝을 맞추세요. {0}, {1}은 프로그램의 일반 인수로만 쓸 수 있습니다.
 Settings_Actions	사용자 지정 동작
 Settings_ActionFormat	따옴표는 짝을 맞추세요. {0}, {1}은 프로그램의 일반 인수로만 쓸 수 있습니다.
+Settings_Filters	사용자 지정 필터
+Settings_FilterCondition	검색 조건
+Settings_FilterFormat	이름에는 공백, 콜론, 따옴표, 슬래시, 역슬래시를 쓸 수 없고 빼기 기호로 시작할 수 없습니다. 영문자 한 글자나 doc, ext 같은 기존 접두사도 쓸 수 없습니다.
+Settings_FilterNameExample	도면
+Settings_FilterConditionExample	D:\\프로젝트\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	“{0}”은(는) 다른 앱에서 사용 중이어서 검색 창이 열리지 않습니다.
 SearchWindow_Actions	동작
 SearchWindow_ControlPanel	제어판

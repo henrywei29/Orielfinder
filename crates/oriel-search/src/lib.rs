@@ -28,7 +28,7 @@ pub use ranking::{
     Picks, SearchHooks, SearchResult, Session, SessionStats, Threading, THREAD_THRESHOLD,
 };
 pub use scoring::{MatchClass, NameScorer, PreparedName};
-pub use syntax::{is_content_filter, tokenize};
+pub use syntax::{is_filter_name, tokenize, SavedFilters};
 pub use wildcard::WildcardMatcher;
 
 use exclusion::Exclusion;
@@ -54,6 +54,11 @@ pub struct SearchQuery {
     matcher: Option<NameMatcher>,
     wildcard: Option<WildcardMatcher>,
     filters: Filters,
+    // These two do not change what matches. They are not in `Filters`, because there every
+    // change makes a session start over.
+    used_filter: bool,
+    /// `content:` was written, even if nothing follows it yet.
+    mentions_content: bool,
 }
 
 /// Everything besides the name. `Session` compares it as a whole to know whether it can go on
@@ -86,7 +91,23 @@ impl SearchQuery {
     /// Repeated valid filters replace earlier filters of the same type; extensions, folders
     /// and exclusions add up.
     pub fn parse(text: &str, now: LocalDateTime) -> Self {
-        syntax::parse(text, now)
+        Self::parse_with_filters(text, now, SavedFilters::empty())
+    }
+
+    /// As if the condition of a saved filter had been written instead of its name.
+    pub fn parse_with_filters(text: &str, now: LocalDateTime, filters: &SavedFilters) -> Self {
+        syntax::parse(text, now, filters)
+    }
+
+    /// Whether the name of a saved filter was written.
+    pub fn used_filter(&self) -> bool {
+        self.used_filter
+    }
+
+    /// Whoever only knows names has no answer to these. Also true while nothing follows
+    /// `content:` yet: without the filter, everything would match.
+    pub fn is_content_query(&self) -> bool {
+        self.mentions_content
     }
 
     /// Whether no effective name or metadata filters are present.
@@ -95,9 +116,10 @@ impl SearchQuery {
     }
 
     /// Only words of a name: no filter, no folder and no wildcard. Such a query can also
-    /// be answered with things that are not files.
+    /// be answered with things that are not files. A saved filter always looks for files, even
+    /// if its condition is only a word.
     pub fn is_plain_name(&self) -> bool {
-        self.matcher.is_some() && !self.has_filters()
+        !self.used_filter && self.matcher.is_some() && !self.has_filters()
     }
 
     fn has_filters(&self) -> bool {
@@ -117,7 +139,7 @@ impl SearchQuery {
     /// everything before the last separator (`\` or `/`) is a path; empty components are
     /// ignored. Within a path the folders match distinct ancestors in root-to-leaf order
     /// (subsequence), and different paths match independently of each other.
-    /// The search root is excluded unless explicitly inserted into the corpus.
+    /// Only drive paths can also match the ancestors supplied with the corpus.
     /// Quoted groups are paths only if they contain a `\`, which no name can have.
     /// Path-only queries list descendants of matching folders. Path constraints
     /// require a corpus/Session; the borrow-only `matches` API checks name/metadata.

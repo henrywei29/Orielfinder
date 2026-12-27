@@ -1,7 +1,8 @@
 //! Per-pane search presentation. The original model/views are moved aside once,
 //! never overwritten by replacement queries. All actual paths stay in the model.
 use super::*;
-use crate::window::search::worker::{Request, Snapshot};
+use crate::window::search::worker::{self, Request, Snapshot};
+use oriel_search::{SavedFilters, SearchQuery};
 use std::{
     path::{Path, PathBuf},
     time::Instant,
@@ -19,6 +20,9 @@ pub(crate) struct State {
     pub text: String,
     pub root: PathBuf,
     archive_from_root: bool,
+    filters: Arc<SavedFilters>,
+    /// What the shown search looks for inside of files. Another word needs another search.
+    content: Option<String>,
     pub generation: u64,
     pub run: u64,
     pub token: oriel_fs::CancellationToken,
@@ -36,6 +40,20 @@ pub(crate) struct State {
     pub rows_applied: u64,
 }
 impl State {
+    /// True if the text has to be searched again. All others keep their results: a new search
+    /// reads the folders again.
+    fn replace_filters(&mut self, filters: Arc<SavedFilters>) -> bool {
+        let previous = std::mem::replace(&mut self.filters, filters);
+        if previous == self.filters {
+            return false;
+        }
+        // The change can also have added or removed the name that is in the text.
+        let now = worker::now();
+        let uses_filter =
+            |table| SearchQuery::parse_with_filters(&self.text, now, table).used_filter();
+        uses_filter(&previous) || uses_filter(&self.filters)
+    }
+
     pub(crate) fn set_checkboxes(&mut self, enabled: bool) {
         if let Some(saved) = &mut self.saved {
             saved.views.set_checkboxes(enabled);
@@ -166,6 +184,17 @@ impl Pane<'_> {
         self.w.search.cancel(self.s.id);
         self.search_text(ctx, &text, false, Instant::now());
     }
+
+    pub(crate) fn search_filters_changed(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.in_bin() || !self.s.search.active() {
+            return;
+        }
+        let filters = Arc::new(worker::saved_filters(ctx.settings));
+        if self.s.search.replace_filters(filters) {
+            self.restart_search(ctx);
+        }
+    }
+
     pub(crate) fn search_allowed(&self) -> bool {
         self.s.location == special::Location::RecycleBin
             || (self.s.location == special::Location::Folder
@@ -196,8 +225,6 @@ impl Pane<'_> {
         {
             return;
         }
-        let content_changed = crate::window::search::worker::content_term(&self.s.search.text)
-            != crate::window::search::worker::content_term(text);
         self.s.search.text = text.to_owned();
         if self.in_bin() {
             if self.s.recycle.set_search_filter(text) {
@@ -237,7 +264,11 @@ impl Pane<'_> {
         };
         let archive_from_root = (from_root || self.s.search.archive_from_root)
             && oriel_core::location::archive_location(&root).is_some();
-        let restart = content_changed
+        if !self.s.search.active() {
+            self.s.search.filters = Arc::new(worker::saved_filters(ctx.settings));
+        }
+        let content = worker::content_term(text, &self.s.search.filters);
+        let restart = self.s.search.content != content
             || archive_from_root != self.s.search.archive_from_root
             || !self.s.search.active()
             || self.s.search.token.is_cancelled()
@@ -303,6 +334,7 @@ impl Pane<'_> {
                 &[("root", &root.to_string_lossy())],
             );
         }
+        self.s.search.content = content;
         self.s.search.generation = self.w.search.next_generation();
         let request = Request {
             pane: self.s.id,
@@ -310,6 +342,7 @@ impl Pane<'_> {
             generation: self.s.search.generation,
             root,
             archive_from_root,
+            filters: self.s.search.filters.clone(),
             text: text.to_owned(),
             hidden: self.s.model.show_hidden,
             started,
@@ -332,6 +365,7 @@ impl Pane<'_> {
         self.w.search.cancel(self.s.id);
         self.s.search.generation = self.w.search.next_generation();
         self.s.search.text.clear();
+        self.s.search.content = None;
         self.s.search.archive_from_root = false;
         self.s.search.status.clear();
         self.s.search.source = "";
@@ -476,6 +510,22 @@ impl Drop for State {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn saved_filters_only_restart_searches_that_use_an_old_or_new_name() {
+        let mut state = State::default();
+        let filters = Arc::new(SavedFilters::new([("tz", "ext:pdf")]));
+        state.text = "doc:tz:report".into();
+        assert!(!state.replace_filters(filters.clone()));
+        state.text = "tz:report".into();
+        assert!(!state.replace_filters(filters.clone()));
+        assert!(state.replace_filters(Arc::default()));
+        assert!(state.replace_filters(filters));
+        let changed = Arc::new(SavedFilters::new([("tz", "content:one")]));
+        assert!(state.replace_filters(changed));
+        state.text = "report".into();
+        assert!(!state.replace_filters(Arc::default()));
+    }
+
     #[test]
     fn reported_folder_is_empty_while_search_results_are_active() {
         let mut p =

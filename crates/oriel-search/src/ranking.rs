@@ -2,7 +2,7 @@ use crate::{
     best::best_matches,
     folders::FolderFilter,
     scoring::{can_refine, ScoreScratch},
-    Corpus, EntryId, LocalDateTime, MatchClass, NameId, NameScorer, SearchQuery,
+    Corpus, EntryId, LocalDateTime, MatchClass, NameId, NameScorer, SavedFilters, SearchQuery,
 };
 use std::{
     collections::VecDeque,
@@ -105,6 +105,7 @@ fn no_boost(_: EntryId) -> f32 {
 /// order the remaining shown entries by class and EntryId only. Thus only the
 /// fully ranked prefix has complete frecency/length/depth/name ordering.
 pub struct SearchHooks<'a> {
+    pub filters: &'a SavedFilters,
     /// Frecency injected by the caller; may capture read-only action-log data.
     pub boost: &'a (dyn Fn(EntryId) -> f32 + Sync),
     /// Optional last-pick store. Corpus searches interpret keys as relative paths.
@@ -120,6 +121,7 @@ impl Default for SearchHooks<'_> {
     fn default() -> Self {
         Self {
             boost: &no_boost,
+            filters: SavedFilters::empty(),
             picks: None,
             limit: 10_000,
             ranked: 500,
@@ -185,7 +187,7 @@ impl Session {
         hooks: &SearchHooks<'_>,
     ) -> &[SearchResult] {
         let started = Instant::now();
-        let query = SearchQuery::parse(text, now);
+        let query = SearchQuery::parse_with_filters(text, now, hooks.filters);
         if self.corpus != Some(corpus.identity) {
             *self = Self::default();
             self.corpus = Some(corpus.identity);
@@ -234,7 +236,7 @@ impl Session {
             self.candidates.push(name);
         }
         if !same_folders {
-            self.folders = FolderFilter::new(&query.filters.folders);
+            self.folders = FolderFilter::new(&query.filters.folders, &corpus.ancestors);
         }
         self.folders.read_new_names(corpus, hooks.threading);
         self.stats.name_time = started.elapsed();

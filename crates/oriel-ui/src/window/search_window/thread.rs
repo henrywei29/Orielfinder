@@ -469,6 +469,10 @@ impl SearchWindow {
         };
         let current = self.store.snapshot();
         if settings {
+            // Opening already asks the worker to read the latest settings.
+            if self.phase != Phase::Hidden {
+                self.engine.settings_changed();
+            }
             self.surface.follow_settings(&current, system)?;
             self.animate = appearance::animations_enabled(&current);
             self.wheel_lines = platform::wheel_lines();

@@ -3,11 +3,18 @@
 use crate::{
     ranking::{evaluate, Candidate},
     scoring::NameScorer,
-    Corpus, EntryId, Threading,
+    Corpus, EntryId, PreparedName, Threading,
 };
 
 /// Every folder of a query has a bit of its own.
 pub(crate) const MOST_FOLDERS: usize = u64::BITS as usize;
+
+/// `D:\work\`: such a path is meant from the drive down, wherever the search begins.
+pub(crate) fn starts_with_drive(path: &[String]) -> bool {
+    path.first().is_some_and(
+        |first| matches!(first.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic()),
+    )
+}
 
 /// Keeps what it knows about the corpus, so that an entry is only looked at once while the
 /// corpus grows. The folders of a path have to follow each other from the top down, with others
@@ -18,6 +25,8 @@ pub(crate) struct FolderFilter {
     scorers: Vec<NameScorer>,
     /// The first folder of every path.
     path_starts: u64,
+    /// The folders of the query that are found in what holds the corpus.
+    found_above_root: u64,
     /// For each name of a folder: the folders of the query that have such a name.
     matches_of_name: Vec<u64>,
     names_seen: usize,
@@ -27,15 +36,31 @@ pub(crate) struct FolderFilter {
 }
 
 impl FolderFilter {
-    pub fn new(paths: &[Vec<String>]) -> Self {
+    pub fn new(paths: &[Vec<String>], ancestors: &[PreparedName]) -> Self {
         let mut filter = Self::default();
         for path in paths {
-            filter.path_starts |= 1 << filter.scorers.len();
+            let start = filter.scorers.len();
+            filter.path_starts |= 1 << start;
             filter
                 .scorers
                 .extend(path.iter().map(|folder| NameScorer::for_folder(folder)));
+            if starts_with_drive(path) {
+                filter.match_ancestors(start, ancestors);
+            }
         }
         filter
+    }
+
+    fn match_ancestors(&mut self, mut next: usize, ancestors: &[PreparedName]) {
+        for folder in ancestors {
+            let Some(scorer) = self.scorers.get(next) else {
+                break;
+            };
+            if scorer.score(folder).is_some() {
+                self.found_above_root |= 1 << next;
+                next += 1;
+            }
+        }
     }
 
     pub fn read_new_names(&mut self, corpus: &Corpus, threading: Threading) {
@@ -78,6 +103,8 @@ impl FolderFilter {
     }
 
     fn found_above(&self, parent: Option<EntryId>) -> u64 {
-        parent.map_or(0, |parent| self.found_down_to[parent.0 as usize])
+        parent.map_or(self.found_above_root, |parent| {
+            self.found_down_to[parent.0 as usize]
+        })
     }
 }

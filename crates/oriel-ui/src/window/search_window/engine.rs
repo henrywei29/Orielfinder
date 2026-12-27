@@ -136,6 +136,7 @@ pub(super) struct LoadedSnapshot {
 pub(super) struct Inbox {
     pub lifecycle: VecDeque<LifecycleEvent>,
     pub index_changed: bool,
+    pub settings_changed: bool,
     pub query: Option<QueryRequest>,
     pub picks: VecDeque<PickRecord>,
     pub merged_recent: Option<(u64, Vec<RecentItem>)>,
@@ -257,6 +258,13 @@ impl Engine {
     pub fn program_files(&self) -> Arc<ProgramFiles> {
         let files = self.shared.program_files.lock();
         files.unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn settings_changed(&self) {
+        let mut inbox = self.shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
+        inbox.settings_changed = true;
+        drop(inbox);
+        self.wake();
     }
 
     pub fn index_changed(&self) {

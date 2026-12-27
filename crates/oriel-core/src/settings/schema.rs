@@ -673,6 +673,7 @@ pub static SETTINGS: &[SettingSpec] = &[
     j!("SearchWindowWebJson", "", usual_or_own, NextUse, true),
     j!("SearchWindowCommandsJson", "", usual_or_own, NextUse, true),
     j!("SearchWindowActionsJson", "", usual_or_own, NextUse, true),
+    j!("SearchFiltersJson", "", usual_or_own, NextUse, true),
     s!(
         "RecentItemsJson",
         [],

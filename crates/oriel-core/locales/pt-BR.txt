@@ -1114,6 +1114,11 @@ Settings_CommandLine	Linha de comando
 Settings_CommandFormat	Sem espaços na palavra-chave. Feche todas as aspas. Use {0} e {1} apenas como argumentos simples do programa.
 Settings_Actions	Ações personalizadas
 Settings_ActionFormat	Feche todas as aspas. Use {0} e {1} apenas como argumentos simples do programa.
+Settings_Filters	Filtros personalizados
+Settings_FilterCondition	Condição de pesquisa
+Settings_FilterFormat	O nome não pode conter espaços, dois-pontos, aspas nem barras, nem começar com um sinal de menos. Também não pode ser uma única letra de A a Z nem um prefixo existente como doc ou ext.
+Settings_FilterNameExample	desenhos
+Settings_FilterConditionExample	D:\\Projetos\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	“{0}” está em uso por outro aplicativo e, por isso, não abre a janela de pesquisa.
 SearchWindow_Actions	Ações
 SearchWindow_ControlPanel	Painel de Controle

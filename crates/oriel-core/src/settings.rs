@@ -8,6 +8,7 @@ use crate::{
     custom_action::{actions_from_json, CustomAction},
     custom_command::{commands_from_json, usual_commands, CustomCommand},
     language::Lang,
+    search_filter::{filters_from_json, SearchFilter},
     web_search::{searches_from_json, usual_searches, WebSearch},
 };
 pub use changes::ChangeRecord;
@@ -47,6 +48,7 @@ pub const KEY_SEARCH_WINDOW_WEB_ENABLED: &str = "SearchWindowWebEnabled";
 pub const KEY_SEARCH_WINDOW_WEB_JSON: &str = "SearchWindowWebJson";
 pub const KEY_SEARCH_WINDOW_COMMANDS_JSON: &str = "SearchWindowCommandsJson";
 pub const KEY_SEARCH_WINDOW_ACTIONS_JSON: &str = "SearchWindowActionsJson";
+pub const KEY_SEARCH_FILTERS_JSON: &str = "SearchFiltersJson";
 
 impl Settings {
     pub fn zip_legacy_code_page(&self) -> u32 {
@@ -90,6 +92,12 @@ impl Settings {
     pub fn custom_actions(&self) -> Vec<CustomAction> {
         self.string_value(KEY_SEARCH_WINDOW_ACTIONS_JSON)
             .and_then(actions_from_json)
+            .unwrap_or_default()
+    }
+
+    pub fn search_filters(&self) -> Vec<SearchFilter> {
+        self.string_value(KEY_SEARCH_FILTERS_JSON)
+            .and_then(filters_from_json)
             .unwrap_or_default()
     }
     fn index_paths(&self, key: &str) -> Option<Vec<PathBuf>> {
@@ -1758,6 +1766,24 @@ mod search_window_settings_tests {
             settings.set_string(KEY_SEARCH_WINDOW_COMMANDS_JSON, saved);
             assert_eq!(settings.custom_commands().len(), expected);
         }
+    }
+
+    #[test]
+    fn search_filters_default_to_empty_and_keep_nonempty_pairs() {
+        let mut settings = Settings::default();
+        let spec = schema::find(KEY_SEARCH_FILTERS_JSON).unwrap();
+        assert!(spec.backup);
+        assert!(settings.search_filters().is_empty());
+        let saved = r#"[["图纸","D:\\工程\\ ext:dwg"],[" ","x"],["ext","plain"],["ok"," "],7]"#;
+        assert_eq!(spec.normalize(saved.into()), saved);
+        settings.set_string(KEY_SEARCH_FILTERS_JSON, saved);
+        let filters = settings.search_filters();
+        assert_eq!(filters.len(), 2);
+        assert_eq!(filters[0].fields(), ["图纸", r"D:\工程\ ext:dwg"]);
+        assert!(filters[1].is_called("EXT"));
+        let json = crate::search_filter::filters_to_json(&filters);
+        assert_eq!(filters_from_json(&json), Some(filters));
+        assert_eq!(filters_from_json(""), None);
     }
 
     #[test]

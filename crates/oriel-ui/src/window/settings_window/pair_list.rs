@@ -4,7 +4,8 @@
 use super::*;
 use crate::controls::{ButtonStyle, CardRow, TextBox};
 use oriel_core::{
-    custom_action::CustomAction, custom_command::CustomCommand, web_search::WebSearch,
+    custom_action::CustomAction, custom_command::CustomCommand, search_filter::SearchFilter,
+    web_search::WebSearch,
 };
 
 /// The number of the first box of all lists among the text boxes of Windows.
@@ -29,6 +30,9 @@ pub(super) trait Pair: Clone {
     fn saved_in(settings: &Settings) -> Vec<Self>;
     fn to_json(entries: &[Self]) -> String;
     fn is_shown(settings: &Settings) -> bool;
+    fn is_enabled(settings: &Settings) -> bool {
+        settings.search_window_enabled()
+    }
 
     /// The empty boxes show this one.
     fn example() -> Self;
@@ -54,7 +58,12 @@ pub(super) struct PairList {
 
 /// `None` if the control is no box of a list.
 pub(super) fn native_id(id: &str) -> Option<usize> {
-    let lists = [WebSearch::LIST, CustomCommand::LIST, CustomAction::LIST];
+    let lists = [
+        WebSearch::LIST,
+        CustomCommand::LIST,
+        CustomAction::LIST,
+        SearchFilter::LIST,
+    ];
     lists.iter().find_map(|list| list.native_id(id))
 }
 
@@ -180,7 +189,7 @@ pub(super) fn rows<T: Pair>(controls: &[Control]) -> Vec<CardRow> {
 
 pub(super) fn update<T: Pair>(controls: &mut [Control], settings: &Settings, editing: &Editing<T>) {
     let list = T::LIST;
-    let (is_shown, can_be_used) = (T::is_shown(settings), settings.search_window_enabled());
+    let (is_shown, can_be_used) = (T::is_shown(settings), T::is_enabled(settings));
     let is_open = is_shown && can_be_used && editing.is_open;
     let edit_name = if is_open {
         TextKey::OK
@@ -453,6 +462,56 @@ mod tests {
         assert_eq!(list.write(0, EMPTY).as_deref(), Some("[]"));
         list.settings.set_string(T::SETTING, "[]");
         assert!(T::saved_in(&list.settings).is_empty());
+    }
+
+    #[test]
+    fn a_bad_filter_name_marks_only_the_left_box_and_other_rows_still_save() {
+        let mut list = Opened::<SearchFilter>::new(["tz", "ext:dwg"]);
+        for name in ["ext", "D", "two words", "-old", "a：b"] {
+            assert_eq!(list.write(0, [name, "plain"]), None);
+            assert_eq!(list.is_marked(0), [true, false]);
+        }
+        let json = list.write(1, ["甲", "施工"]).unwrap();
+        assert_eq!(json, r#"[["tz","ext:dwg"],["甲","施工"]]"#);
+        assert_eq!(list.is_marked(0), [true, false]);
+    }
+
+    #[test]
+    fn a_blank_filter_condition_is_an_unfinished_row_without_a_name_error() {
+        let mut list = Opened::<SearchFilter>::new(["tz", "ext:dwg"]);
+        assert_eq!(list.write(0, ["tz", "   "]), None);
+        assert_eq!(list.is_marked(0), [false, false]);
+        assert_eq!(list.saved(), [["tz", "ext:dwg"]]);
+    }
+
+    #[test]
+    fn only_filters_can_open_with_the_search_window_disabled() {
+        fn can_open<T: Pair>(settings: &Settings) -> bool {
+            let mut controls = build::<T>(settings);
+            update::<T>(&mut controls, settings, &Editing::open(settings));
+            let first = T::LIST.start(&controls).unwrap();
+            controls[0].enabled && controls[0].visible && controls[first].visible
+        }
+        let mut settings = Settings::default();
+        settings.set_bool("SearchWindowEnabled", false);
+        assert!(can_open::<SearchFilter>(&settings));
+        assert!(!can_open::<WebSearch>(&settings));
+        assert!(!can_open::<CustomCommand>(&settings));
+        assert!(!can_open::<CustomAction>(&settings));
+    }
+
+    #[test]
+    fn every_language_has_a_usable_filter_example() {
+        let _guard = crate::test_language::ProcessLanguage::capture();
+        let mut settings = Settings::default();
+        for lang in oriel_core::language::Lang::ALL {
+            settings.set_string("Language", lang.code());
+            assert_eq!(language::initialize(&settings), lang);
+            let example = SearchFilter::example();
+            let [name, condition] = example.fields();
+            assert!(SearchFilter::parse([name, condition]).is_ok());
+            assert!(condition.starts_with(r"D:\") && condition.ends_with(r"\ ext:dwg;dxf"));
+        }
     }
 
     #[test]

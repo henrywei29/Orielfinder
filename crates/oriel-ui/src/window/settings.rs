@@ -79,6 +79,10 @@ impl LiveApply {
             self.register("ShowCheckboxes", checkboxes);
             self.register("ExplicitViewGroupBy", grouping);
             self.register("PreviewZoomModifier", preview_zoom);
+            self.register(
+                oriel_core::settings::KEY_SEARCH_FILTERS_JSON,
+                search_filters,
+            );
             for key in ["showHiddenFiles", "showFileExtensions"] {
                 self.register(key, browsing);
             }
@@ -165,6 +169,10 @@ fn zip(app: &mut App, _: &[String]) {
     oriel_fs::archive::set_code_page(app.settings.zip_legacy_code_page());
     app.zip_codepage_changed();
 }
+fn search_filters(app: &mut App, _: &[String]) {
+    app.each_pane(|pane, ctx| pane.search_filters_changed(ctx));
+}
+
 fn browsing(app: &mut App, keys: &[String]) {
     let hidden = app.settings.get_bool("showHiddenFiles").unwrap_or(false);
     let extensions = app.settings.get_bool("showFileExtensions").unwrap_or(true);

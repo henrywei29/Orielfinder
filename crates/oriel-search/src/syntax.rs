@@ -4,32 +4,83 @@ use crate::{
     date,
     exclusion::Exclusion,
     filters::{self, FileKind},
-    folders::MOST_FOLDERS,
+    folders::{starts_with_drive, MOST_FOLDERS},
+    name::eq_ignore_case,
     LocalDateTime, NameMatcher, SearchQuery, WildcardMatcher,
 };
 
 const FOLDER_SEPARATORS: [char; 2] = ['/', '\\'];
 
-pub(crate) fn parse(text: &str, now: LocalDateTime) -> SearchQuery {
+/// The user's names for conditions. With `tz` for `D:\work\ ext:dwg`, the query `tz:plan`
+/// finds the same as `D:\work\ ext:dwg plan`.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct SavedFilters(Vec<(String, String)>);
+
+impl SavedFilters {
+    pub(crate) fn empty() -> &'static Self {
+        static EMPTY: SavedFilters = SavedFilters(Vec::new());
+        &EMPTY
+    }
+
+    /// Names that cannot be used are left out. Of two equal names the first one counts.
+    pub fn new<'a>(pairs: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        let usable = pairs.into_iter().filter(|(name, _)| is_filter_name(name));
+        Self(
+            usable
+                .map(|(name, condition)| (name.to_owned(), condition.to_owned()))
+                .collect(),
+        )
+    }
+
+    fn get(&self, name: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(key, _)| eq_ignore_case(key, name))
+            .map(|(_, condition)| condition.as_str())
+    }
+
+    /// If the text begins with a name and a colon: the condition, and what follows the colon.
+    fn take_name<'a, 'b>(&'a self, text: &'b str) -> Option<(&'a str, &'b str)> {
+        let (name, after_colon) = text.split_once([':', '：'])?;
+        Some((self.get(name)?, after_colon))
+    }
+}
+
+/// Whether a saved filter can have this name. All other names already mean something in a
+/// query: `D:` is a drive, a minus sign excludes, quotes and spaces end a word, slashes stand
+/// for folders, and `ext:` belongs to the search itself.
+pub fn is_filter_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && !name.contains(char::is_whitespace)
+        && !name.contains([':', '：', '"', '\'', '\\', '/'])
+        && !matches!(name.as_bytes(), [letter] if letter.is_ascii_alphabetic())
+        && Prefix::named(name).is_none()
+}
+
+pub(crate) fn parse(text: &str, now: LocalDateTime, filters: &SavedFilters) -> SearchQuery {
     let mut parser = Parser {
         now,
         query: SearchQuery::default(),
         name: Vec::new(),
         extension_patterns: Vec::new(),
     };
-    for word in words(text) {
-        match word {
-            Word::Plain(word) => parser.read_plain(word),
-            Word::Phrase(phrase) => parser.read_phrase(phrase),
-            Word::ExcludedPhrase(phrase) => parser.exclude(Exclusion::Text(phrase.to_owned())),
-            Word::Literal(word) => parser.name.push(word),
-        }
+    let mut rest = text.trim_start();
+    while !rest.is_empty() {
+        rest = match filters.take_name(rest) {
+            Some((condition, after_colon)) => {
+                parser.query.used_filter = true;
+                parser.read_condition(condition);
+                after_colon.trim_start()
+            }
+            None => parser.read_word(rest),
+        };
     }
     parser.finish()
 }
 
 /// Whether a word is `content:` with or without a value.
-pub fn is_content_filter(word: &str) -> bool {
+fn is_content_filter(word: &str) -> bool {
     matches!(
         split_prefix(word),
         Some((Prefix::Filter(Filter::Content), _))
@@ -60,17 +111,6 @@ enum Word<'a> {
     ExcludedPhrase(&'a str),
     /// `-""`: not an exclusion, kept as literal name text.
     Literal(&'a str),
-}
-
-fn words(text: &str) -> Vec<Word<'_>> {
-    let mut words = Vec::new();
-    let mut rest = text.trim_start();
-    while !rest.is_empty() {
-        let (word, after) = take_word(rest);
-        words.push(word);
-        rest = after.trim_start();
-    }
-    words
 }
 
 fn take_word(text: &str) -> (Word<'_>, &str) {
@@ -174,6 +214,27 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
+    /// A condition is read on its own: a quote that is not closed in it ends with it. The names
+    /// of filters mean nothing here, so that a condition cannot lead back to itself.
+    fn read_condition(&mut self, condition: &'a str) {
+        let mut rest = condition.trim_start();
+        while !rest.is_empty() {
+            rest = self.read_word(rest);
+        }
+    }
+
+    /// Returns the text from the next word on.
+    fn read_word(&mut self, text: &'a str) -> &'a str {
+        let (word, after) = take_word(text);
+        match word {
+            Word::Plain(word) => self.read_plain(word),
+            Word::Phrase(phrase) => self.read_phrase(phrase),
+            Word::ExcludedPhrase(phrase) => self.exclude(Exclusion::Text(phrase.to_owned())),
+            Word::Literal(word) => self.name.push(word),
+        }
+        after.trim_start()
+    }
+
     fn read_plain(&mut self, word: &'a str) {
         if let Some(after_minus) = word.strip_prefix('-') {
             match read_exclusion(after_minus) {
@@ -224,7 +285,10 @@ impl<'a> Parser<'a> {
         let filters = &mut self.query.filters;
         let value = value.trim();
         match filter {
-            Filter::Content => replace(&mut filters.content, read_content(value)),
+            Filter::Content => {
+                self.query.mentions_content = true;
+                replace(&mut filters.content, read_content(value))
+            }
             Filter::Date => replace(&mut filters.date, date::parse_date(value, self.now)),
             Filter::Kind => replace(&mut filters.kind, FileKind::parse(value)),
             Filter::Size => replace(&mut filters.size, filters::parse_size(value)),
@@ -271,6 +335,11 @@ impl<'a> Parser<'a> {
 
     fn add_folders(&mut self, path: Vec<String>) -> bool {
         let paths = &mut self.query.filters.folders;
+        // Two saved filters can both begin with it. No drive is inside another folder, so the
+        // second one asks for nothing new.
+        if starts_with_drive(&path) && paths.contains(&path) {
+            return true;
+        }
         if paths.iter().map(Vec::len).sum::<usize>() + path.len() > MOST_FOLDERS {
             return false;
         }

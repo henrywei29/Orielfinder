@@ -34,7 +34,7 @@ fn items(programs: Vec<Program>, settings: Vec<Setting>) -> SystemItems {
 }
 
 fn find(items: &mut SystemItems, text: &str) -> FoundItems {
-    items.find(text, now(), &Picks::default())
+    items.find(text, now(), &Picks::default(), &SavedFilters::default())
 }
 
 fn address_of(setting: &Setting) -> String {
@@ -201,7 +201,7 @@ fn what_was_chosen_the_last_time_is_known_again() {
         .address()
         .into_owned();
     picks.record("pai", pick_key(&program));
-    let found = items.find("pai", now(), &picks);
+    let found = items.find("pai", now(), &picks, &SavedFilters::default());
     assert_eq!(names(&found.programs), ["Paint", "Paintbrush"]);
     assert_eq!(is_picked(&found.programs), [false, true]);
     assert_eq!(is_picked(&found.settings), [false; MOST_SETTINGS]);
@@ -211,7 +211,7 @@ fn what_was_chosen_the_last_time_is_known_again() {
         "pai",
         pick_key(&address_of(&setting("Paint d", false, &[]))),
     );
-    let found = items.find("pai", now(), &picks);
+    let found = items.find("pai", now(), &picks, &SavedFilters::default());
     assert_eq!(found.settings[0].row.name, "Paint d");
     assert!(found.settings[0].is_picked);
 }

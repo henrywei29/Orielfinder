@@ -257,6 +257,20 @@ impl Program {
         }
     }
 
+    fn wait_for_rows_in_main_window(&mut self, text: &str, rows: usize) {
+        let started = Instant::now();
+        loop {
+            let state = self.run.event("tab:search:state", "search_state");
+            if state["query"] == text
+                && state["done"] == "true"
+                && number(&state, "rows") as usize == rows
+            {
+                return;
+            }
+            assert!(started.elapsed() < TIMEOUT, "{state}");
+        }
+    }
+
     /// The state of one control on the open settings page.
     fn control(&mut self, id: &str) -> Value {
         let details = object(&self.run.state(), "control_details");
@@ -718,6 +732,29 @@ fn the_user_can_add_a_website() {
     program.run.wait(|e| count(e, "settings_changed") > changes);
     program.open();
     assert_eq!(program.rows_for("qzx qzx"), 1);
+}
+
+// ---- Saved filters ----
+
+#[test]
+fn a_saved_filter_works_in_both_searches_and_a_change_is_searched_again() {
+    const CONDITION_OF_FIRST_FILTER: i32 = 407;
+    // The main window only searches its own folder, which is somewhere on this drive.
+    let drive = &env!("CARGO_TARGET_TMPDIR")[..3];
+    let filters = json::json!([["qz", format!("{drive} first")]]).to_string();
+    let settings = [("SearchFiltersJson", filters.into())];
+    let mut program = Program::with_settings(&settings, some_files);
+    program.run.hook("tab:search:type:qz:");
+    program.wait_for_rows_in_main_window("qz:", 1);
+
+    program.open_settings();
+    program.run.hook("settings:click:search.filtersEdit");
+    program.wait_until_visible("search.filters.0.right", true);
+    program.write_into_box(CONDITION_OF_FIRST_FILTER, &format!("{drive} note"));
+    program.wait_for_rows_in_main_window("qz:", 2);
+
+    program.open();
+    assert_eq!(program.rows_for("qz:"), 2);
 }
 
 // ---- The preview ----

@@ -4,13 +4,12 @@
 //! are there. They are only in memory.
 
 use super::{
-    catalog::is_content_query,
     engine::{normalize_pick_query, pick_key},
     found::{Found, ProgramRank},
     name_list::{NameList, SearchName},
     rows::{FileTarget, Row, Setting},
 };
-use oriel_search::{LocalDateTime, MatchClass, Picks, SearchQuery};
+use oriel_search::{LocalDateTime, MatchClass, Picks, SavedFilters, SearchQuery};
 use oriel_shell::system_items::{self, Program, Programs};
 use std::{
     collections::HashSet,
@@ -198,9 +197,15 @@ impl SystemItems {
     }
 
     /// Whoever writes a filter, a folder or a wildcard is looking for files.
-    pub fn find(&mut self, text: &str, now: LocalDateTime, picks: &Picks) -> FoundItems {
-        let query = SearchQuery::parse(text, now);
-        if !query.is_plain_name() || is_content_query(text, &query) {
+    pub fn find(
+        &mut self,
+        text: &str,
+        now: LocalDateTime,
+        picks: &Picks,
+        filters: &SavedFilters,
+    ) -> FoundItems {
+        let query = SearchQuery::parse_with_filters(text, now, filters);
+        if !query.is_plain_name() || query.is_content_query() {
             return FoundItems::default();
         }
         let picked = picks.lookup(text);
