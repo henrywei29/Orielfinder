@@ -620,7 +620,7 @@ impl Pane<'_> {
         if self.refuse_write(ctx, None) {
             return;
         }
-        if self.category().is_some() {
+        if self.s.has_no_folder() {
             return;
         }
         let Some(t) = self.file_target(ctx) else {
@@ -847,7 +847,7 @@ impl Pane<'_> {
         if self.refuse_write(ctx, None) {
             return;
         }
-        if self.category().is_some() {
+        if self.s.has_no_folder() {
             return;
         }
         let Some(t) = self.file_target(ctx) else {
@@ -904,7 +904,7 @@ impl Pane<'_> {
         if self.refuse_write(ctx, None) {
             return;
         }
-        if self.category().is_some() {
+        if self.s.has_no_folder() {
             return;
         }
         let Some(t) = self.file_target(ctx) else {
@@ -1285,9 +1285,14 @@ impl Pane<'_> {
         }
         ctx.changed(true);
     }
+    pub(super) fn target_with_properties(&self, ctx: &PaneContext<'_>) -> Option<Target> {
+        let target = self.file_target(ctx)?;
+        let is_about_the_page = target.items.is_empty();
+        (!is_about_the_page || !self.s.has_no_folder()).then_some(target)
+    }
     /// Alt+Enter: properties of the selection, or of the folder itself.
     pub(crate) fn properties(&mut self, ctx: &mut PaneContext<'_>) {
-        let Some(t) = self.file_target(ctx) else {
+        let Some(t) = self.target_with_properties(ctx) else {
             return;
         };
         if oriel_ops::remote::is_remote(&t.folder) {

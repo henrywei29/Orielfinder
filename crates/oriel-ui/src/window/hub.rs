@@ -58,6 +58,8 @@ pub(crate) enum Forward {
         name: String,
     },
     Special(Location),
+    /// Search the whole computer for this text in a new tab.
+    SearchComputer(String),
     /// The shortcut of the search window does nothing. The text says why.
     ShortcutTaken(String),
     /// The search window has no Quick Look of its own.

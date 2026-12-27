@@ -1107,6 +1107,8 @@ Settings_IndexBuilding	インデックス：構築中（{0} 項目）
 Settings_IndexReady	インデックス：準備完了（{0} 項目）
 Settings_IndexDisabled	インデックス：無効
 Settings_IndexError	インデックス：エラー
+Search_WholeComputer	コンピューター全体
+Search_Incomplete	 · 結果は不完全です
 Settings_PickerFailed	フォルダー選択ダイアログを開けませんでした。
 Settings_AskCopilot	Copilot に質問
 Settings_ProductIcon	アプリのアイコン

@@ -1,7 +1,10 @@
 //! Per-pane search presentation. The original model/views are moved aside once,
 //! never overwritten by replacement queries. All actual paths stay in the model.
 use super::*;
-use crate::window::search::worker::{self, Request, Snapshot};
+use crate::window::search::{
+    worker::{self, Request, Snapshot},
+    SearchScope,
+};
 use oriel_search::{SavedFilters, SearchQuery};
 use std::{
     path::{Path, PathBuf},
@@ -12,13 +15,15 @@ pub(crate) struct Saved {
     model: FolderModel,
     views: Views,
     path: PathBuf,
+    /// The page below the search: a folder, or Home for a search of the whole computer.
+    location: special::Location,
 }
 #[derive(Default)]
 pub(crate) struct State {
     saved: Option<Box<Saved>>,
     saved_dirty: bool,
     pub text: String,
-    pub root: PathBuf,
+    pub scope: SearchScope,
     archive_from_root: bool,
     filters: Arc<SavedFilters>,
     /// What the shown search looks for inside of files. Another word needs another search.
@@ -89,6 +94,9 @@ impl State {
     pub fn active(&self) -> bool {
         self.saved.is_some()
     }
+    pub(crate) fn is_whole_computer(&self) -> bool {
+        self.active() && self.scope.is_computer()
+    }
     fn accepts(&self, generation: u64) -> bool {
         self.active() && self.generation == generation
     }
@@ -97,6 +105,7 @@ impl State {
         model: &mut FolderModel,
         views: &mut Views,
         path: &Path,
+        location: special::Location,
         next_model: FolderModel,
         next_views: Views,
     ) {
@@ -105,7 +114,25 @@ impl State {
                 model: std::mem::replace(model, next_model),
                 views: std::mem::replace(views, next_views),
                 path: path.to_path_buf(),
+                location,
             }));
+        }
+    }
+}
+
+impl PaneState {
+    /// Whether the search box works on this page.
+    pub(crate) fn can_search(&self) -> bool {
+        use special::Location;
+        if self.log_page.open {
+            return false;
+        }
+        match self.location {
+            Location::RecycleBin => true,
+            Location::Folder => {
+                self.search.is_whole_computer() || searchable_root(&self.navigation.current)
+            }
+            Location::Home | Location::DiskUsage => false,
         }
     }
 }
@@ -185,10 +212,8 @@ impl SearchAnchor {
 impl Pane<'_> {
     pub(crate) fn record_search_pick(&self, path: &Path) {
         if self.s.search.active() {
-            if let Ok(relative) = path.strip_prefix(&self.s.search.root) {
-                self.w
-                    .search
-                    .pick(&self.s.search.text, relative.to_string_lossy().into_owned());
+            if let Some(pick) = self.s.search.scope.pick_for(&self.s.search.text, path) {
+                self.w.search.pick(pick);
             }
         }
     }
@@ -216,19 +241,13 @@ impl Pane<'_> {
         }
     }
 
-    pub(crate) fn search_allowed(&self) -> bool {
-        self.s.location == special::Location::RecycleBin
-            || (self.s.location == special::Location::Folder
-                && !self.s.log_page.open
-                && searchable_root(&self.s.navigation.current))
-    }
-
     /// Starting a search in another pane stops this pane's search.
     pub(crate) fn has_the_search_of_the_window(&self) -> bool {
         let running = self.w.search.active.as_ref();
         running.is_some_and(|(pane, run, _)| *pane == self.s.id && *run == self.s.search.run)
     }
 
+    /// The text of the search box.
     pub(crate) fn search_text(
         &mut self,
         ctx: &mut PaneContext<'_>,
@@ -236,7 +255,7 @@ impl Pane<'_> {
         from_root: bool,
         started: Instant,
     ) {
-        if !ctx.first_frame || !self.search_allowed() {
+        if !ctx.first_frame || !self.s.can_search() {
             return;
         }
         if !from_root
@@ -258,42 +277,67 @@ impl Pane<'_> {
             self.s.search.text = text.to_owned();
             return;
         }
-        let first = if self.s.search.active() {
-            self.s
-                .search
-                .saved
-                .as_ref()
-                .and_then(|s| s.views.miller.path(0))
-        } else {
-            self.s.views.miller.path(0)
+        if let Some((scope, archive_from_root)) = self.scope_of_search_box(from_root) {
+            self.search_in(ctx, scope, archive_from_root, started);
+        }
+    }
+
+    /// Shows the results of the whole computer. The page on screen comes back after the search.
+    pub(crate) fn search_computer(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        text: &str,
+        started: Instant,
+    ) {
+        self.s.search.text = text.to_owned();
+        self.search_in(ctx, SearchScope::Computer, false, started);
+    }
+
+    /// Where a new text is searched, and whether an archive is searched from its top.
+    fn scope_of_search_box(&self, from_root: bool) -> Option<(SearchScope, bool)> {
+        let search = &self.s.search;
+        if search.is_whole_computer() {
+            return Some((SearchScope::Computer, false));
+        }
+        let current_folder = self.s.navigation.current.as_path();
+        let miller = &self.s.views.miller;
+        let first_column = match &search.saved {
+            Some(saved) => saved.views.miller.path(0),
+            None => miller.path(0),
         };
-        let current = if self.s.search.active() {
-            &self.s.search.root
+        let folder = if let Some(folder) = search.scope.folder().filter(|_| search.active()) {
+            folder
         } else if self.in_miller()
-            && oriel_core::location::archive_location(&self.s.navigation.current).is_none()
+            && oriel_core::location::archive_location(current_folder).is_none()
         {
-            self.s
-                .views
-                .miller
-                .path(self.s.views.miller.active_index())
-                .unwrap_or(&self.s.navigation.current)
+            miller.path(miller.active_index()).unwrap_or(current_folder)
         } else {
-            &self.s.navigation.current
+            current_folder
         };
-        let Some(root) = root_for(current, first, from_root, true) else {
-            return;
-        };
-        let archive_from_root = (from_root || self.s.search.archive_from_root)
+        let root = root_for(folder, first_column, from_root, true)?;
+        let archive_from_root = (from_root || search.archive_from_root)
             && oriel_core::location::archive_location(&root).is_some();
+        Some((SearchScope::Folder(root), archive_from_root))
+    }
+
+    /// Searches for the text of the state. A search that is already there goes on if it can.
+    fn search_in(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        scope: SearchScope,
+        archive_from_root: bool,
+        started: Instant,
+    ) {
+        let text = self.s.search.text.clone();
         if !self.s.search.active() {
             self.s.search.filters = Arc::new(worker::saved_filters(ctx.settings));
         }
-        let content = worker::content_term(text, &self.s.search.filters);
+        let content = worker::content_term(&text, &self.s.search.filters);
         let restart = self.s.search.content != content
             || archive_from_root != self.s.search.archive_from_root
             || !self.s.search.active()
             || self.s.search.token.is_cancelled()
-            || root != self.s.search.root
+            || scope != self.s.search.scope
             || !self.has_the_search_of_the_window();
         if restart {
             self.w.shell.message = None;
@@ -303,14 +347,17 @@ impl Pane<'_> {
             self.s.search.token.cancel();
             self.s.search.token = Default::default();
             self.s.search.run = self.w.search.next_generation();
-            self.s.search.root = root.clone();
+            self.s.search.scope = scope.clone();
             self.s.search.archive_from_root = archive_from_root;
             self.s.search.source = "";
             self.s.search.first_painted = false;
             self.s.search.walk_reported = false;
             self.s.search.snapshots_received = 0;
             self.s.search.rows_applied = 0;
+            let current_folder = scope.current_folder();
             if self.s.search.saved.is_none() {
+                let location = self.s.location;
+                self.leave_special(ctx);
                 self.finish_rename(ctx, false, false);
                 self.stop_watch(ctx, false);
                 self.cancel_miller_open(ctx);
@@ -323,7 +370,7 @@ impl Pane<'_> {
                 let mut model = FolderModel::new(self.s.model.strings);
                 model.show_hidden = self.s.model.show_hidden;
                 model.set_show_file_extensions(self.s.model.show_file_extensions());
-                model.root = root.clone();
+                model.root = current_folder.clone();
                 let mut views = Views::new(self.s.views.mode, self.s.model.strings);
                 views.details = crate::views::details::Details::with_prefs(
                     self.s.views.details.prefs().clone(),
@@ -335,19 +382,24 @@ impl Pane<'_> {
                     &mut self.s.model,
                     &mut self.s.views,
                     &self.s.navigation.current,
+                    location,
                     model,
                     views,
                 );
             }
-            self.s.navigation.current = root.clone();
-            self.s.model.root = root.clone();
-            self.s.views.miller.show_search(&root);
+            self.s.navigation.current = current_folder.clone();
+            self.s.model.root = current_folder;
+            self.s.views.miller.show_search(&scope);
             self.s.search.status = self.s.model.strings.search_status(false, 0, 0, false);
             self.s.search.done = false;
+            if scope.is_computer() {
+                // Takes the free space of the tab before out of the status bar.
+                self.request_disk(ctx, self.s.navigation.current.clone());
+            }
             record(
                 ctx.diag,
                 "search_start",
-                &[("root", &root.to_string_lossy())],
+                &[("root", &scope.diagnostic_label())],
             );
         }
         self.s.search.content = content;
@@ -356,10 +408,10 @@ impl Pane<'_> {
             pane: self.s.id,
             run: self.s.search.run,
             generation: self.s.search.generation,
-            root,
+            scope,
             archive_from_root,
             filters: self.s.search.filters.clone(),
-            text: text.to_owned(),
+            text,
             hidden: self.s.model.show_hidden,
             started,
             cancel: self.s.search.token.clone(),
@@ -396,7 +448,9 @@ impl Pane<'_> {
             self.s.model.refresh_cloud();
             self.s.views.miller.refresh_cloud();
             self.s.navigation.current = saved.path;
-            if restore {
+            if saved.location != special::Location::Folder {
+                self.enter_special(ctx, saved.location);
+            } else if restore {
                 self.schedule_watch(ctx);
                 self.layout(ctx);
                 if saved_dirty || self.s.model.listing.is_none() {
@@ -412,11 +466,12 @@ impl Pane<'_> {
             return false;
         }
         if let Some(root) = snapshot.archive_root {
-            if root != self.s.search.root {
+            let next = SearchScope::Folder(root.clone());
+            if next != self.s.search.scope {
                 self.s.navigation.current = root.clone();
-                self.s.model.root = root.clone();
-                self.s.views.miller.show_search(&root);
-                self.s.search.root = root;
+                self.s.model.root = root;
+                self.s.views.miller.show_search(&next);
+                self.s.search.scope = next;
             }
         }
         let new_query = snapshot.text != self.s.search.text
@@ -446,20 +501,30 @@ impl Pane<'_> {
         self.s.search.distinct = snapshot.distinct;
         self.s.search.capped = snapshot.capped;
         self.s.search.done = snapshot.done;
-        self.s.search.status = self.s.model.strings.search_status(
-            snapshot.done,
-            snapshot.total,
-            snapshot.folders,
-            snapshot.capped,
-        );
-        if snapshot.total > 10_000 && snapshot.done {
-            self.s.search.status = self.s.model.strings.search_limited(snapshot.total);
-        }
-        if snapshot.capped {
-            self.s
-                .search
-                .status
-                .push_str(self.s.model.strings.search_corpus_cap());
+        if let Some(notice) = snapshot.index_notice {
+            self.s.search.status = notice.status_text(self.s.model.strings);
+        } else {
+            self.s.search.status = self.s.model.strings.search_status(
+                snapshot.done,
+                snapshot.total,
+                snapshot.folders,
+                snapshot.capped,
+            );
+            if snapshot.total > 10_000 && snapshot.done {
+                self.s.search.status = self.s.model.strings.search_limited(snapshot.total);
+            }
+            if snapshot.capped {
+                self.s
+                    .search
+                    .status
+                    .push_str(self.s.model.strings.search_corpus_cap());
+            }
+            if snapshot.is_incomplete {
+                self.s
+                    .search
+                    .status
+                    .push_str(self.s.model.strings.search_incomplete());
+            }
         }
         if let Some(message) = &snapshot.error {
             error(ctx.diag, message);
@@ -524,6 +589,9 @@ impl Drop for State {
         self.token.cancel();
     }
 }
+
+#[cfg(test)]
+mod whole_computer_tests;
 
 #[cfg(test)]
 mod tests {
@@ -637,6 +705,7 @@ mod tests {
             &mut p.s.model,
             &mut p.s.views,
             &p.s.navigation.current,
+            p.s.location,
             super::FolderModel::new(&crate::strings::EN),
             crate::views::Views::new(crate::views::ViewMode::Details, &crate::strings::EN),
         );
@@ -843,12 +912,15 @@ mod tests {
         model.selection.click(&model.indices, 0, false, false);
         let original_selection = model.selection.clone();
         let mut views = Views::new(ViewMode::MillerColumns, model.strings);
-        views.miller.show_search(&model.root);
+        views
+            .miller
+            .show_search(&SearchScope::Folder(model.root.clone()));
         let path = model.root.clone();
         state.save_once(
             &mut model,
             &mut views,
             &path,
+            special::Location::Folder,
             FolderModel::new(&crate::strings::EN),
             Views::new(ViewMode::MillerColumns, &crate::strings::EN),
         );
@@ -860,6 +932,7 @@ mod tests {
             &mut model,
             &mut views,
             Path::new("D:\\replacement"),
+            special::Location::Folder,
             FolderModel::new(&crate::strings::EN),
             Views::new(ViewMode::Details, &crate::strings::EN),
         );

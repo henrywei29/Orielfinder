@@ -581,6 +581,7 @@ impl IndexSnapshot {
         let base = self.lookup_dir(root);
         Subtree {
             prefix: Vec::new(),
+            path_only: Vec::new(),
             next: base.map_or(self.flags.len(), |i| i as usize + 1),
             count: 0,
             cap,
@@ -588,6 +589,21 @@ impl IndexSnapshot {
             parents: base.into_iter().map(|i| (i, None)).collect(),
             dates: HashMap::new(),
         }
+    }
+
+    /// The drives (`C:\`) on which something is indexed, each one once.
+    pub fn indexed_drives(&self) -> Vec<PathBuf> {
+        let mut drives = Vec::new();
+        for root in self.outermost_roots() {
+            let Some(letter) = split_root_path(&root.path).into_iter().next() else {
+                continue;
+            };
+            let drive = PathBuf::from(format!("{}\\", letter.to_ascii_uppercase()));
+            if !drives.contains(&drive) {
+                drives.push(drive);
+            }
+        }
+        drives
     }
 
     fn outermost_roots(&self) -> Vec<&Root> {
@@ -642,6 +658,7 @@ impl IndexSnapshot {
         let count = prefix.rows.len();
         Subtree {
             prefix: prefix.rows,
+            path_only: prefix.path_only,
             next,
             count,
             cap: usize::MAX,
@@ -668,6 +685,8 @@ struct PrefixFolder {
 struct PrefixTree {
     rows: Vec<WalkEntry>,
     folders: Vec<PrefixFolder>,
+    /// For each row, see [`Subtree::is_path_only`].
+    path_only: Vec<bool>,
 }
 
 impl PrefixTree {
@@ -694,13 +713,19 @@ impl PrefixTree {
             lowered_name: name.to_lowercase(),
             id,
         });
+        self.path_only.push(true);
         id
     }
 
     fn insert_root_path(&mut self, path: &Path) -> Option<usize> {
+        let segments = split_root_path(path);
         let mut parent = None;
-        for segment in split_root_path(path) {
-            parent = Some(self.find_or_insert(parent, &segment));
+        for segment in &segments {
+            parent = Some(self.find_or_insert(parent, segment));
+        }
+        let is_drive = segments.len() == 1;
+        if let Some(folder) = parent.filter(|_| !is_drive) {
+            self.path_only[folder] = false;
         }
         parent
     }
@@ -709,6 +734,7 @@ impl PrefixTree {
 /// Incremental parent-first extraction; only visible directories need a mapping.
 pub struct Subtree {
     prefix: Vec<WalkEntry>,
+    path_only: Vec<bool>,
     next: usize,
     count: usize,
     cap: usize,
@@ -718,6 +744,12 @@ pub struct Subtree {
 }
 
 impl Subtree {
+    /// True for a row that only completes the paths of others: a drive, or `D:\work` if just
+    /// `D:\work\a` is indexed.
+    pub fn is_path_only(&self, row_id: usize) -> bool {
+        self.path_only.get(row_id).copied().unwrap_or(false)
+    }
+
     pub fn next_batch(&mut self, s: &IndexSnapshot) -> Option<Vec<WalkEntry>> {
         if self.prefix.is_empty() && (self.next >= s.flags.len() || self.count >= self.cap) {
             return None;

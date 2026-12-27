@@ -1,7 +1,12 @@
 //! One lazy owner per window. UI -> latest request + bounded pick queue; walker
 //! -> bounded FIFO; owner -> one replaceable snapshot. Never a worker/UI join.
+use super::{
+    computer::{IndexNotice, Sources},
+    directory_path::DirectoryPath,
+    scope::{QueuedPick, SearchScope},
+};
 use crate::{pane::model::SearchRows, window::platform, workspace::PaneId};
-use oriel_core::settings::{decode_search_picks, SettingsStore, SEARCH_PICKS_JSON};
+use oriel_core::settings::SettingsStore;
 use oriel_fs::{
     search::{Walk, WalkCompletion, WalkEntry, WalkEvent, CORPUS_CAP},
     CancellationToken, Entry, FolderListing,
@@ -12,7 +17,7 @@ use oriel_search::{
 };
 use std::{
     collections::{HashMap, VecDeque},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicIsize, Ordering},
         mpsc, Arc, Mutex,
@@ -34,7 +39,7 @@ pub(crate) struct Request {
     pub pane: PaneId,
     pub run: u64,
     pub generation: u64,
-    pub root: PathBuf,
+    pub scope: SearchScope,
     pub archive_from_root: bool,
     pub filters: Arc<SavedFilters>,
     pub text: String,
@@ -45,6 +50,9 @@ pub(crate) struct Request {
 pub(crate) struct Snapshot {
     pub archive_root: Option<PathBuf>,
     pub archive_error: Option<oriel_fs::ErrorKind>,
+    pub index_notice: Option<IndexNotice>,
+    /// Windows Search has not given all files that contain the words.
+    pub is_incomplete: bool,
     pub source: &'static str,
     pub pane: PaneId,
     pub generation: u64,
@@ -71,7 +79,7 @@ pub(crate) struct Snapshot {
 #[derive(Default)]
 struct Inbox {
     latest: Option<Request>,
-    picks: VecDeque<(String, String)>,
+    picks: VecDeque<QueuedPick>,
     cancelled: Vec<Cancelled>,
 }
 struct Cancelled {
@@ -118,6 +126,14 @@ impl Owner {
         store: SettingsStore,
         window: Arc<AtomicIsize>,
     ) -> std::io::Result<()> {
+        self.submit_with(request, Sources::live(store), window)
+    }
+    fn submit_with(
+        &mut self,
+        request: Request,
+        sources: Sources,
+        window: Arc<AtomicIsize>,
+    ) -> std::io::Result<()> {
         if let Some((pane, run, _)) = self.active.as_ref() {
             if *pane != request.pane || *run != request.run {
                 self.cancel(*pane);
@@ -135,7 +151,7 @@ impl Owner {
                 .name("search-owner".into())
                 .spawn({
                     let wake = tx.clone();
-                    move || run((rx, wake), inbox, mailbox, posted, quit, store, window)
+                    move || run((rx, wake), inbox, mailbox, posted, quit, sources, window)
                 })?;
             self.wake = Some(tx);
         }
@@ -166,17 +182,12 @@ impl Owner {
             self.wake();
         }
     }
-    pub fn pick(&self, query: &str, relative: String) {
-        let query = query
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_uppercase();
+    pub(crate) fn pick(&self, pick: QueuedPick) {
         let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
         if inbox.picks.len() == 256 {
             inbox.picks.pop_front();
         }
-        inbox.picks.push_back((query, relative));
+        inbox.picks.push_back(pick);
         drop(inbox);
         self.wake();
     }
@@ -245,15 +256,23 @@ struct Search {
     rows: Option<Arc<SearchRows>>,
 }
 enum Input {
+    WaitingForIndex {
+        next_check: Instant,
+        notice: IndexNotice,
+    },
+    /// The whole computer cannot be searched without an index.
+    NoIndex(IndexNotice),
     Index {
         snapshot: Arc<oriel_fs::index::IndexSnapshot>,
         cursor: oriel_fs::index::Subtree,
         count: usize,
+        cap: usize,
     },
     IndexDone,
     Walk(Walk),
     Ready {
         source: &'static str,
+        is_incomplete: bool,
         events: VecDeque<WalkEvent>,
     },
 }
@@ -261,9 +280,22 @@ impl Input {
     fn source(&self) -> &'static str {
         match self {
             Self::Walk(_) => "walk",
-            Self::Index { .. } | Self::IndexDone => "index",
+            Self::WaitingForIndex { .. }
+            | Self::NoIndex(_)
+            | Self::Index { .. }
+            | Self::IndexDone => "index",
             Self::Ready { source, .. } => source,
         }
+    }
+    fn index_notice(&self) -> Option<IndexNotice> {
+        match self {
+            Self::WaitingForIndex { notice, .. } | Self::NoIndex(notice) => Some(*notice),
+            _ => None,
+        }
+    }
+    /// True for a folder that is not indexed itself. It only completes the paths of others.
+    fn is_path_only(&self, row_id: usize) -> bool {
+        matches!(self, Self::Index { cursor, .. } if cursor.is_path_only(row_id))
     }
     fn next(&mut self) -> Result<WalkEvent, mpsc::TryRecvError> {
         match self {
@@ -272,34 +304,75 @@ impl Input {
                 snapshot,
                 cursor,
                 count,
+                cap,
             } => {
                 if let Some(mut rows) = cursor.next_batch(snapshot) {
-                    if *count + rows.len() > CORPUS_CAP {
-                        rows.truncate(CORPUS_CAP - *count);
-                        *count = CORPUS_CAP + 1;
+                    if *count + rows.len() > *cap {
+                        rows.truncate(*cap - *count);
+                        *count = *cap + 1;
                     } else {
                         *count += rows.len();
                     }
                     Ok(WalkEvent::Batch(rows))
                 } else {
                     let done = WalkEvent::Done {
-                        entries: (*count).min(CORPUS_CAP),
-                        capped: *count > CORPUS_CAP,
+                        entries: (*count).min(*cap),
+                        capped: *count > *cap,
                     };
                     *self = Self::IndexDone;
                     Ok(done)
                 }
             }
-            Self::IndexDone => Err(mpsc::TryRecvError::Empty),
+            Self::WaitingForIndex { .. } | Self::NoIndex(_) | Self::IndexDone => {
+                Err(mpsc::TryRecvError::Empty)
+            }
             Self::Ready { events, .. } => events.pop_front().ok_or(mpsc::TryRecvError::Empty),
+        }
+    }
+    fn for_computer(r: &Request, term: Option<&str>, sources: &Sources) -> Self {
+        let snapshot = match sources.computer_index(&r.cancel) {
+            Ok(snapshot) => snapshot,
+            Err(notice) if notice.is_final() => return Self::NoIndex(notice),
+            Err(notice) => {
+                return Self::WaitingForIndex {
+                    next_check: Instant::now() + sources.index_check_interval,
+                    notice,
+                }
+            }
+        };
+        if let Some(term) = term {
+            let found = sources.computer_content(&snapshot, term, r.hidden, &r.cancel);
+            let rows = content_rows(&r.scope, found.hits, &r.cancel);
+            return Self::ready("wsearch", rows, found.is_incomplete);
+        }
+        Self::Index {
+            cursor: snapshot.everything(r.hidden),
+            snapshot,
+            count: 0,
+            // CORPUS_CAP keeps a walk from going on forever. The index has an end.
+            cap: usize::MAX,
+        }
+    }
+    fn ready(source: &'static str, mut rows: Vec<WalkEntry>, is_incomplete: bool) -> Self {
+        let capped = rows.len() > CORPUS_CAP;
+        rows.truncate(CORPUS_CAP);
+        let entries = rows.len();
+        Self::Ready {
+            source,
+            is_incomplete,
+            events: VecDeque::from([WalkEvent::Batch(rows), WalkEvent::Done { entries, capped }]),
         }
     }
     fn start(
         r: &mut Request,
         term: Option<&str>,
         wake: mpsc::SyncSender<()>,
+        sources: &Sources,
     ) -> std::io::Result<Self> {
-        let (source, mut rows) = if let Some(l) = oriel_core::location::archive_location(&r.root) {
+        let Some(folder) = r.scope.folder().map(Path::to_path_buf) else {
+            return Ok(Self::for_computer(r, term, sources));
+        };
+        let (source, rows) = if let Some(l) = oriel_core::location::archive_location(&folder) {
             // Member contents are not materialized. A content query cannot match a cached name.
             let rows = if term.is_some() {
                 Vec::new()
@@ -318,7 +391,7 @@ impl Input {
                         root.push('/');
                         root.push_str(prefix);
                     }
-                    r.root = root.into();
+                    r.scope = SearchScope::Folder(root.into());
                 }
                 rows
             };
@@ -327,7 +400,7 @@ impl Input {
             let t = Instant::now();
             let token = r.cancel.clone();
             let result = oriel_shell::wsearch::search(
-                &r.root,
+                &folder,
                 term,
                 r.hidden,
                 CORPUS_CAP,
@@ -337,38 +410,21 @@ impl Input {
                 oriel_shell::wsearch::ContentBackend::WindowsSearch => "wsearch",
                 oriel_shell::wsearch::ContentBackend::ContentFallback => "content_fallback",
             };
-            crate::window::hub::hub_event(
-                "content_search",
-                &[
-                    ("ms", &t.elapsed().as_millis().to_string()),
-                    ("hits", &result.hits.len().to_string()),
-                    (
-                        "reason",
-                        &result.reason.map(|r| r.to_string()).unwrap_or_default(),
-                    ),
-                    (
-                        "backend",
-                        if source == "wsearch" {
-                            source
-                        } else {
-                            "fallback"
-                        },
-                    ),
-                ],
-            );
-            (source, content_rows(&r.root, result.hits, &r.cancel))
-        } else if let Some(s) = crate::window::index::snapshot(&r.root, &r.cancel) {
-            let cursor = s.subtree(&r.root, r.hidden, CORPUS_CAP + 1);
+            report_content_search(t, &result);
+            (source, content_rows(&r.scope, result.hits, &r.cancel))
+        } else if let Some(s) = crate::window::index::snapshot(&folder, &r.cancel) {
+            let cursor = s.subtree(&folder, r.hidden, CORPUS_CAP + 1);
             return Ok(Self::Index {
                 snapshot: s,
                 cursor,
                 count: 0,
+                cap: CORPUS_CAP,
             });
         } else {
             // The walk's stop token belongs to this input. Replacing it with content
             // results inside the same run must leave the request token usable.
             return Walk::with_wake(
-                r.root.clone(),
+                folder,
                 r.hidden,
                 CORPUS_CAP,
                 CancellationToken::default(),
@@ -376,20 +432,28 @@ impl Input {
             )
             .map(Self::Walk);
         };
-        let capped = rows.len() > CORPUS_CAP;
-        rows.truncate(CORPUS_CAP);
-        let count = rows.len();
-        Ok(Self::Ready {
-            source,
-            events: VecDeque::from([
-                WalkEvent::Batch(rows),
-                WalkEvent::Done {
-                    entries: count,
-                    capped,
-                },
-            ]),
-        })
+        Ok(Self::ready(source, rows, false))
     }
+}
+pub(super) fn report_content_search(
+    started: Instant,
+    result: &oriel_shell::wsearch::ContentSearchResult,
+) {
+    use oriel_shell::wsearch::ContentBackend;
+    let reason = result.reason.map(|r| r.to_string()).unwrap_or_default();
+    let backend = match result.backend {
+        ContentBackend::WindowsSearch => "wsearch",
+        ContentBackend::ContentFallback => "fallback",
+    };
+    crate::window::hub::hub_event(
+        "content_search",
+        &[
+            ("ms", &started.elapsed().as_millis().to_string()),
+            ("hits", &result.hits.len().to_string()),
+            ("reason", &reason),
+            ("backend", backend),
+        ],
+    );
 }
 pub(crate) fn saved_filters(settings: &oriel_core::settings::Settings) -> SavedFilters {
     let filters = settings.search_filters();
@@ -399,23 +463,13 @@ pub(crate) fn saved_filters(settings: &oriel_core::settings::Settings) -> SavedF
     }))
 }
 
-/// An archive or a share is not below a drive, so there `D:\work\` can find nothing.
-fn corpus_for_root(root: &Path) -> Corpus {
-    if !oriel_fs::is_local_drive_path(root) {
-        return Corpus::default();
-    }
-    let path = root.to_string_lossy();
-    let local = path.strip_prefix(r"\\?\").unwrap_or(&path);
-    Corpus::with_ancestors(local.split(['\\', '/']).filter(|part| !part.is_empty()))
-}
-
 pub(crate) fn content_term(text: &str, filters: &SavedFilters) -> Option<String> {
     oriel_search::SearchQuery::parse_with_filters(text, now(), filters)
         .content_filter()
         .map(str::to_owned)
 }
 fn content_rows(
-    root: &Path,
+    scope: &SearchScope,
     hits: Vec<oriel_shell::wsearch::ContentHit>,
     cancel: &CancellationToken,
 ) -> Vec<WalkEntry> {
@@ -425,12 +479,15 @@ fn content_rows(
         if cancel.is_cancelled() || rows.len() > CORPUS_CAP {
             break;
         }
-        let Ok(rel) = hit.path.strip_prefix(root) else {
+        let Some(rel) = scope.path_within(&hit.path) else {
             continue;
         };
         let mut path = PathBuf::new();
         let mut parent = None;
-        let mut parts = rel.components().peekable();
+        let mut parts = rel
+            .components()
+            .filter(|part| *part != Component::RootDir)
+            .peekable();
         while let Some(part) = parts.next() {
             path.push(part.as_os_str());
             let folder = parts.peek().is_some();
@@ -462,39 +519,32 @@ fn content_rows(
     }
     rows
 }
-struct DirectoryPath {
-    relative: String,
-    absolute: PathBuf,
-}
-impl DirectoryPath {
-    fn absolute_child(&self, name: &str) -> PathBuf {
-        if oriel_core::location::archive_location(&self.absolute).is_some() {
-            let mut path = self.absolute.as_os_str().to_owned();
-            path.push("/");
-            path.push(name);
-            path.into()
-        } else {
-            self.absolute.join(name)
+impl Search {
+    fn can_publish(&self) -> bool {
+        !self.corpus.is_empty() || self.done || self.input.index_notice().is_some()
+    }
+
+    fn time_to_index_check(&self) -> Option<Duration> {
+        match self.input {
+            Input::WaitingForIndex { next_check, .. } => {
+                Some(next_check.saturating_duration_since(Instant::now()))
+            }
+            _ => None,
         }
     }
-    fn child(&self, name: &str) -> Self {
-        let mut relative = self.relative.clone();
-        if !relative.is_empty() {
-            relative.push(
-                if oriel_core::location::archive_location(&self.absolute).is_some() {
-                    '/'
-                } else {
-                    '\\'
-                },
-            );
+
+    fn check_index_again(&mut self, sources: &Sources) {
+        if self.time_to_index_check() != Some(Duration::ZERO) {
+            return;
         }
-        relative.push_str(name);
-        Self {
-            relative,
-            absolute: self.absolute_child(name),
-        }
+        let shown = self.input.index_notice();
+        self.walk_start = Instant::now();
+        self.input = Input::for_computer(&self.request, self.content.as_deref(), sources);
+        self.done = matches!(self.input, Input::NoIndex(_));
+        self.dirty |= self.input.index_notice() != shown;
     }
 }
+
 pub(crate) fn boost_for(path: &Path, recent: &[(String, f32)]) -> f32 {
     let key = path
         .to_string_lossy()
@@ -551,7 +601,7 @@ fn run(
     mailbox: Arc<Mutex<Mailbox>>,
     posted: Arc<AtomicBool>,
     quit: Arc<AtomicBool>,
-    store: SettingsStore,
+    sources: Sources,
     window: Arc<AtomicIsize>,
 ) {
     let mut current: Option<Search> = None;
@@ -614,9 +664,14 @@ fn run(
                 );
             }
         }
-        for (query, path) in picked {
-            picks.record(&query, path.clone());
-            if let Err(error) = store.save_search_pick(&query, &path) {
+        for pick in picked {
+            if current
+                .as_ref()
+                .is_some_and(|s| s.request.scope.pick_domain() == pick.domain)
+            {
+                picks.record(&pick.query, pick.key.clone());
+            }
+            if let Err(error) = pick.save(&sources.store) {
                 if let Some(search) = current.as_mut() {
                     search.error = Some(format!("search picks: {error}"));
                     search.dirty = true;
@@ -645,6 +700,8 @@ fn run(
                 s.request.run != request.run
                     || s.request.pane != request.pane
                     || s.content != content
+                    // The user can have switched it on in the meantime.
+                    || matches!(s.input, Input::NoIndex(_))
             }) {
                 let row_identity = if current
                     .as_ref()
@@ -655,12 +712,10 @@ fn run(
                     request.run
                 };
                 current = None;
-                let settings = store.snapshot();
-                picks = Picks::from_entries(
-                    256,
-                    decode_search_picks(settings.string_value(SEARCH_PICKS_JSON).unwrap_or("[]")),
-                );
-                let recent: Vec<_> = store
+                let settings = sources.store.snapshot();
+                picks = request.scope.load_picks(&settings);
+                let recent: Vec<_> = sources
+                    .store
                     .recent_folders()
                     .into_iter()
                     .enumerate()
@@ -673,18 +728,19 @@ fn run(
                     .collect();
                 idle_trim = None;
                 let initial_ws = working_set();
-                match Input::start(&mut request, content.as_deref(), wake.clone()) {
+                match Input::start(&mut request, content.as_deref(), wake.clone(), &sources) {
                     Ok(input) => {
-                        let root_boost = boost_for(&request.root, &recent);
+                        let root_boost = request
+                            .scope
+                            .folder()
+                            .map_or(0.0, |root| boost_for(root, &recent));
                         // Input::start has resolved the actual root of nested archives.
-                        let corpus = corpus_for_root(&request.root);
+                        let corpus = request.scope.empty_corpus();
                         current = Some(Search {
                             initial_ws,
-                            root_path: Arc::new(DirectoryPath {
-                                relative: String::new(),
-                                absolute: request.root.clone(),
-                            }),
+                            root_path: Arc::new(DirectoryPath::top_of(&request.scope)),
                             request,
+                            done: matches!(input, Input::NoIndex(_)),
                             input,
                             row_identity,
                             content,
@@ -695,7 +751,6 @@ fn run(
                             directories: HashMap::new(),
                             recent,
                             root_boost,
-                            done: false,
                             capped: false,
                             walk_start: Instant::now(),
                             walk_ms: 0.0,
@@ -717,6 +772,8 @@ fn run(
                                     .get_ref()
                                     .and_then(|e| e.downcast_ref::<oriel_fs::FsError>())
                                     .map(|e| e.kind),
+                                index_notice: None,
+                                is_incomplete: false,
                                 source: "walk",
                                 pane: request.pane,
                                 generation: request.generation,
@@ -793,6 +850,7 @@ fn run(
         let mut backlog = false;
         if let Some(search) = current.as_mut() {
             let was_done = search.done;
+            search.check_index_again(&sources);
             // Yield to requests after a few ms, but never sleep with queued data.
             let ingestion_started = Instant::now();
             loop {
@@ -812,6 +870,9 @@ fn run(
                             facts.push((row.attributes, row.modified_ticks, search.root_boost));
                             let mut entry = AppendEntry::new(row.name, parent);
                             entry.flags = entry_flags(row.attributes);
+                            if search.input.is_path_only(row.id) {
+                                entry.flags.0 |= EntryFlags::PATH_ONLY.0;
+                            }
                             entry.size = row.size;
                             entry.modified = row.modified;
                             entries.push(entry);
@@ -837,9 +898,10 @@ fn run(
                                                     .unwrap_or_default(),
                                             );
                                             if !search.recent.is_empty() {
-                                                fact.2 = fact
-                                                    .2
-                                                    .max(boost_for(&path.absolute, &search.recent));
+                                                fact.2 = fact.2.max(boost_for(
+                                                    path.absolute(),
+                                                    &search.recent,
+                                                ));
                                             }
                                             search.directories.insert(id, Arc::new(path));
                                         }
@@ -878,7 +940,7 @@ fn run(
             }
             let first = !search.published_once && !search.corpus.is_empty();
             if search.dirty
-                && (!search.corpus.is_empty() || search.done)
+                && search.can_publish()
                 && (keystroke
                     || first
                     || (!was_done && search.done)
@@ -907,7 +969,7 @@ fn run(
                     result.update_ms = update_ms;
                     result.snapshot_ms = snapshot_started.elapsed().as_secs_f64() * 1000.0;
                     result.ready = Instant::now();
-                    if keystroke || (!was_done && result.done) {
+                    if (keystroke || (!was_done && result.done)) && result.index_notice.is_none() {
                         crate::window::index::query(
                             search.request.started.elapsed().as_secs_f64() * 1000.0,
                             result.entries,
@@ -918,24 +980,26 @@ fn run(
                 }
                 search.dirty = false;
                 search.published = Instant::now();
-                search.published_once = true;
+                if !search.corpus.is_empty() || search.done {
+                    search.published_once = true;
+                }
             }
         }
         if backlog {
             continue;
         }
-        let timeout = if !pending_stops.is_empty() {
+        let mut timeout = if !pending_stops.is_empty() {
             Duration::from_millis(1)
-        } else if let Some(search) = current
-            .as_ref()
-            .filter(|s| s.dirty && (!s.corpus.is_empty() || s.done))
-        {
+        } else if let Some(search) = current.as_ref().filter(|s| s.dirty && s.can_publish()) {
             Duration::from_millis(100).saturating_sub(search.published.elapsed())
         } else if idle_trim.is_some() {
             Duration::from_millis(250)
         } else {
             Duration::from_secs(60)
         };
+        if let Some(wait) = current.as_ref().and_then(Search::time_to_index_check) {
+            timeout = timeout.min(wait);
+        }
         match rx.recv_timeout(timeout) {
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
             Err(mpsc::RecvTimeoutError::Timeout)
@@ -1125,7 +1189,7 @@ fn snapshot(search: &mut Search) -> Snapshot {
                             *ticks,
                         )
                     });
-                (entry, parent.absolute_child(name), parent.relative.clone())
+                (entry, parent.absolute_child(name), parent.location())
             },
         ));
     }
@@ -1136,7 +1200,15 @@ fn snapshot(search: &mut Search) -> Snapshot {
         archive_root: search
             .request
             .archive_from_root
-            .then(|| search.root_path.absolute.clone()),
+            .then(|| search.root_path.absolute().clone()),
+        index_notice: search.input.index_notice(),
+        is_incomplete: matches!(
+            search.input,
+            Input::Ready {
+                is_incomplete: true,
+                ..
+            }
+        ),
         source: search.input.source(),
         pane: search.request.pane,
         generation: search.request.generation,
@@ -1156,7 +1228,7 @@ fn snapshot(search: &mut Search) -> Snapshot {
             + search
                 .directories
                 .values()
-                .map(|d| d.relative.capacity() + d.absolute.capacity())
+                .map(|d| d.heap_bytes())
                 .sum::<usize>(),
         started: search.request.started,
         walk_ms: search.walk_ms,
@@ -1171,7 +1243,9 @@ fn snapshot(search: &mut Search) -> Snapshot {
 
 #[cfg(test)]
 mod tests {
+    use super::super::scope::corpus_for_root;
     use super::*;
+    use oriel_core::settings::{decode_search_picks, SEARCH_PICKS_JSON};
     #[test]
     fn completed_indexed_search_releases_snapshot() {
         use oriel_fs::index::{IndexConfig, IndexService};
@@ -1205,6 +1279,7 @@ mod tests {
             cursor: snapshot.subtree(&root, true, CORPUS_CAP + 1),
             snapshot: snapshot.clone(),
             count: 0,
+            cap: CORPUS_CAP,
         };
         let mut corpus = Corpus::default();
         while let WalkEvent::Batch(batch) = input.next().unwrap() {
@@ -1293,7 +1368,7 @@ mod tests {
             pane: PaneId(1),
             run: 1,
             generation: 0,
-            root: root.clone(),
+            scope: SearchScope::Folder(root.clone()),
             archive_from_root: false,
             filters: Arc::default(),
             text: "fruit:".into(),
@@ -1322,19 +1397,6 @@ mod tests {
     }
 
     #[test]
-    fn archive_search_paths_keep_the_zip_boundary_and_slashes() {
-        let dir = DirectoryPath {
-            absolute: r"archive://D:\outer.zip\real.zip/docs".into(),
-            relative: "docs".into(),
-        };
-        let child = dir.child("sub");
-        assert_eq!(child.relative, "docs/sub");
-        assert_eq!(
-            child.absolute_child("item").to_str(),
-            Some(r"archive://D:\outer.zip\real.zip/docs/sub/item")
-        );
-    }
-    #[test]
     fn queued_typing_supersedes_an_in_flight_result() {
         let inbox = Mutex::new(Inbox::default());
         assert!(!superseded(&inbox));
@@ -1342,7 +1404,7 @@ mod tests {
             pane: PaneId(1),
             run: 1,
             generation: 2,
-            root: PathBuf::new(),
+            scope: SearchScope::Computer,
             archive_from_root: false,
             filters: Arc::default(),
             text: "report".into(),
@@ -1380,7 +1442,7 @@ mod tests {
             pane: PaneId(1),
             run: 1,
             generation: 1,
-            root: root.clone(),
+            scope: SearchScope::Folder(root.clone()),
             archive_from_root: false,
             filters: Arc::default(),
             text: "txt".into(),
@@ -1435,7 +1497,7 @@ mod tests {
             pane: PaneId(4),
             run: 1,
             generation: 1,
-            root: root.clone(),
+            scope: SearchScope::Folder(root.clone()),
             archive_from_root: false,
             filters: Arc::default(),
             text: "baogao".into(),
@@ -1530,7 +1592,12 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
-        owner.pick("  B a  ", "src\\ui\\main.rs".into());
+        owner.pick(
+            request
+                .scope
+                .pick_for("  B a  ", &root.join("src\\ui\\main.rs"))
+                .unwrap(),
+        );
         let start = Instant::now();
         loop {
             let entries = decode_search_picks(
@@ -1552,7 +1619,7 @@ mod tests {
         let mut next = request;
         next.run = 2;
         next.generation = 5;
-        next.root = replacement;
+        next.scope = SearchScope::Folder(replacement);
         next.cancel = CancellationToken::default();
         owner.submit(next, store.clone(), Arc::default()).unwrap();
         let _ = wait(&owner, 5);
@@ -1593,7 +1660,7 @@ mod tests {
                 pane: PaneId(1),
                 run: 1,
                 generation: 1,
-                root: root.clone(),
+                scope: SearchScope::Folder(root.clone()),
                 archive_from_root: false,
                 filters: Arc::default(),
                 text: "report".into(),
@@ -1698,3 +1765,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "computer_tests.rs"]
+mod computer_tests;

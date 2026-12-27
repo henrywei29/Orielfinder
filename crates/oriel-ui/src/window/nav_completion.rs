@@ -383,11 +383,10 @@ impl App {
             .get(pane)
             .map(|p| p.navigation.current.as_path())
             .unwrap_or(Path::new(""));
-        let parent = if parent.is_empty() {
-            PathBuf::new()
-        } else {
-            crate::pane::navigation::address_input(&parent, current)
-                .unwrap_or_else(|_| parent.into())
+        let Some(parent) = subfolders::parent_to_list(&parent, current) else {
+            self.nav_popup.close();
+            changed(self, true);
+            return;
         };
         let short = (expanded.encode_utf16().count() <= 2).then_some(expanded);
         self.start_folder_popup(pane, parent, prefix, short, anchor, ListKind::Suggest);

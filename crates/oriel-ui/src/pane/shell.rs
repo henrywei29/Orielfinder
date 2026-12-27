@@ -451,7 +451,9 @@ impl Pane<'_> {
             return;
         }
         self.w.shell.disk_generation += 1;
-        if oriel_core::location::VirtualLocation::from_path(&path).is_some() {
+        if self.s.has_no_folder()
+            || oriel_core::location::VirtualLocation::from_path(&path).is_some()
+        {
             self.w.shell.disk = None;
             return;
         }
@@ -994,7 +996,7 @@ impl Pane<'_> {
             self.s.prefs.store(settings);
         }
         // apply_hidden / apply_extensions already update the window snapshot.
-        if self.s.model.listing.is_some() {
+        if self.s.model.listing.is_some() && !self.s.search.is_whole_computer() {
             let current = self.s.navigation.current.to_string_lossy().into_owned();
             settings.set_string("lastFolder", &current);
         }

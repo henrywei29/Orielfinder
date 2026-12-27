@@ -1133,6 +1133,8 @@ Settings_IndexBuilding	Indeks: tworzenie ({0} wpisów)
 Settings_IndexReady	Indeks: gotowy ({0} wpisów)
 Settings_IndexDisabled	Indeks: wyłączony
 Settings_IndexError	Indeks: błąd
+Search_WholeComputer	Cały komputer
+Search_Incomplete	 · Wyniki niepełne
 Settings_PickerFailed	Nie można otworzyć okna wyboru folderu.
 Settings_AskCopilot	Zapytaj Copilot
 Settings_ProductIcon	Ikona aplikacji

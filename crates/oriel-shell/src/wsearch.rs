@@ -123,6 +123,7 @@ struct Request {
     term: String,
     hidden: bool,
     cap: usize,
+    require_full_scope: bool,
     cancel: Cancel,
     reply: mpsc::Sender<ProviderResult>,
 }
@@ -183,52 +184,88 @@ pub fn search(
     cap: usize,
     cancel: Cancel,
 ) -> ContentSearchResult {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let (reply, rx) = mpsc::channel();
-    let cancel: Cancel = Arc::new(move || STOP.load(Ordering::Acquire) || cancel());
-    let stopped = cancel.clone();
-    let expired: Cancel = Arc::new(move || stopped() || Instant::now() >= deadline);
-    let result = if cancel() {
-        Err(FallbackReason::Cancelled)
-    } else {
-        submit(Request {
-            root: root.into(),
-            term: term.into(),
-            hidden,
-            cap,
-            cancel: expired,
-            reply,
-        })
-        .and_then(|()| loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            let reply = rx.recv_timeout(remaining.min(Duration::from_millis(15)));
-            if cancel() {
-                break Err(FallbackReason::Cancelled);
+    match query_windows_search(root, term, hidden, cap, true, cancel.clone()) {
+        Ok(hits) => ContentSearchResult {
+            hits,
+            backend: ContentBackend::WindowsSearch,
+            reason: None,
+        },
+        Err(reason) => {
+            let stopped = move || STOP.load(Ordering::Acquire) || cancel();
+            ContentSearchResult {
+                hits: fallback(root, term, hidden, cap, &stopped),
+                backend: ContentBackend::ContentFallback,
+                reason: Some(reason),
             }
-            if Instant::now() >= deadline {
-                break Err(FallbackReason::Timeout);
-            }
-            match reply {
-                Ok(result) => break result,
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    break Err(FallbackReason::WorkerUnavailable)
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => (),
-            }
-        })
-    };
-    match result {
+        }
+    }
+}
+
+/// Queries Windows Search only and never falls back to reading files on disk.
+/// Partial crawl coverage (such as `C:\Users` inside `C:\`) still returns its indexed hits.
+pub fn search_indexed_only(
+    root: &Path,
+    term: &str,
+    hidden: bool,
+    cap: usize,
+    cancel: Cancel,
+) -> ContentSearchResult {
+    match query_windows_search(root, term, hidden, cap, false, cancel) {
         Ok(hits) => ContentSearchResult {
             hits,
             backend: ContentBackend::WindowsSearch,
             reason: None,
         },
         Err(reason) => ContentSearchResult {
-            hits: fallback(root, term, hidden, cap, &*cancel),
-            backend: ContentBackend::ContentFallback,
+            hits: Vec::new(),
+            backend: ContentBackend::WindowsSearch,
             reason: Some(reason),
         },
     }
+}
+
+fn query_windows_search(
+    root: &Path,
+    term: &str,
+    hidden: bool,
+    cap: usize,
+    require_full_scope: bool,
+    cancel: Cancel,
+) -> ProviderResult {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let (reply, rx) = mpsc::channel();
+    let cancel: Cancel = Arc::new(move || STOP.load(Ordering::Acquire) || cancel());
+    let stopped = cancel.clone();
+    let expired: Cancel = Arc::new(move || stopped() || Instant::now() >= deadline);
+    if cancel() {
+        return Err(FallbackReason::Cancelled);
+    }
+    submit(Request {
+        root: root.into(),
+        term: term.into(),
+        hidden,
+        cap,
+        require_full_scope,
+        cancel: expired,
+        reply,
+    })
+    .and_then(|()| loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let reply = rx.recv_timeout(remaining.min(Duration::from_millis(15)));
+        if cancel() {
+            break Err(FallbackReason::Cancelled);
+        }
+        if Instant::now() >= deadline {
+            break Err(FallbackReason::Timeout);
+        }
+        match reply {
+            Ok(result) => break result,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break Err(FallbackReason::WorkerUnavailable)
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => (),
+        }
+    })
 }
 fn allowed(attributes: u32, hidden: bool) -> bool {
     attributes & 0x400 == 0 && (hidden || attributes & 2 == 0)
@@ -249,14 +286,16 @@ fn provider(q: &Request) -> ProviderResult {
     // SAFETY: all COM objects, strings, and row buffers live through their calls on this worker's MTA.
     unsafe {
         let manager: ISearchManager = CoCreateInstance(&CSearchManager, None, CLSCTX_ALL)?;
-        let crawl = manager
-            .GetCatalog(w!("SystemIndex"))?
-            .GetCrawlScopeManager()?;
-        if !crawl
-            .IncludedInCrawlScope(&HSTRING::from(scope(&q.root)))?
-            .as_bool()
-        {
-            return Err(FallbackReason::NotInScope);
+        if q.require_full_scope {
+            let crawl = manager
+                .GetCatalog(w!("SystemIndex"))?
+                .GetCrawlScopeManager()?;
+            if !crawl
+                .IncludedInCrawlScope(&HSTRING::from(scope(&q.root)))?
+                .as_bool()
+            {
+                return Err(FallbackReason::NotInScope);
+            }
         }
         let mut source = None;
         let init: IDataInitialize = CoCreateInstance(&MSDAINITIALIZE, None, CLSCTX_INPROC_SERVER)?;
@@ -343,7 +382,7 @@ fn provider(q: &Request) -> ProviderResult {
         acc.ReleaseAccessor(accessor, None)?;
         // Crawl rules describe eligibility. A newly included scope can still have
         // no catalog rows. Distinguish that case from a covered, genuine no-match.
-        if hits.is_empty() && !(q.cancel)() {
+        if q.require_full_scope && hits.is_empty() && !(q.cancel)() {
             drop(acc);
             drop(rows);
             let scope = scope(&q.root).replace('\'', "''");
@@ -559,5 +598,9 @@ mod tests {
         let cancelled = search(&p, "report", false, 5, Arc::new(|| true));
         assert!(cancelled.hits.is_empty());
         assert_eq!(cancelled.reason, Some(FallbackReason::Cancelled));
+        let indexed_only = search_indexed_only(&p, "预算 REPORT", false, 5, Arc::new(|| true));
+        assert!(indexed_only.hits.is_empty());
+        assert_eq!(indexed_only.backend, ContentBackend::WindowsSearch);
+        assert_eq!(indexed_only.reason, Some(FallbackReason::Cancelled));
     }
 }

@@ -58,7 +58,7 @@ mod hold_bench;
 mod host;
 pub mod hub;
 mod icon_picker;
-mod index;
+pub(crate) mod index;
 mod jump_list;
 #[cfg(test)]
 mod jump_list_tests;

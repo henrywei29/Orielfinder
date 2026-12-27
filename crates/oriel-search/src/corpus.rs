@@ -23,9 +23,15 @@ impl EntryFlags {
     pub const DIRECTORY: Self = Self(1);
     /// Hidden; visibility remains the walker's policy.
     pub const HIDDEN: Self = Self(2);
+    /// The entry only completes the paths of those below it and is never a result.
+    pub const PATH_ONLY: Self = Self(4);
     /// Whether the directory bit is present.
     pub fn is_dir(self) -> bool {
         self.0 & 1 != 0
+    }
+    /// Whether the path-only bit is present.
+    pub fn is_path_only(self) -> bool {
+        self.0 & 4 != 0
     }
 }
 /// Decoded entry facts, returned by value from the corpus's 24-byte internal row.

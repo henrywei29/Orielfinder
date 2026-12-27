@@ -1105,6 +1105,8 @@ Settings_IndexBuilding	인덱스: 빌드 중(항목 {0}개)
 Settings_IndexReady	인덱스: 준비됨(항목 {0}개)
 Settings_IndexDisabled	인덱스: 비활성화됨
 Settings_IndexError	인덱스: 오류
+Search_WholeComputer	컴퓨터 전체
+Search_Incomplete	 · 결과가 불완전함
 Settings_PickerFailed	폴더 선택기를 열지 못했습니다.
 Settings_AskCopilot	Copilot에 질문
 Settings_ProductIcon	앱 아이콘

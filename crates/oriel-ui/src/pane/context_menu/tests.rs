@@ -45,6 +45,7 @@ fn uia_native_menu_access_keys_cover_labels_and_reserve_preferred_keys() {
                 sort: SortOrder::default(),
                 group: GroupBy::None,
                 paste: true,
+                has_folder: true,
                 shellnew: ShellNewState::Loading,
             },
         ));
@@ -262,6 +263,7 @@ fn blank_menu_submenus_checks_and_shellnew_states() {
         },
         group: GroupBy::Type,
         paste: false,
+        has_folder: true,
         shellnew: ShellNewState::Loaded(&entries),
     };
     let m = blank_menu(&ZH, &info);
@@ -348,11 +350,15 @@ fn blank_menu_submenus_checks_and_shellnew_states() {
         &BlankInfo {
             shellnew: ShellNewState::Disabled,
             paste: false,
+            has_folder: false,
             ..info.clone()
         },
     );
     assert!(sub(&category, SubKind::New).is_empty());
-    assert!(rows(&category).contains(&"Paste(V)-".to_string()));
+    let unusable = |row: &str| rows(&category).contains(&format!("{row}-"));
+    assert!(
+        ["Paste(V)", "OpenTerminal(E)", "Properties(P)", "ShellMenu"].map(unusable) == [true; 4]
+    );
     let empty = blank_menu(
         &ZH,
         &BlankInfo {
@@ -554,6 +560,7 @@ fn menu_text_access_keys_escaping_and_shortcuts() {
             sort: SortOrder::default(),
             group: GroupBy::None,
             paste: true,
+            has_folder: true,
             shellnew: ShellNewState::Loading,
         },
     );

@@ -388,7 +388,7 @@ impl App {
             .chain(self.win.panes.tabs.iter())
             .filter_map(right_of)
             .filter_map(|id| self.win.panes.get(id))
-            .find(|p| p.location == Location::Folder)
+            .find(|p| p.location == Location::Folder && !p.search.is_whole_computer())
             .map(|p| p.navigation.current.to_string_lossy().into_owned())
             .filter(|p| !p.is_empty())
     }

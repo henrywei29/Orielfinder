@@ -1133,6 +1133,8 @@ Settings_IndexBuilding	Index : construction ({0} entrées)
 Settings_IndexReady	Index : prêt ({0} entrées)
 Settings_IndexDisabled	Index : désactivé
 Settings_IndexError	Index : erreur
+Search_WholeComputer	Tout l’ordinateur
+Search_Incomplete	 · Résultats incomplets
 Settings_PickerFailed	Le sélecteur de dossier n’a pas pu être ouvert.
 Settings_AskCopilot	Demander à Copilot
 Settings_ProductIcon	Icône de l’application

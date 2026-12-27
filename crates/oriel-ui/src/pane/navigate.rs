@@ -11,6 +11,12 @@ impl PaneState {
         }
         oriel_core::tags::parse_label_uri(self.navigation.current.to_str()?)
     }
+
+    /// The page lists files from many folders and is not a folder itself. So nothing can be
+    /// created in it, pasted or dropped into it, and it has no terminal and no properties.
+    pub(crate) fn has_no_folder(&self) -> bool {
+        self.category().is_some() || self.search.is_whole_computer()
+    }
 }
 
 pub(crate) const WM_PATH_DISPLAY: u32 = WM_APP + 10;
@@ -131,7 +137,7 @@ impl Pane<'_> {
                 .s
                 .search
                 .active()
-                .then(|| self.s.model.strings.search_title(&self.s.search.root))
+                .then(|| self.s.search.scope.search_title(self.s.model.strings))
                 .or_else(|| {
                     self.category()
                         .map(|c| crate::window::tags::category_name(self.s.model.strings, c))

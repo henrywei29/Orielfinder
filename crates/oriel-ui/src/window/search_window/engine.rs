@@ -303,23 +303,7 @@ impl Drop for Engine {
     }
 }
 
-pub(super) fn normalize_pick_query(query: &str) -> String {
-    query
-        .split_whitespace()
-        .map(|token| {
-            token
-                .chars()
-                .flat_map(char::to_uppercase)
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// The form in which the address of a chosen row is remembered.
-pub(super) fn pick_key(address: &str) -> String {
-    address.replace('/', "\\").trim_end_matches('\\').to_owned()
-}
+pub(super) use crate::window::search::scope::{normalize_pick_query, pick_key};
 
 #[cfg(test)]
 impl Engine {

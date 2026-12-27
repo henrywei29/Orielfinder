@@ -159,7 +159,7 @@ impl Pane<'_> {
         keep_suffix: bool,
     ) {
         if self.s.search.active() {
-            self.s.views.miller.show_search(&self.s.search.root);
+            self.s.views.miller.show_search(&self.s.search.scope);
             return;
         }
         self.s.views.miller.show_path(

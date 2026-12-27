@@ -330,10 +330,10 @@ impl Pane<'_> {
             .or_else(|| oriel_core::location::local_zip_root(source, false))
             .unwrap_or_else(|| source.to_owned());
         self.leave_password(ctx);
-        self.leave_special(ctx);
         if self.s.search.active() {
             self.cancel_search(ctx, false);
         }
+        self.leave_special(ctx);
         self.cancel_miller_open(ctx);
         self.s.miller.open = None;
         self.s.load.loader.cancel();

@@ -118,9 +118,12 @@ impl App {
             if index == self.win.panes.active_tab {
                 active = tabs.len();
             }
-            if let Some(record) =
-                tab.session_record(|id| self.win.panes.get(id).map(|pane| pane.tab_snapshot()))
-            {
+            if let Some(record) = tab.session_record(|id| {
+                self.win
+                    .panes
+                    .get(id)
+                    .map(|pane| pane.tab_snapshot_for_session())
+            }) {
                 tabs.push(record);
             }
         }

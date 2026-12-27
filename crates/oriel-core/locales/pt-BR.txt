@@ -1133,6 +1133,8 @@ Settings_IndexBuilding	Índice: em construção ({0} entradas)
 Settings_IndexReady	Índice: pronto ({0} entradas)
 Settings_IndexDisabled	Índice: desabilitado
 Settings_IndexError	Índice: erro
+Search_WholeComputer	Todo o computador
+Search_Incomplete	 · Resultados incompletos
 Settings_PickerFailed	Não foi possível abrir o seletor de pastas.
 Settings_AskCopilot	Perguntar ao Copilot
 Settings_ProductIcon	Ícone do aplicativo

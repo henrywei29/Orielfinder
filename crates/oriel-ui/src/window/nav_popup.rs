@@ -445,7 +445,7 @@ impl App {
                 state
                     .search
                     .active()
-                    .then(|| browse::strings().search_title(&state.search.root))
+                    .then(|| state.search.scope.search_title(browse::strings()))
             })
             .unwrap_or_else(|| label(&n.current));
         let current_path = state

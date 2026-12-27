@@ -95,7 +95,7 @@ impl Pane<'_> {
     /// Pane header "copy path" (05 §经典分割窗格头部): this pane's folder, toast
     /// 2000 ms; nothing for Home / bin (no path).
     pub(crate) fn copy_pane_path(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.s.location != special::Location::Folder {
+        if self.s.location != special::Location::Folder || self.s.search.is_whole_computer() {
             return;
         }
         let text = super::navigation::display(&self.s.navigation.current);

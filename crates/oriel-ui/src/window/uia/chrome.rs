@@ -306,7 +306,11 @@ fn address_elements(app: &App) -> Vec<ElementInfo> {
             rect(bank.path),
         )
         .scoped(pane, p.model.uia_generation);
-        root.help = p.navigation.current.to_string_lossy().into_owned();
+        root.help = if p.search.is_whole_computer() {
+            p.search.scope.label(p.model.strings).into_owned()
+        } else {
+            p.navigation.current.to_string_lossy().into_owned()
+        };
         root.focusable = true;
         root.invoke = true;
         root.value = Some(root.help.clone());

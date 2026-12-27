@@ -1067,7 +1067,8 @@ impl Pane<'_> {
             return;
         }
         if self.s.search.active() {
-            if folders.iter().any(|p| p.starts_with(&self.s.search.root)) {
+            if folders.iter().any(|p| self.s.search.scope.contains(p)) {
+                crate::window::index::folders_changed(folders);
                 self.restart_search(ctx);
             }
             return;

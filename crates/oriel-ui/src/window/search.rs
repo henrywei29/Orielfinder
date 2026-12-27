@@ -2,10 +2,14 @@
 //! 1 = sync lazy EDIT, 2 = read latest EDIT text, 3 = release native EDIT focus;
 //! 13/27/40/113 = box keys.
 //! LPARAM is always 0. No heap pointer crosses HWND destruction. Timer 35 tooltip.
+mod computer;
+mod directory_path;
+pub(crate) mod scope;
 pub(crate) mod worker;
 use super::*;
 use crate::{theme, workspace::PaneId};
 use oriel_render::{TextLayout, TextStyle};
+pub(crate) use scope::SearchScope;
 use std::time::Instant;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
 
@@ -32,6 +36,8 @@ pub(super) struct State {
     edit: Option<edit::EditHost>,
     owner: Option<PaneId>,
     pub focus: bool,
+    /// The next focus puts the caret after the text instead of selecting it.
+    caret_to_end: bool,
     focused: bool,
     syncing: bool,
     text_posted: bool,
@@ -165,14 +171,28 @@ impl App {
         changed(self, dirty);
     }
     fn search_enabled(&self) -> bool {
-        let pane = self.win.active();
         self.tool.is_none()
             && !self.overlay_open()
             && !self.closing
-            && !pane.log_page.open
-            && (pane.location == crate::pane::special::Location::RecycleBin
-                || (pane.location == crate::pane::special::Location::Folder
-                    && crate::pane::search::searchable_root(&pane.navigation.current)))
+            && self.win.active().can_search()
+    }
+    /// Shows the results of the whole computer in a new tab. The user can go on typing there.
+    pub(super) fn search_computer(&mut self, text: &str, started: Instant) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let previous_pane = self.win.panes.active_id();
+        self.tab_request(tabs::TabRequest::NewHome);
+        if self.win.panes.active_id() == previous_pane {
+            return;
+        }
+        self.with_pane(|p, ctx| p.search_computer(ctx, text, started));
+        // The new tab would move the focus to its list after the search box has taken it.
+        self.tabs.focus_after_sync = false;
+        self.search.focus = true;
+        self.search.caret_to_end = true;
+        self.schedule_search_sync();
+        self.tabs.paint_events.push(("forward_tab", started));
     }
     pub(super) fn schedule_search_sync(&mut self) {
         if !self.first_frame || self.search.sync_posted {
@@ -486,6 +506,15 @@ pub(super) fn changed_text() -> LRESULT {
     });
     LRESULT(0)
 }
+/// An input method removes the selected text before it has a new one. That must not end a search
+/// of the whole computer: the page below it is Home, which has no search box to go on writing in.
+fn is_replacing_text(pane: PaneId) -> bool {
+    let edit = with_app(|a| {
+        let is_whole_computer = a.win.panes.get(pane)?.search.is_whole_computer();
+        a.search.edit_hwnd().filter(|_| is_whole_computer)
+    });
+    edit.flatten().is_some_and(edit::composing)
+}
 fn apply_text() {
     let pending = with_app(|a| {
         a.search.text_posted = false;
@@ -498,6 +527,9 @@ fn apply_text() {
         Some((source.0, edit::text(source.1), Instant::now()))
     });
     if let Some((pane, text, started)) = pending {
+        if text.is_empty() && is_replacing_text(pane) {
+            return;
+        }
         with_app(|a| {
             a.with_pane_id(pane, |p, ctx| {
                 if p.s.search.text != text {
@@ -657,6 +689,7 @@ fn sync() -> LRESULT {
         a.search.synced_rect = outer;
         a.search.synced_enabled = enabled;
         let focus = std::mem::take(&mut a.search.focus) && enabled;
+        let caret_to_end = std::mem::take(&mut a.search.caret_to_end);
         a.search.synced_focused = enabled && (focus || a.search.focused);
         a.search.syncing = true;
         Some((
@@ -665,6 +698,7 @@ fn sync() -> LRESULT {
             text,
             enabled,
             focus,
+            caret_to_end,
             changed_owner,
             a.search.focused,
             outer,
@@ -673,8 +707,19 @@ fn sync() -> LRESULT {
         ))
     })
     .flatten();
-    let Some((main, mut edit, text, enabled, focus, changed_owner, focused, outer, dpi, diag)) =
-        state
+    let Some((
+        main,
+        mut edit,
+        text,
+        enabled,
+        focus,
+        caret_to_end,
+        changed_owner,
+        focused,
+        outer,
+        dpi,
+        diag,
+    )) = state
     else {
         return LRESULT(0);
     };
@@ -723,7 +768,11 @@ fn sync() -> LRESULT {
                 },
             );
             if focus {
-                edit::focus(host.hwnd, true);
+                edit::focus(host.hwnd, !caret_to_end);
+                if caret_to_end {
+                    let end = text.encode_utf16().count() as i32;
+                    edit::select(host.hwnd, end, end);
+                }
             } else if (!enabled || changed_owner || !focused) && GetFocus() == host.hwnd {
                 edit::focus(main, false);
             }
@@ -892,6 +941,10 @@ pub(super) fn run_pending_test() {
         }
     } else if step == "leave" {
         pointer(WM_MOUSELEAVE, LPARAM(0));
+    } else if let Some(text) = step.strip_prefix("computer:") {
+        if let Some(window) = with_app(|a| a.no) {
+            hub::deliver(window, hub::Forward::SearchComputer(text.to_owned()));
+        }
     } else if let Some(text) = step.strip_prefix("type:") {
         focus();
         sync();
@@ -927,7 +980,7 @@ pub(super) fn run_pending_test() {
                     ("generation", &pane.search.generation.to_string()),
                     ("query", &pane.search.text),
                     ("source", pane.search.source),
-                    ("root", &pane.search.root.to_string_lossy()),
+                    ("root", &pane.search.scope.diagnostic_label()),
                     ("active", &pane.search.active().to_string()),
                     ("rows", &pane.model.indices.len().to_string()),
                     ("snapshots", &pane.search.snapshots_received.to_string()),

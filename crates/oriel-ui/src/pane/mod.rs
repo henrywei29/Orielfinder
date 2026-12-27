@@ -368,7 +368,7 @@ impl Pane<'_> {
     /// still belongs to the folder in which the user has started it.
     pub(crate) fn folder_for_commands(&self) -> std::path::PathBuf {
         let is_in_folder = self.s.location == special::Location::Folder && !self.s.log_page.open;
-        if is_in_folder && self.s.search.active() && self.category().is_none() {
+        if is_in_folder && self.s.search.active() && !self.s.has_no_folder() {
             return self.s.navigation.current.clone();
         }
         self.reported_folder_path()

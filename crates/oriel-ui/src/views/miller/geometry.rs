@@ -1,4 +1,5 @@
 use super::*;
+use crate::window::search::scope::is_a_folder_path;
 
 impl Miller {
     pub(super) fn scale(&self) -> f32 {
@@ -209,7 +210,7 @@ impl Miller {
             if i == index || all {
                 column.width = width;
                 column.fitted = true;
-                if remember {
+                if remember && is_a_folder_path(&column.path) {
                     self.widths.set(&column.path, width);
                 }
             }

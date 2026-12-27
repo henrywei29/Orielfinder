@@ -192,11 +192,11 @@ impl PaneState {
         if let Some(address) = self.location.address() {
             return address.encode_utf16().chain(Some(0)).collect();
         }
-        let path = self
-            .navigation
-            .loading
-            .as_ref()
-            .unwrap_or(&self.navigation.current);
+        let path = match &self.navigation.loading {
+            Some(loading) => loading,
+            None if self.search.is_whole_computer() => return vec![0],
+            None => &self.navigation.current,
+        };
         if let Some(l) = oriel_core::location::VirtualLocation::from_path(path) {
             return l.display_text().encode_utf16().chain(Some(0)).collect();
         }

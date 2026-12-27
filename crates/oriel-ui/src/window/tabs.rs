@@ -92,7 +92,13 @@ impl PaneState {
         if let Some(record) = &self.session_start {
             return TabSnapshot::from_record(record);
         }
-        let kind = self.tab_kind();
+        // Results of the whole computer have no folder to come back to, so the tab opens as Home.
+        let is_whole_computer = self.search.is_whole_computer();
+        let kind = if is_whole_computer {
+            TabKind::Home
+        } else {
+            self.tab_kind()
+        };
         let path = if let Some(disk) = &self.disk {
             Some(disk.root.to_string_lossy().into_owned())
         } else {
@@ -100,6 +106,7 @@ impl PaneState {
                 .then(|| self.navigation.current.to_string_lossy().into_owned())
         };
         let header = match kind {
+            _ if is_whole_computer => self.search.scope.label(self.model.strings).into_owned(),
             TabKind::Folder => self
                 .navigation
                 .current
@@ -133,6 +140,16 @@ impl PaneState {
             session_id: None,
             restore_folder: self.session_load.is_some(),
         }
+    }
+
+    /// After a restart a tab shows its saved name until it is opened, so it is named after the
+    /// page that will open.
+    pub(crate) fn tab_snapshot_for_session(&self) -> TabSnapshot {
+        let mut snapshot = self.tab_snapshot();
+        if self.search.is_whole_computer() {
+            snapshot.header = self.model.strings.view_name(ViewMode::Home).into();
+        }
+        snapshot
     }
 }
 

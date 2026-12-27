@@ -255,6 +255,18 @@ fn shell_items(items: &[PathBuf], clicked: Option<&Path>) -> Vec<PathBuf> {
     }
     out
 }
+/// What the menu of Windows is about. None if there is nothing it could belong to.
+fn shell_target(
+    blank: bool,
+    background: Option<&Path>,
+    items: Vec<PathBuf>,
+) -> Option<ShellTarget> {
+    if blank {
+        background.map(|folder| ShellTarget::Background(folder.to_owned()))
+    } else {
+        (!items.is_empty()).then_some(ShellTarget::Items(items))
+    }
+}
 
 impl Pane<'_> {
     pub(crate) fn menus_enabled(ctx: &PaneContext<'_>) -> bool {
@@ -326,7 +338,7 @@ impl Pane<'_> {
                 command_bar::arrangement_nodes(strings, state.multi?.arrangement?),
                 None,
             ),
-            BarHit::NewDropdown if self.category().is_none() => {
+            BarHit::NewDropdown if !self.s.has_no_folder() => {
                 if self.refuse_write(ctx, None) {
                     return None;
                 }
@@ -670,11 +682,11 @@ impl Pane<'_> {
             }
             return Some(self.popup(nodes, at, origin, "provider", keyboard));
         }
-        let writable = self.category().is_none();
-        let paste = writable && self.clipboard_has_files();
+        let has_folder = !self.s.has_no_folder();
+        let paste = has_folder && self.clipboard_has_files();
         let mut probe = None;
         let (mut nodes, kind) = if *blank {
-            if writable && self.w.menus.entries.is_none() {
+            if has_folder && self.w.menus.entries.is_none() {
                 self.w
                     .menus
                     .request_shellnew(false, Self::menu_icon_px(ctx));
@@ -686,8 +698,9 @@ impl Pane<'_> {
                 sort: self.s.model.effective_order(),
                 group,
                 paste,
+                has_folder,
                 shellnew: match &entries {
-                    _ if !writable => cm::ShellNewState::Disabled,
+                    _ if !has_folder => cm::ShellNewState::Disabled,
                     Some(e) => cm::ShellNewState::Loaded(e),
                     None => cm::ShellNewState::Loading,
                 },
@@ -1002,12 +1015,12 @@ impl Pane<'_> {
             Origin::Toolbar { pane, folder } if pane == self.s.id => match cmd {
                 Cmd::View(mode) => self.switch_view(ctx, mode, "toolbar"),
                 Cmd::OpenActionLog => self.open_action_log(ctx),
-                Cmd::NewFolder if self.category().is_none() => {
+                Cmd::NewFolder if !self.s.has_no_folder() => {
                     if let Some(folder) = folder {
                         self.new_folder_at(ctx, folder);
                     }
                 }
-                Cmd::NewFile(index) if self.category().is_none() => {
+                Cmd::NewFile(index) if !self.s.has_no_folder() => {
                     if let Some(folder) = folder {
                         self.new_shell_file(ctx, &folder, index);
                     }
@@ -1140,9 +1153,14 @@ impl Pane<'_> {
     }
     /// Ctrl+` / Ctrl+': terminal in the focused folder / Miller column (09 table).
     pub(crate) fn terminal_command(&mut self, ctx: &mut PaneContext<'_>) {
-        if let Some(t) = self.file_target(ctx) {
-            self.open_terminal(ctx, &t.folder);
+        if let Some(folder) = self.terminal_folder(ctx) {
+            self.open_terminal(ctx, &folder);
         }
+    }
+    /// None on a page that is not a folder: the terminal would open in some other place.
+    pub(super) fn terminal_folder(&self, ctx: &PaneContext<'_>) -> Option<PathBuf> {
+        let target = self.file_target(ctx)?;
+        (!self.s.has_no_folder()).then_some(target.folder)
     }
     /// Commands on a single place (favorite cards; shared with drives).
     pub(crate) fn place_command(&mut self, ctx: &mut PaneContext<'_>, path: &Path, cmd: Cmd) {
@@ -1273,19 +1291,17 @@ impl Pane<'_> {
             Cmd::OpenInExplorer => self.run_shell(Action::Reveal(items.clone()), ActionKind::Other),
             Cmd::Properties => run(self, ctx, Command::Properties),
             Cmd::ShellMenu => self.open_shell_menu(ctx, &origin, point, false),
-            Cmd::OpenTerminal => {
-                let dir = match clicked {
-                    Some((_, path, true)) => path.clone(),
-                    _ => folder.clone(),
-                };
-                self.open_terminal(ctx, &dir);
-            }
+            Cmd::OpenTerminal => match clicked {
+                Some((_, path, true)) => self.open_terminal(ctx, path),
+                _ if self.s.has_no_folder() => {}
+                _ => self.open_terminal(ctx, folder),
+            },
             Cmd::CompressToZip => self.compress_paths(ctx, items.clone()),
             Cmd::ExtractHere | Cmd::ExtractToFolder => {
                 self.extract_paths(ctx, items.clone(), cmd == Cmd::ExtractToFolder, None)
             }
             Cmd::NewFolder => run(self, ctx, Command::NewFolder),
-            Cmd::NewFile(i) if self.category().is_none() => self.new_shell_file(ctx, folder, i),
+            Cmd::NewFile(i) if !self.s.has_no_folder() => self.new_shell_file(ctx, folder, i),
             Cmd::View(mode) => self.switch_view(ctx, mode, "context_menu"),
             Cmd::Sort(_) | Cmd::Direction(_) | Cmd::Group(_) => self.sort_or_group(ctx, cmd),
             Cmd::SelectAll => {
@@ -1471,14 +1487,10 @@ impl Pane<'_> {
         if oriel_core::location::VirtualLocation::from_path(folder).is_some() {
             return;
         }
-        let target = if *blank {
-            ShellTarget::Background(folder.clone())
-        } else {
-            let items = shell_items(items, clicked.as_ref().map(|c| c.1.as_path()));
-            if items.is_empty() {
-                return;
-            }
-            ShellTarget::Items(items)
+        let items = shell_items(items, clicked.as_ref().map(|c| c.1.as_path()));
+        let background = (!self.s.has_no_folder()).then_some(folder.as_path());
+        let Some(target) = shell_target(*blank, background, items) else {
+            return;
         };
         let point = platform::client_to_screen(ctx.hwnd, at);
         let id = self.w.menus.id();
@@ -1831,4 +1843,23 @@ pub(crate) enum QuickLookCommand {
     Properties,
     NewTab,
     Terminal,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_of_windows_needs_items_or_a_folder() {
+        let folder = Path::new(r"D:\work");
+        let item = folder.join("report.txt");
+
+        let target = shell_target(false, None, vec![item.clone()]);
+        assert!(matches!(target, Some(ShellTarget::Items(items)) if items == [item]));
+        assert!(shell_target(false, Some(folder), vec![]).is_none());
+
+        let target = shell_target(true, Some(folder), vec![]);
+        assert!(matches!(target, Some(ShellTarget::Background(shown)) if shown == folder));
+        assert!(shell_target(true, None, vec![]).is_none());
+    }
 }

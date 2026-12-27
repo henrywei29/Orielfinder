@@ -236,6 +236,7 @@ impl App {
         let source = self.win.active();
         let old = source.id;
         let path = if source.location == Location::Folder
+            && !source.search.is_whole_computer()
             && !source.navigation.current.as_os_str().is_empty()
         {
             Some(source.navigation.current.clone())

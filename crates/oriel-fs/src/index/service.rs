@@ -87,6 +87,8 @@ const DEFAULT_SAVE_COOLDOWN: Duration = Duration::from_secs(60);
 const DEFAULT_EVICT_IDLE: Duration = Duration::from_secs(120);
 const SAVE_RETRY: Duration = Duration::from_secs(5);
 const MAX_PENDING_DIRTY: usize = 16_384;
+/// Searches take the index as it is this long after a change, because some folders answer slowly.
+const OWN_CHANGES_LIMIT: Duration = Duration::from_secs(2);
 const RESCAN_QUIET: Duration = Duration::from_secs(10);
 const RESCAN_COOLDOWN: Duration = Duration::from_secs(5 * 60);
 /// Large volumes wait longer, so repeated overflow plus searching spends at most ~1/11 of the time scanning.
@@ -128,6 +130,16 @@ struct PendingState {
     save_now: bool,
     dirty: HashSet<PathBuf>,
     dirty_since: Option<Instant>,
+    own_changes: OwnChanges,
+}
+
+/// How far the changes that this program has made itself have come.
+#[derive(Default)]
+struct OwnChanges {
+    reported: u64,
+    last_reported: Option<Instant>,
+    taken: u64,
+    indexed: u64,
 }
 
 #[derive(Default)]
@@ -143,6 +155,7 @@ struct Work {
 struct Pending {
     state: Mutex<PendingState>,
     wake: Condvar,
+    own_changes_indexed: Condvar,
 }
 
 impl Pending {
@@ -179,14 +192,17 @@ impl Pending {
     }
 
     fn dirty(&self, paths: impl IntoIterator<Item = PathBuf>) {
-        let mut state = self.state.lock().unwrap();
+        self.dirty_locked(&mut self.state.lock().unwrap(), paths);
+    }
+
+    fn dirty_locked(&self, state: &mut PendingState, paths: impl IntoIterator<Item = PathBuf>) {
         if state.stop || state.rebuild || state.overflow.is_some() {
             return;
         }
         let was_empty = state.dirty.is_empty();
         for path in paths {
             if state.dirty.len() == MAX_PENDING_DIRTY && !state.dirty.contains(&path) {
-                self.overflow_locked(&mut state);
+                self.overflow_locked(state);
                 return;
             }
             state.dirty.insert(path);
@@ -194,6 +210,46 @@ impl Pending {
         if !state.dormant && was_empty && !state.dirty.is_empty() {
             state.dirty_since = Some(Instant::now());
             self.wake.notify_one();
+        }
+    }
+
+    /// Like [`Self::dirty`], but the folders are read at once and the next search waits for it.
+    fn own_change(&self, folders: Vec<PathBuf>) {
+        let mut state = self.state.lock().unwrap();
+        self.dirty_locked(&mut state, folders);
+        // Without a folder in the queue a full scan is due, which reads everything.
+        if !state.dirty.is_empty() {
+            state.own_changes.reported += 1;
+            state.own_changes.last_reported = Some(Instant::now());
+            self.wake.notify_one();
+        }
+    }
+
+    /// The published index has all that the worker has taken.
+    fn finish_own_changes(&self) {
+        let own = &mut self.state.lock().unwrap().own_changes;
+        own.indexed = own.taken;
+        self.own_changes_indexed.notify_all();
+    }
+
+    fn wait_for_own_changes(&self, cancel: &CancellationToken) {
+        let mut state = self.state.lock().unwrap();
+        let wanted = state.own_changes.reported;
+        let Some(changed) = state.own_changes.last_reported else {
+            return;
+        };
+        // An index that is not in memory reads them while it loads.
+        while state.own_changes.indexed < wanted
+            && !state.dormant
+            && !state.stop
+            && !cancel.is_cancelled()
+            && changed.elapsed() < OWN_CHANGES_LIMIT
+        {
+            state = self
+                .own_changes_indexed
+                .wait_timeout(state, Duration::from_millis(25))
+                .unwrap()
+                .0;
         }
     }
 
@@ -206,6 +262,7 @@ impl Pending {
             dirty: std::mem::take(&mut state.dirty),
         };
         state.dirty_since = None;
+        state.own_changes.taken = state.own_changes.reported;
         work
     }
 
@@ -224,7 +281,8 @@ impl Pending {
             }
             let due = state.dirty_since.map(|t| t + batch);
             let now = Instant::now();
-            if state.rebuild
+            if state.own_changes.taken < state.own_changes.reported
+                || state.rebuild
                 || state.save_now
                 || state.load_requested
                 || due.is_some_and(|t| t <= now)
@@ -421,7 +479,12 @@ impl IndexService {
 
     /// Returns the active snapshot, lazily loading the saved index from disk if dormant.
     pub fn snapshot(&self) -> Option<Arc<IndexSnapshot>> {
-        self.load_or_get(None, &CancellationToken::default())
+        self.snapshot_until(&CancellationToken::default())
+    }
+
+    /// Like [`Self::snapshot`], but stops waiting for the disk once `cancel` is set.
+    pub fn snapshot_until(&self, cancel: &CancellationToken) -> Option<Arc<IndexSnapshot>> {
+        self.load_or_get(None, cancel)
     }
 
     fn load_or_get(
@@ -435,6 +498,7 @@ impl IndexService {
         if root.is_some_and(|r| !self.shared.meta.read().unwrap().may_cover(r)) {
             return None;
         }
+        self.shared.pending.wait_for_own_changes(cancel);
         let mut gate = self.shared.load_gate.state.lock().unwrap();
         if gate.closed || self.shared.stop.is_cancelled() || cancel.is_cancelled() {
             return None;
@@ -502,6 +566,19 @@ impl IndexService {
 
     pub fn rebuild(&self) {
         self.shared.pending.rebuild();
+    }
+
+    /// This program has just changed something in `folders`. Windows reports that too, but only
+    /// after the next search, which would then show what was there before.
+    pub fn folders_changed(&self, folders: &[PathBuf]) {
+        let covered: Vec<_> = {
+            let meta = self.shared.meta.read().unwrap();
+            let covered = folders.iter().filter(|folder| meta.may_cover(folder));
+            covered.map(|folder| key(folder)).collect()
+        };
+        if !covered.is_empty() {
+            self.shared.pending.own_change(covered);
+        }
     }
 
     pub fn save(&self) {
@@ -645,6 +722,102 @@ mod tests {
         assert!(after.flags.iter().all(|f| f & DEAD == 0));
         assert_eq!(service.state().saves, 1);
         assert_eq!(fs::metadata(file).unwrap().modified().unwrap(), mtime);
+    }
+
+    /// An index that reads a reported change only after an hour, so that nothing but
+    /// `folders_changed` can bring it into a search of the test in time.
+    fn slow_to_follow(root: &Path, file: &Path) -> IndexService {
+        IndexService::start_with_timing(
+            IndexConfig {
+                roots: Some(vec![root.to_owned()]),
+                excluded: vec![],
+                file: file.to_owned(),
+                diagnostics: None,
+                idle_check: Arc::new(|| true),
+            },
+            |_| {},
+            Duration::from_secs(3600),
+            Duration::ZERO,
+            Duration::from_secs(3600),
+            DEFAULT_RESCAN,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_search_right_after_a_change_by_this_program_shows_it() {
+        let (_guard, first, _events, root, file) = live(Duration::ZERO);
+        first.release();
+        let service = slow_to_follow(&root, &file);
+        snapshot_when(&service, "the index was not loaded", |_| true);
+
+        fs::write(root.join("made.txt"), b"x").unwrap();
+        fs::remove_file(root.join("3.txt")).unwrap();
+        service.folders_changed(std::slice::from_ref(&root));
+        let after = snapshot_when(&service, "no index", |_| true);
+        assert!(finds(&after, &root, "made.txt"));
+        assert!(!finds(&after, &root, "3.txt"));
+    }
+
+    #[test]
+    fn an_index_that_is_not_in_memory_loads_with_the_changes_of_this_program() {
+        let (_guard, first, _events, root, file) = live(Duration::ZERO);
+        first.release();
+        let service = slow_to_follow(&root, &file);
+        wait_until("the index did not start", || service.state().ready);
+
+        fs::write(root.join("made.txt"), b"x").unwrap();
+        let changed = Instant::now();
+        service.folders_changed(std::slice::from_ref(&root));
+        let loaded = snapshot_when(&service, "no index", |_| true);
+        assert!(finds(&loaded, &root, "made.txt"));
+        assert!(changed.elapsed() < OWN_CHANGES_LIMIT, "it only loads");
+    }
+
+    #[test]
+    fn a_search_does_not_wait_forever_for_a_change_of_this_program() {
+        // Nothing reads the folders here, like a drive that does not answer.
+        let service = IndexService {
+            shared: Arc::default(),
+        };
+        *service.shared.snapshot.write().unwrap() = Some(Arc::default());
+        let start = Instant::now();
+        assert!(service.snapshot().is_some());
+        assert!(start.elapsed() < OWN_CHANGES_LIMIT, "nothing was reported");
+
+        let changed = Instant::now();
+        service.folders_changed(&[PathBuf::from(r"D:\work")]);
+        let cancelled = CancellationToken::default();
+        let cancel_soon = cancelled.clone();
+        let canceller = thread::spawn(move || cancel_soon.cancel());
+        assert!(service.snapshot_until(&cancelled).is_none());
+        assert!(changed.elapsed() < OWN_CHANGES_LIMIT, "a cancelled search");
+        canceller.join().unwrap();
+
+        assert!(service.snapshot().is_some());
+        assert!(changed.elapsed() >= OWN_CHANGES_LIMIT);
+        let start = Instant::now();
+        assert!(service.snapshot().is_some());
+        assert!(
+            start.elapsed() < OWN_CHANGES_LIMIT,
+            "only once for a change"
+        );
+    }
+
+    #[test]
+    fn a_change_outside_of_the_index_keeps_no_search_waiting() {
+        let service = IndexService {
+            shared: Arc::default(),
+        };
+        {
+            let mut meta = service.shared.meta.write().unwrap();
+            meta.initialized = true;
+            meta.roots = vec![key(Path::new(r"D:\work"))];
+        }
+        service.folders_changed(&[PathBuf::from(r"E:\work"), PathBuf::from("archive://a.zip")]);
+        let pending = service.shared.pending.state.lock().unwrap();
+        assert_eq!(pending.own_changes.reported, 0);
+        assert!(pending.dirty.is_empty());
     }
 
     #[test]
@@ -2875,6 +3048,7 @@ fn run(
                     Arc::make_mut(&mut snap).content_version = content_version;
                     let old = shared.snapshot.write().unwrap().replace(snap.clone());
                     drop(old);
+                    shared.pending.finish_own_changes();
                     if is_first_load {
                         // Step 2 reads them. The searches that wait for this index get it as it
                         // is, because a cloud drive can take many seconds.
@@ -3022,6 +3196,7 @@ fn run(
                 st.roots = snap.roots.len();
             }
         }
+        shared.pending.finish_own_changes();
         if notify_load {
             shared.load_gate.finish(false);
         }

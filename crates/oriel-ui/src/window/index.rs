@@ -2,7 +2,7 @@ use super::{hub::hub_event, App};
 use oriel_core::settings::effective_index_roots;
 use oriel_fs::index::{IndexConfig, IndexEvent, IndexService, IndexSnapshot, LoadStatus};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
@@ -55,6 +55,12 @@ fn publish_status(next: StatusLine) {
 pub(super) fn rebuild() {
     if let Some(service) = SERVICE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         service.rebuild();
+    }
+}
+/// This program has just changed something in these folders.
+pub(crate) fn folders_changed(folders: &[PathBuf]) {
+    if let Some(service) = SERVICE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        service.folders_changed(folders);
     }
 }
 fn idle() -> bool {
@@ -195,12 +201,17 @@ pub(super) fn snapshot(
     service.snapshot_for(root, cancel)
 }
 pub(super) fn full_snapshot() -> Option<Arc<IndexSnapshot>> {
+    full_snapshot_until(&oriel_fs::CancellationToken::default())
+}
+pub(super) fn full_snapshot_until(
+    cancel: &oriel_fs::CancellationToken,
+) -> Option<Arc<IndexSnapshot>> {
     let service = SERVICE
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
         .cloned()?;
-    service.snapshot()
+    service.snapshot_until(cancel)
 }
 pub(super) fn query(ms: f64, entries: usize, source: &'static str) {
     *LAST_SOURCE.lock().unwrap() = source;

@@ -63,6 +63,21 @@ pub(crate) fn split_input(text: &str) -> (String, String) {
     };
     (text[..end].into(), text[i + 1..].into())
 }
+/// The folder whose subfolders are offered for a typed `parent`. An empty one offers drives.
+/// None for a relative path on a page that is not a folder: Windows would look for it below the
+/// working directory of this program.
+pub(crate) fn parent_to_list(parent: &str, current: &Path) -> Option<PathBuf> {
+    if parent.is_empty() {
+        return Some(PathBuf::new());
+    }
+    if let Ok(path) = crate::pane::navigation::address_input(parent, current) {
+        return Some(path);
+    }
+    let path = PathBuf::from(parent);
+    let is_complete =
+        path.is_absolute() || oriel_core::location::VirtualLocation::from_path(&path).is_some();
+    is_complete.then_some(path)
+}
 pub(crate) fn expand(text: &str, mut env: impl FnMut(&str) -> Option<String>) -> String {
     let mut rest = text;
     let mut output = String::new();
@@ -158,6 +173,18 @@ impl Choice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_relative_folder_is_only_looked_for_below_a_real_one() {
+        let listed = |typed, current| parent_to_list(typed, Path::new(current));
+        assert_eq!(listed("sub", r"D:\work"), Some(r"D:\work\sub".into()));
+        for page in ["computer://", "labels://red", "home://", ""] {
+            assert_eq!(listed("sub", page), None, "{page}");
+            assert_eq!(listed("", page), Some(PathBuf::new()), "{page}");
+            assert_eq!(listed(r"D:\work", page), Some(r"D:\work".into()), "{page}");
+        }
+        let archive = r"archive://D:\a.zip/inner";
+        assert_eq!(listed(archive, "computer://"), Some(archive.into()));
+    }
     #[test]
     fn environment_expansion_is_single_pass_and_preserves_unknown_tokens() {
         assert_eq!(

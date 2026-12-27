@@ -1026,6 +1026,8 @@ Settings_IndexBuilding	Index: building ({0} entries)
 Settings_IndexReady	Index: ready ({0} entries)
 Settings_IndexDisabled	Index: disabled
 Settings_IndexError	Index: error
+Search_WholeComputer	Whole computer
+Search_Incomplete	 · Results incomplete
 Settings_PickerFailed	The folder picker could not be opened.
 Settings_AskCopilot	Ask Copilot
 Settings_ProductIcon	Application icon

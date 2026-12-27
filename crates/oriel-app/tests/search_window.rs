@@ -788,6 +788,31 @@ fn after_a_change_of_a_filter_the_other_tab_searches_again_once_it_is_active() {
     program.wait_for_rows_in_main_window("qz:", 2);
 }
 
+// ---- The whole computer in the main window ----
+
+#[test]
+fn the_main_window_searches_the_whole_computer_in_a_new_tab() {
+    let mut program = start_with_files();
+    program.run.hook("search:computer:note");
+    program.wait_for_rows_in_main_window("note", 2);
+    let page = program.run.event("search:state", "search_state");
+    assert_eq!(page["root"], "computer");
+    assert_eq!(page["source"], "index");
+    assert_eq!(page["native_search_focused"], "true");
+    let tabs = program.run.event("tab:state", "tab_state");
+    assert_eq!(number(&tabs, "count"), 2.);
+    assert_eq!(number(&tabs, "active"), 1.);
+
+    program.run.hook("search:type:first note");
+    program.wait_for_rows_in_main_window("first note", 1);
+    let page = program.run.event("search:state", "search_state");
+    assert_eq!(page["root"], "computer");
+
+    program.run.hook("search:type:");
+    let page = program.run.event("search:state", "search_state");
+    assert_eq!(page["active"], "false", "Home is back");
+}
+
 // ---- The preview ----
 
 fn some_files(folder: &Path) {

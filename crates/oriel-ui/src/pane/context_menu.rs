@@ -610,6 +610,8 @@ pub struct BlankInfo<'a> {
     pub sort: SortOrder,
     pub group: GroupBy,
     pub paste: bool,
+    /// The page is a folder, and not a list of files from many folders.
+    pub has_folder: bool,
     pub shellnew: ShellNewState<'a>,
 }
 pub const VIEW_ITEMS: [(ViewMode, char); 7] = [
@@ -752,13 +754,22 @@ pub fn blank_menu(labels: &dyn Labels, info: &BlankInfo<'_>) -> Vec<Node> {
             "span.edit.undo",
         ),
         Node::Separator,
-        item(labels, Cmd::OpenTerminal, Some('E'), Some(TERMINAL)),
-        shortcut(
-            item(labels, Cmd::Properties, Some('P'), Some(INFO)),
-            "span.window.properties",
+        enabled(
+            item(labels, Cmd::OpenTerminal, Some('E'), Some(TERMINAL)),
+            info.has_folder,
+        ),
+        enabled(
+            shortcut(
+                item(labels, Cmd::Properties, Some('P'), Some(INFO)),
+                "span.window.properties",
+            ),
+            info.has_folder,
         ),
         Node::Separator,
-        item(labels, Cmd::ShellMenu, None, Some(MORE)),
+        enabled(
+            item(labels, Cmd::ShellMenu, None, Some(MORE)),
+            info.has_folder,
+        ),
     ])
 }
 

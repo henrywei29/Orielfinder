@@ -434,9 +434,9 @@ impl Pane<'_> {
     }
 
     // ---------------------------------------------------------------- target
-    fn drop_blocked(&self, ctx: &PaneContext<'_>) -> bool {
+    pub(super) fn drop_blocked(&self, ctx: &PaneContext<'_>) -> bool {
         ctx.closing
-            || self.category().is_some()
+            || self.s.has_no_folder()
             || self.overlay_modal()
             || self.w.edit.dialog_open
             || self.s.menu.is_open()

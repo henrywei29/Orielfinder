@@ -227,6 +227,9 @@ fn pane_name(p: &PaneState) -> String {
     if let Some(key) = key {
         return p.model.strings.t(key).into();
     }
+    if p.search.active() {
+        return p.search.scope.label(p.model.strings).into_owned();
+    }
     p.model
         .root
         .file_name()
@@ -299,7 +302,7 @@ pub(super) fn data(app: &mut App, id: Node) -> Result<Data> {
     }
     let container = container(p, id.column);
     if matches!(id.kind, Kind::View(_)) {
-        let name = if id.view == ViewKind::Miller {
+        let name = if id.view == ViewKind::Miller && !p.search.active() {
             p.views
                 .miller
                 .path(id.column as usize)

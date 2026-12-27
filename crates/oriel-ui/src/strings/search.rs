@@ -12,12 +12,11 @@ impl Strings {
     pub fn search_tooltip(&self) -> &'static str {
         self.t(Key::Ui_search_search_tooltip_1)
     }
-    pub fn search_title(&self, root: &std::path::Path) -> String {
-        let root = root
-            .file_name()
-            .unwrap_or(root.as_os_str())
-            .to_string_lossy();
-        format!("{}: {root}", self.t(Key::Ui_search_search_title_1))
+    pub fn whole_computer(&self) -> &'static str {
+        self.t(Key::Search_WholeComputer)
+    }
+    pub fn search_title_for(&self, scope: &str) -> String {
+        format!("{}: {scope}", self.t(Key::Ui_search_search_title_1))
     }
     pub fn search_status(&self, done: bool, total: usize, folders: usize, _capped: bool) -> String {
         if !done {
@@ -33,6 +32,9 @@ impl Strings {
     }
     pub fn search_corpus_cap(&self) -> &'static str {
         self.t(Key::Ui_search_search_corpus_cap_1)
+    }
+    pub fn search_incomplete(&self) -> &'static str {
+        self.t(Key::Search_Incomplete)
     }
     pub fn open_containing_folder(&self) -> &'static str {
         self.t(Key::Label_OpenContainingFolder)

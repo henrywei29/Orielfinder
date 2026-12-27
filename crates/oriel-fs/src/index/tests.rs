@@ -586,3 +586,50 @@ fn everything_has_no_entry_cap_across_multiple_batches_and_handles_empty_roots()
     assert!(corpus.find_relative(r"D:\Large\file-0.txt").is_some());
     assert!(corpus.find_relative(r"D:\Large\file-2499.txt").is_some());
 }
+
+#[test]
+fn everything_marks_drives_and_unindexed_ancestors_as_path_only_and_lists_indexed_drives() {
+    let mut s = IndexSnapshot::default();
+    let c_root = s.push(ROOT, "", DIR, 0, 0);
+    s.roots.push(Root {
+        path: PathBuf::from(r"C:\"),
+        entry: c_root,
+        ..Default::default()
+    });
+    s.push(c_root, "Users", DIR, 0, 100);
+
+    let deep_a = s.push(ROOT, "", DIR, 0, 0);
+    s.roots.push(Root {
+        path: PathBuf::from(r"D:\work\a"),
+        entry: deep_a,
+        ..Default::default()
+    });
+    s.push(deep_a, "note.txt", 0, 12, 200);
+
+    let deep_b = s.push(ROOT, "", DIR, 0, 0);
+    s.roots.push(Root {
+        path: PathBuf::from(r"d:\work\b"),
+        entry: deep_b,
+        ..Default::default()
+    });
+    s.reindex();
+
+    assert_eq!(
+        s.indexed_drives(),
+        vec![PathBuf::from(r"C:\"), PathBuf::from(r"D:\")]
+    );
+
+    let mut cursor = s.everything(false);
+    let mut rows = Vec::new();
+    while let Some(batch) = cursor.next_batch(&s) {
+        rows.extend(batch);
+    }
+    let by_name = |want: &str| rows.iter().find(|r| r.name.as_str() == want).unwrap().id;
+    assert!(cursor.is_path_only(by_name("C:")));
+    assert!(cursor.is_path_only(by_name("D:")));
+    assert!(cursor.is_path_only(by_name("work")));
+    assert!(!cursor.is_path_only(by_name("a")));
+    assert!(!cursor.is_path_only(by_name("b")));
+    assert!(!cursor.is_path_only(by_name("Users")));
+    assert!(!cursor.is_path_only(by_name("note.txt")));
+}

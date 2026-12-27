@@ -702,3 +702,21 @@ fn miller_scrolling_same_types_keeps_pending_icon_batch() {
     model.icons.new_listing();
     assert_eq!(view.plan_icons(&mut model, size).unwrap().len(), 2);
 }
+
+#[test]
+fn a_column_of_the_whole_computer_has_no_width_of_its_own() {
+    use crate::window::search::SearchScope;
+
+    let archive = PathBuf::from(r"archive://D:\sample.zip/sub");
+    for (scope, is_remembered) in [
+        (SearchScope::Folder(archive), true),
+        (SearchScope::Computer, false),
+    ] {
+        let mut view = Miller::default();
+        view.show_search(&scope);
+        view.set_width(0, 333., false, true);
+        assert_eq!(view.columns[0].width, 333.);
+        let remembered = view.widths.get(&scope.current_folder());
+        assert_eq!(remembered.is_some(), is_remembered);
+    }
+}

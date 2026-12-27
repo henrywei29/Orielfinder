@@ -1133,6 +1133,8 @@ Settings_IndexBuilding	Índice: en construcción ({0} entradas)
 Settings_IndexReady	Índice: listo ({0} entradas)
 Settings_IndexDisabled	Índice: deshabilitado
 Settings_IndexError	Índice: error
+Search_WholeComputer	Todo el equipo
+Search_Incomplete	 · Resultados incompletos
 Settings_PickerFailed	No se pudo abrir el selector de carpetas.
 Settings_AskCopilot	Preguntar a Copilot
 Settings_ProductIcon	Icono de la aplicación

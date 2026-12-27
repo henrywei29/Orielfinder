@@ -1106,6 +1106,8 @@ Settings_IndexBuilding	索引：正在建立（{0} 個項目）
 Settings_IndexReady	索引：已就緒（{0} 個項目）
 Settings_IndexDisabled	索引：已停用
 Settings_IndexError	索引：錯誤
+Search_WholeComputer	整部電腦
+Search_Incomplete	 · 結果不完整
 Settings_PickerFailed	無法開啟資料夾選擇器。
 Settings_AskCopilot	詢問 Copilot
 Settings_ProductIcon	應用程式圖示

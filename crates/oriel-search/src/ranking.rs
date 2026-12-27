@@ -251,6 +251,9 @@ impl Session {
         };
         for (i, row) in corpus.entries.iter().enumerate().skip(entry_start) {
             self.stats.evaluated_entries += 1;
+            if row.flags().is_path_only() {
+                continue;
+            }
             let Some(class) = self.classes[row.name.0 as usize] else {
                 continue;
             };
@@ -443,5 +446,42 @@ mod tests {
             let threads = thread_count(threading, THREAD_THRESHOLD);
             assert_eq!(threads, cores.min(MOST_THREADS));
         }
+    }
+
+    #[test]
+    fn path_only_ancestors_resolve_folder_filters_without_matching_or_counting() {
+        use crate::{AppendEntry, EntryFlags};
+        let now = LocalDateTime::midnight(2026, 7, 15).unwrap();
+        let mut corpus = Corpus::default();
+        let mut drive = AppendEntry::new("C:", None);
+        drive.flags = EntryFlags(EntryFlags::DIRECTORY.0 | EntryFlags::PATH_ONLY.0);
+        let mut work = AppendEntry::new("work", Some(EntryId(0)));
+        work.flags = EntryFlags(EntryFlags::DIRECTORY.0 | EntryFlags::PATH_ONLY.0);
+        let mut indexed = AppendEntry::new("alpha", Some(EntryId(1)));
+        indexed.flags = EntryFlags::DIRECTORY;
+        let file = AppendEntry::new("campus.txt", Some(EntryId(2)));
+        corpus
+            .append_batch([drive, work, indexed, file])
+            .expect("valid ancestor chain");
+
+        let mut session = Session::default();
+        let hooks = SearchHooks::default();
+
+        session.update(&corpus, "c", now, &hooks);
+        assert_eq!(session.match_counts(), (1, 0));
+        assert_eq!(session.results().len(), 1);
+        assert_eq!(session.results()[0].entry, EntryId(3));
+
+        session.update(&corpus, "work", now, &hooks);
+        assert_eq!(session.match_counts(), (0, 0));
+        assert!(session.results().is_empty());
+
+        session.update(&corpus, r"C:\work\ campus", now, &hooks);
+        assert_eq!(session.match_counts(), (1, 0));
+        assert_eq!(session.results()[0].entry, EntryId(3));
+        assert_eq!(
+            corpus.find_relative(r"C:\work\alpha\campus.txt"),
+            Some(EntryId(3))
+        );
     }
 }

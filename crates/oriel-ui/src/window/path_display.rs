@@ -1,4 +1,18 @@
 use super::*;
+use crate::pane::PaneState;
+
+fn window_title(pane: &PaneState) -> String {
+    let strings = browse::strings();
+    if pane.search.is_whole_computer() {
+        let scope = pane.search.scope.label(strings);
+        return format!("{scope} - {}", CURRENT.display_name);
+    }
+    match pane.location.mode() {
+        Some(mode) => format!("{} - {}", strings.view_name(mode), CURRENT.display_name),
+        None => crate::details::breadcrumb::title(&pane.navigation.current, CURRENT.display_name),
+    }
+}
+
 pub(super) fn sync_path_display() {
     if tool::TOOL_THREAD.get() {
         if let Some((hwnd, kind)) = with_app(|app| app.tool.map(|kind| (app.hwnd, kind))).flatten()
@@ -10,42 +24,16 @@ pub(super) fn sync_path_display() {
     }
     let snapshot = with_app(|a| {
         a.publish_folder();
-        let text: Vec<_> = a
-            .win
-            .active_mut()
-            .navigation
-            .current
-            .as_os_str()
-            .encode_wide()
-            .chain(Some(0))
-            .collect();
+        let pane = a.win.active();
+        let folder = if pane.search.is_whole_computer() {
+            std::ffi::OsStr::new("")
+        } else {
+            pane.navigation.current.as_os_str()
+        };
+        let text: Vec<_> = folder.encode_wide().chain(Some(0)).collect();
+        let title: Vec<_> = window_title(pane).encode_utf16().chain(Some(0)).collect();
         a.initial_path = text.clone();
-        (
-            a.hwnd,
-            a.folder_text,
-            text,
-            a.win
-                .active()
-                .location
-                .mode()
-                .map(|mode| {
-                    format!(
-                        "{} - {}",
-                        browse::strings().view_name(mode),
-                        CURRENT.display_name
-                    )
-                })
-                .unwrap_or_else(|| {
-                    crate::details::breadcrumb::title(
-                        &a.win.active_mut().navigation.current,
-                        CURRENT.display_name,
-                    )
-                })
-                .encode_utf16()
-                .chain(Some(0))
-                .collect::<Vec<_>>(),
-            a.diag.clone(),
-        )
+        (a.hwnd, a.folder_text, text, title, a.diag.clone())
     });
     if let Some((main, folder_text, text, title, diag)) = snapshot {
         for (hwnd, text) in [(main, &title), (folder_text, &text)] {
@@ -67,5 +55,23 @@ pub(super) fn sync_path_display() {
                 error(&diag, &format!("path display: {e}"));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn the_title_never_shows_the_stand_in_for_a_folder() {
+        crate::window::marquee_tests::with_pane(|owned, ctx| {
+            assert!(window_title(&owned.s).starts_with("test - "));
+            let mut pane = owned.as_pane();
+            pane.search_computer(ctx, "report", Instant::now());
+            let title = window_title(&owned.s);
+            let scope = title.strip_suffix(&format!(" - {}", CURRENT.display_name));
+            assert!(scope.is_some_and(|scope| !scope.is_empty() && !scope.contains("computer:")));
+        });
     }
 }

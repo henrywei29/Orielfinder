@@ -189,10 +189,10 @@ impl Miller {
         }
     }
     /// A manually populated search is one column, including when its root is deep.
-    pub(crate) fn show_search(&mut self, path: &Path) {
+    pub(crate) fn show_search(&mut self, scope: &crate::window::search::SearchScope) {
         self.columns.clear();
         self.generation += 1;
-        let mut column = Column::new(path.to_path_buf(), self.generation);
+        let mut column = Column::new(scope.current_folder(), self.generation);
         column.loaded = true;
         self.columns.push(column);
         self.current = 0;

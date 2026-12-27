@@ -333,7 +333,7 @@ impl App {
                 self.first_frame,
             )
         });
-        if self.win.active_pane().category().is_some() {
+        if self.win.active().has_no_folder() {
             state.new_folder = false;
             state.new_dropdown = false;
             state.paste = false;

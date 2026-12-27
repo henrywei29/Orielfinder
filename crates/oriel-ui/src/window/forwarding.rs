@@ -92,6 +92,10 @@ pub(super) fn drain_forwarded(hwnd: HWND) {
                 bring_to_front(hwnd);
                 with_app(|a| a.forward_tab(None, None, Some(location), received));
             }
+            hub::Forward::SearchComputer(text) => {
+                bring_to_front(hwnd);
+                with_app(|a| a.search_computer(&text, received));
+            }
             hub::Forward::ShortcutTaken(text) => search_window::notice::show_toast(text),
             hub::Forward::SearchPreview(preview) => {
                 preview::quicklook::answer_search_window(hwnd, preview);
