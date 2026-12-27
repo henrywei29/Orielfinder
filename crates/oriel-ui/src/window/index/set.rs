@@ -2,6 +2,7 @@
 //! service of its own, so one can start, stop or change without a trace in the others.
 
 use super::{
+    cache::{self, Kind},
     lock,
     slot::{IndexId, IndexSlot, Notice, Report},
     StatusLine,
@@ -104,22 +105,24 @@ impl Indexes {
         self.switch_off(slot);
     }
 
-    pub fn finish_drive_stops(&self) {
-        for slot in self.drive_slots() {
+    pub fn finish_drive_stops(&self, kind: Kind) {
+        for slot in self.drive_slots(Some(kind)) {
             slot.finish_stop();
         }
     }
 
-    fn drive_slots(&self) -> Vec<Arc<IndexSlot>> {
+    fn drive_slots(&self, kind: Option<Kind>) -> Vec<Arc<IndexSlot>> {
         lock(&self.others)
             .iter()
-            .filter(|other| !super::network::is_network_file(Path::new(&*other.name)))
+            .filter(|other| {
+                cache::id(Path::new(&*other.name)).is_some_and(|id| kind.is_none_or(|k| k == id.0))
+            })
             .map(|other| other.slot.clone())
             .collect()
     }
 
-    pub fn remove_drives(&self) {
-        self.switch_off(self.drive_slots());
+    pub fn remove_drives(&self, keep_late: bool) {
+        self.switch_off(self.drive_slots(keep_late.then_some(Kind::External)));
     }
 
     /// All indexes that are switched on, the main one first.
@@ -476,7 +479,7 @@ mod tests {
         indexes.main.accept_for_test(state(true, false, 1000));
         assert!(is("ready", 1000));
 
-        let one = indexes.slot_named("one");
+        let one = indexes.slot_named("00000001.bin");
         one.accept_for_test(state(false, true, 20));
         assert!(is("ready", 1020), "another index is read the first time");
         one.accept_for_test(IndexEvent::Error);
@@ -486,7 +489,7 @@ mod tests {
         assert!(is("building", 1030), "the main index is read again");
 
         assert_eq!(indexes.ids(), [IndexId::MAIN, one.id()]);
-        indexes.remove_drives();
+        indexes.remove_drives(false);
         assert!(is("building", 1000));
         assert_eq!(indexes.ids(), [IndexId::MAIN]);
         indexes.replace_main(None);
@@ -573,7 +576,7 @@ mod tests {
 
         let count = lock(&fixture.changes).len();
         fixture.indexes.replace_main(Some(fixture.config("main")));
-        fixture.indexes.remove_drives();
+        fixture.indexes.remove_drives(false);
         for id in [IndexId::MAIN, one, two] {
             assert!(fixture.indexes.snapshot_of(id).is_none());
         }

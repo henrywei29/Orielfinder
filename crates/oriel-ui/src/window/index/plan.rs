@@ -1,20 +1,22 @@
 //! Only changes in membership or scope require a new service.
 
+use super::cache::Kind;
 use oriel_fs::index::drives::Volume;
 use std::collections::BTreeMap;
 
-pub(super) type Volumes = BTreeMap<u32, Volume>;
+type Id = (Kind, u32);
+pub(super) type Volumes = BTreeMap<Id, Volume>;
 
 pub(super) struct Changes {
-    pub remove: Vec<u32>,
-    pub add: Vec<Volume>,
+    pub remove: Vec<Id>,
+    pub add: Vec<(Kind, Volume)>,
 }
 
-pub(super) fn changes(current: &Volumes, found: Vec<Volume>) -> Changes {
+pub(super) fn changes(current: &Volumes, found: Vec<(Kind, Volume)>) -> Changes {
     let mut wanted = Volumes::new();
-    for drive in found {
+    for (kind, drive) in found {
         // Prefer the already connected drive over a later clone, even with a lower letter.
-        let id = drive.serial;
+        let id = (kind, drive.serial);
         if current.get(&id).is_some_and(|old| old.root == drive.root) {
             wanted.insert(id, drive);
         } else {
@@ -27,8 +29,9 @@ pub(super) fn changes(current: &Volumes, found: Vec<Volume>) -> Changes {
         .copied()
         .collect();
     let add = wanted
-        .into_values()
-        .filter(|drive| current.get(&drive.serial) != Some(drive));
+        .into_iter()
+        .filter(|(id, drive)| current.get(id) != Some(drive))
+        .map(|((kind, _), drive)| (kind, drive));
     Changes {
         remove,
         add: add.collect(),
@@ -39,18 +42,19 @@ pub(super) fn changes(current: &Volumes, found: Vec<Volume>) -> Changes {
 mod tests {
     use super::*;
 
-    fn drive(serial: u32, root: &str) -> Volume {
-        Volume {
+    fn drive(serial: u32, root: &str) -> (Kind, Volume) {
+        let volume = Volume {
             serial,
             root: root.into(),
             folders: vec![root.into()],
-        }
+        };
+        (Kind::External, volume)
     }
 
     #[test]
     fn a_clone_with_an_earlier_letter_cannot_displace_the_original() {
         let original = drive(7, "Z");
-        let current = Volumes::from([(7, original.clone())]);
+        let current = Volumes::from([((Kind::External, 7), original.1.clone())]);
         let result = changes(&current, vec![drive(7, "E"), original]);
         assert!(result.remove.is_empty() && result.add.is_empty());
     }
@@ -58,16 +62,16 @@ mod tests {
     #[test]
     fn unlock_lock_resume_and_exchange() {
         let original = drive(7, "E");
-        let current = Volumes::from([(7, original.clone())]);
+        let current = Volumes::from([((Kind::External, 7), original.1.clone())]);
         let absent = Volumes::new();
         assert!(changes(&absent, vec![]).add.is_empty());
         let unlock = changes(&absent, vec![original.clone()]);
         assert_eq!(unlock.add, std::slice::from_ref(&original));
         let resume = changes(&current, vec![original]);
         assert!(resume.add.is_empty() && resume.remove.is_empty());
-        assert_eq!(changes(&current, vec![]).remove, [7]);
+        assert_eq!(changes(&current, vec![]).remove, [(Kind::External, 7)]);
         let swap = changes(&current, vec![drive(8, "E")]);
-        assert_eq!(swap.remove, [7]);
+        assert_eq!(swap.remove, [(Kind::External, 7)]);
         assert_eq!(swap.add, [drive(8, "E")]);
         let moved = changes(&current, vec![drive(7, "F")]);
         assert_eq!(moved.add, [drive(7, "F")]);

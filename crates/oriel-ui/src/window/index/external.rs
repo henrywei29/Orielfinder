@@ -1,8 +1,9 @@
 //! A single worker orders drive probes with changes of settings. A window never waits for a disk.
 
+use super::cache::Kind;
 use super::{cache, lock, plan, Indexes, INDEXES};
 use oriel_fs::index::{
-    drives::{self, Drive, ExternalFolders, Scope, Volume},
+    drives::{self, Drive, DriveFolders, Scope, Volume},
     IndexConfig, IndexUpdates,
 };
 use std::{
@@ -20,11 +21,11 @@ pub(super) struct Options {
 }
 
 impl Options {
-    fn stop_previous(&self, indexes: &Indexes) {
+    fn stop_previous(&self, indexes: &Indexes, keep_late: bool) {
         if !self.enabled {
             indexes.replace_main(None);
         }
-        indexes.remove_drives();
+        indexes.remove_drives(keep_late);
     }
 
     fn same_main(&self, other: &Self) -> bool {
@@ -38,11 +39,11 @@ impl Options {
         self.same_main(other) && self.include_external == other.include_external
     }
 
-    fn config(&self, drive: &Volume) -> IndexConfig {
+    fn config(&self, kind: Kind, drive: &Volume) -> IndexConfig {
         IndexConfig {
             roots: Some(drive.folders.clone()),
             excluded: self.main.excluded.clone(),
-            file: self.directory.join(cache::name(drive.serial)),
+            file: self.directory.join(kind.name(drive.serial)),
             updates: IndexUpdates::OnRequest,
             idle_check: self.main.idle_check.clone(),
             refresh_on_start: true,
@@ -62,7 +63,10 @@ impl Options {
 }
 
 enum Request {
-    Configure(Arc<Options>),
+    Configure {
+        options: Arc<Options>,
+        keep_late: bool,
+    },
     Device,
     Search,
 }
@@ -106,9 +110,11 @@ impl Controller {
             return;
         }
         let options = Arc::new(options);
-        options.stop_previous(&self.indexes);
+        // The UI and the worker must keep exactly the same slots, even for queued switches.
+        let keep_late = current.as_ref().is_some_and(|old| old.same_main(&options));
+        options.stop_previous(&self.indexes, keep_late);
         *current = Some(options.clone());
-        let _ = self.send.send(Request::Configure(options));
+        let _ = self.send.send(Request::Configure { options, keep_late });
     }
 }
 
@@ -142,8 +148,8 @@ fn run(
             Err(mpsc::RecvTimeoutError::Timeout) => Request::Device,
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         };
-        if let Request::Configure(options) = &request {
-            worker.reconfigure(indexes, options);
+        if let Request::Configure { options, keep_late } = &request {
+            worker.reconfigure(indexes, options, *keep_late);
             configured = Some(options.clone());
         }
         if let Some(options) = &configured {
@@ -155,6 +161,9 @@ fn run(
 #[derive(Default)]
 struct Worker {
     main: Option<Arc<Options>>,
+    // A main rescan follows paths, so a replacement at the same letter belongs here too.
+    // Serials only prevent a clone at another letter from writing a conflicting late file.
+    main_roots: Vec<Volume>,
     connected: plan::Volumes,
 }
 
@@ -172,22 +181,40 @@ impl Worker {
         enumerate: impl FnOnce(Option<&[PathBuf]>) -> Option<Vec<Drive>>,
         read_serial: impl Fn(&Path) -> Option<u32>,
     ) {
-        let Some(external) = self.discover_and_start_main(indexes, latest, options, enumerate)
+        // A disabled or superseded configuration only needs its queued cleanup.
+        if !options.enabled || !is_current(&lock(latest), options) {
+            return;
+        }
+        // An unknown drive list cannot justify replacing any service.
+        let Some(drives) = enumerate(options.main.roots.as_deref()) else {
+            return;
+        };
+        // Settings can change while Windows is identifying the buses.
+        if !is_current(&lock(latest), options) {
+            return;
+        }
+        let scope = options.scope(&drives);
+        // Reading the serial may wake a sleeping disk. Never hold the settings lock here.
+        let Some(late) = self.prepare_internal(indexes, latest, options, scope.main, &read_serial)
         else {
             return;
         };
-        // Reading the serial may wake a sleeping disk. Never hold the settings lock here.
-        let volumes = external
+
+        // The main service can already answer while an external disk wakes up.
+        let mut volumes: Vec<_> = late.into_iter().map(|d| (Kind::Late, d)).collect();
+        let external = scope
+            .external
             .into_iter()
-            .filter_map(|drive| drive.identify(&read_serial))
-            .collect();
+            .filter(|folders| !self.in_main(&folders.root))
+            .filter_map(|folders| folders.identify_external(&read_serial));
+        volumes.extend(external.map(|drive| (Kind::External, drive)));
         {
             // A switch-off during a slow serial read must not bring the drives back.
             let current = lock(latest);
             if !is_current(&current, options) {
                 return;
             }
-            self.update_external(
+            self.update_drives(
                 indexes,
                 options,
                 volumes,
@@ -202,80 +229,123 @@ impl Worker {
         );
     }
 
-    fn discover_and_start_main(
+    fn prepare_internal(
         &mut self,
         indexes: &Indexes,
         latest: &Mutex<Option<Arc<Options>>>,
         options: &Arc<Options>,
-        enumerate: impl FnOnce(Option<&[PathBuf]>) -> Option<Vec<Drive>>,
-    ) -> Option<Vec<ExternalFolders>> {
-        // A disabled or superseded configuration only needs its queued cleanup.
-        if !options.enabled || !is_current(&lock(latest), options) {
+        folders: Vec<DriveFolders>,
+        read_serial: impl Fn(&Path) -> Option<u32>,
+    ) -> Option<Vec<Volume>> {
+        let first_start = self.main.is_none();
+        let settings_changed = self
+            .main
+            .as_ref()
+            .is_some_and(|old| !old.same_main(options));
+        let (main, late) = if first_start {
+            let internal = read_main_drives(indexes, folders, read_serial);
+            internal.into_iter().partition(|drive| {
+                let file = options.directory.join(Kind::Late.name(drive.serial));
+                !file.is_file()
+            })
+        } else if settings_changed {
+            (read_main_drives(indexes, folders, read_serial), Vec::new())
+        } else {
+            return Some(self.late_drives(folders, read_serial));
+        };
+
+        if !self.start_main(indexes, latest, options, main) {
             return None;
         }
-        let needs_main = self.main.as_ref().is_none_or(|old| !old.same_main(options));
-        // With the main service running and external drives off, no device can change the set.
-        if !needs_main && !options.include_external {
-            return None;
+        if settings_changed {
+            for drive in &self.main_roots {
+                if !is_current(&lock(latest), options) {
+                    return None;
+                }
+                cache::remove_late(&options.directory, drive.serial);
+            }
         }
-        // An unknown drive list cannot justify replacing any service.
-        let drives = enumerate(options.main.roots.as_deref())?;
-        let scope = options.scope(&drives);
-        // Settings can change while Windows is identifying the buses.
-        let current = lock(latest);
-        if !is_current(&current, options) {
-            return None;
-        }
-        if needs_main {
-            self.start_main(indexes, options, scope.main);
-        }
-        Some(scope.external)
+        Some(late)
     }
 
-    fn reconfigure(&mut self, indexes: &Indexes, options: &Options) {
-        self.connected.clear();
+    fn in_main(&self, root: &Path) -> bool {
+        self.main_roots.iter().any(|drive| drive.root == root)
+    }
+
+    fn main_has_serial(&self, serial: u32) -> bool {
+        self.main_roots.iter().any(|drive| drive.serial == serial)
+    }
+
+    fn late_drives(
+        &self,
+        folders: Vec<DriveFolders>,
+        read_serial: impl Fn(&Path) -> Option<u32>,
+    ) -> Vec<Volume> {
+        folders
+            .into_iter()
+            .filter(|drive| !self.in_main(&drive.root))
+            .filter_map(|drive| drive.identify(&read_serial))
+            .filter(|drive| !self.main_has_serial(drive.serial))
+            .collect()
+    }
+
+    fn reconfigure(&mut self, indexes: &Indexes, options: &Options, keep_late: bool) {
+        self.connected
+            .retain(|(kind, _), _| keep_late && *kind == Kind::Late);
         if !options.enabled {
             self.main = None;
         }
         if !options.include_external {
             // Even a superseded switch-off must run. This queue is the only source of
             // subsequent opens, and each slot first finishes releasing its previous writer.
-            indexes.finish_drive_stops();
+            indexes.finish_drive_stops(Kind::External);
             cache::maintain(&options.directory, &self.connected, true, SystemTime::now());
         }
     }
 
-    fn start_main(&mut self, indexes: &Indexes, options: &Arc<Options>, roots: Vec<PathBuf>) {
+    fn start_main(
+        &mut self,
+        indexes: &Indexes,
+        latest: &Mutex<Option<Arc<Options>>>,
+        options: &Arc<Options>,
+        drives: Vec<Volume>,
+    ) -> bool {
         let mut main = options.main.clone();
-        main.roots = Some(roots);
+        main.roots = Some(drives.iter().flat_map(|d| d.folders.clone()).collect());
+        let current = lock(latest);
+        if !is_current(&current, options) {
+            return false;
+        }
         indexes.replace_main(Some(main));
+        self.main_roots = drives;
         self.main = Some(options.clone());
+        true
     }
 
-    fn update_external(
+    fn update_drives(
         &mut self,
         indexes: &Indexes,
         options: &Options,
-        volumes: Vec<Volume>,
+        volumes: Vec<(Kind, Volume)>,
         search: bool,
     ) {
         let changes = plan::changes(&self.connected, volumes);
-        for serial in changes.remove {
-            indexes.remove(&cache::name(serial));
-            self.connected.remove(&serial);
+        for (kind, serial) in changes.remove {
+            indexes.remove(&kind.name(serial));
+            self.connected.remove(&(kind, serial));
         }
         if search {
             self.refresh_old(indexes);
         }
-        for drive in changes.add {
-            indexes.add(&cache::name(drive.serial), options.config(&drive));
-            self.connected.insert(drive.serial, drive);
+        for (kind, drive) in changes.add {
+            indexes.add(&kind.name(drive.serial), options.config(kind, &drive));
+            self.connected.insert((kind, drive.serial), drive);
         }
     }
 
     fn refresh_old(&self, indexes: &Indexes) {
-        for serial in self.connected.keys() {
-            let slot = indexes.slot_named(&cache::name(*serial));
+        for &(kind, serial) in self.connected.keys() {
+            let slot = indexes.slot_named(&kind.name(serial));
             if let Some(service) = slot.service() {
                 let state = service.state();
                 if !state.scanning && due(state.last_scan, Instant::now()) {
@@ -284,6 +354,19 @@ impl Worker {
             }
         }
     }
+}
+
+fn read_main_drives(
+    indexes: &Indexes,
+    folders: Vec<DriveFolders>,
+    read_serial: impl Fn(&Path) -> Option<u32>,
+) -> Vec<Volume> {
+    // A previous writer must finish before checking or deleting its saved file.
+    indexes.finish_drive_stops(Kind::Late);
+    folders
+        .into_iter()
+        .filter_map(|drive| drive.identify(&read_serial))
+        .collect()
 }
 
 fn due(last: Option<Instant>, now: Instant) -> bool {

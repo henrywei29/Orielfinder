@@ -8,6 +8,33 @@ use windows::Win32::{
     System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE},
 };
 
+// The directories stay readable even for absent or locked disks, so a wrong main root is visible.
+#[derive(Clone, Copy)]
+struct Disk {
+    folder: &'static str,
+    serial: Option<u32>,
+    external: bool,
+}
+
+const LOCAL: Disk = Disk {
+    folder: "local",
+    serial: Some(3),
+    external: false,
+};
+const DATA: Disk = Disk {
+    folder: "usb",
+    serial: Some(7),
+    external: false,
+};
+const LOCKED: Disk = Disk {
+    serial: None,
+    ..DATA
+};
+const EXTERNAL: Disk = Disk {
+    external: true,
+    ..DATA
+};
+
 struct Fixture {
     dir: TestDir,
     indexes: Arc<Indexes>,
@@ -88,7 +115,7 @@ impl Fixture {
     }
 
     fn file(&self, serial: u32) -> PathBuf {
-        self.options.directory.join(cache::name(serial))
+        self.options.directory.join(Kind::External.name(serial))
     }
 
     fn switch(&mut self, include_external: bool) {
@@ -99,14 +126,118 @@ impl Fixture {
             directory: self.options.directory.clone(),
             main: self.options.main.clone(),
         });
-        self.options.stop_previous(&self.indexes);
+        self.options.stop_previous(&self.indexes, true);
         assert_eq!(self.indexes.ids(), [IndexId::MAIN]);
-        self.worker.reconfigure(&self.indexes, &self.options);
+        self.worker.reconfigure(&self.indexes, &self.options, true);
         self.update();
     }
 
     fn count(&self, id: IndexId) -> usize {
         lock(&self.scans).iter().filter(|&&of| of == id).count()
+    }
+
+    fn probe(&mut self, disks: &[Disk], request: Request) {
+        let local = self.dir.path().join("local");
+        let facts = disks.iter().map(|disk| DriveFacts {
+            root: self.dir.path().join(disk.folder),
+            kind: DRIVE_FIXED,
+            bus: Some(BusTypeNvme),
+            in_removable_enclosure: disk.external,
+        });
+        let found = drives::classify_drives(Some(&local.join("Windows")), facts).unwrap();
+        let latest = Mutex::new(Some(self.options.clone()));
+        self.worker.check_drives(
+            &self.indexes,
+            &latest,
+            &self.options,
+            &request,
+            |_| Some(found),
+            |root| {
+                assert!(latest.try_lock().is_ok());
+                disks
+                    .iter()
+                    .find(|disk| root.ends_with(disk.folder))
+                    .unwrap()
+                    .serial
+            },
+        );
+    }
+
+    fn hits(&self, relative: &str) -> usize {
+        let path = self.dir.path().join(relative);
+        self.indexes
+            .ids()
+            .into_iter()
+            .filter_map(|id| self.indexes.snapshot_of(id))
+            .map(|snapshot| {
+                snapshot
+                    .query_subtree(path.parent().unwrap(), true, 100)
+                    .iter()
+                    .filter(|row| row.name.as_str() == path.file_name().unwrap().to_str().unwrap())
+                    .count()
+            })
+            .sum()
+    }
+
+    fn boot(&mut self, disks: &[Disk]) {
+        let home = self.dir.path().join("local/home.txt");
+        if !home.exists() {
+            fs::write(home, []).unwrap();
+        }
+        self.probe(disks, Request::Device);
+        wait_for("main ready", || {
+            self.options.main.file.exists() && self.indexes.snapshot_of(IndexId::MAIN).is_some()
+        });
+        assert_eq!(self.hits("local/home.txt"), 1);
+    }
+
+    fn late_file(&self) -> PathBuf {
+        self.options.directory.join("late-00000007.bin")
+    }
+
+    fn expect_photo(&self) {
+        assert_eq!(self.indexes.ids().len(), 2);
+        wait_for("saved independent index", || {
+            self.late_file().exists() && self.hits("usb/photo.jpg") > 0
+        });
+        assert_eq!(self.hits("usb/photo.jpg"), 1);
+    }
+
+    // Use the same UI decision and queued worker cleanup as the controller.
+    fn configure(&mut self, change: impl FnOnce(&mut Options)) {
+        let mut options = Options {
+            enabled: true,
+            include_external: self.options.include_external,
+            directory: self.options.directory.clone(),
+            protect: self.options.protect,
+            main: self.options.main.clone(),
+        };
+        change(&mut options);
+        let (send, receive) = mpsc::channel();
+        let controller = Controller {
+            current: Arc::new(Mutex::new(Some(self.options.clone()))),
+            indexes: self.indexes.clone(),
+            send,
+        };
+        controller.configure(options);
+        let Request::Configure { options, keep_late } = receive.try_recv().unwrap() else {
+            panic!("expected configuration")
+        };
+        self.worker.reconfigure(&self.indexes, &options, keep_late);
+        self.options = options;
+    }
+
+    fn restart(&mut self, disks: &[Disk]) {
+        self.indexes.replace_main(None);
+        self.indexes.remove_drives(false);
+        self.indexes.finish_drive_stops(Kind::Late);
+        self.worker = Worker::default();
+        self.boot(disks);
+        assert_eq!(
+            self.count(IndexId::MAIN),
+            1,
+            "must reuse the saved main index"
+        );
     }
 }
 
@@ -114,6 +245,317 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         self.indexes.stop();
     }
+}
+
+#[test]
+fn late_internal_clone_cannot_displace_main_on_restart() {
+    for serial in [7, 0] {
+        let mut fixture = Fixture::prepare("late-internal-clone");
+        let local = Disk {
+            serial: Some(serial),
+            ..LOCAL
+        };
+        let backup = Disk {
+            serial: Some(serial),
+            ..DATA
+        };
+        fixture.boot(&[local]);
+        fixture.probe(&[local, backup], Request::Device);
+        assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
+        assert_eq!(fixture.hits("local/home.txt"), 1);
+        assert_eq!(fixture.hits("usb/photo.jpg"), 0);
+        let saved = fixture.options.directory.join(Kind::Late.name(serial));
+        assert!(!saved.exists());
+
+        fixture.restart(&[local]);
+        assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
+        assert_eq!(fixture.hits("usb/photo.jpg"), 0);
+        assert!(!saved.exists());
+    }
+}
+
+#[test]
+fn late_external_clone_keeps_its_own_search_results() {
+    let mut fixture = Fixture::prepare("late-external-clone");
+    let local = Disk {
+        serial: EXTERNAL.serial,
+        ..LOCAL
+    };
+    fixture.boot(&[local]);
+    fixture.probe(&[local, EXTERNAL], Request::Device);
+    assert_eq!(fixture.indexes.ids().len(), 2);
+    wait_for("external clone saved", || {
+        fixture.file(7).exists() && fixture.hits("usb/photo.jpg") == 1
+    });
+    assert_eq!(fixture.hits("local/home.txt"), 1);
+    assert_eq!(fixture.hits("usb/photo.jpg"), 1);
+    assert!(!fixture.late_file().exists());
+    assert_eq!(fixture.count(IndexId::MAIN), 1);
+}
+
+#[test]
+fn late_internal_appears_with_automatic_indexing_off() {
+    let mut fixture = Fixture::prepare("late-off");
+    Arc::get_mut(&mut fixture.options).unwrap().include_external = false;
+    fixture.boot(&[LOCAL]);
+    let main = fixture.indexes.snapshot_of(IndexId::MAIN).unwrap();
+    fixture.probe(&[LOCAL, DATA], Request::Device);
+    fixture.expect_photo();
+    fixture.probe(&[LOCAL], Request::Device);
+    assert_eq!(fixture.hits("usb/photo.jpg"), 0);
+    assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
+    assert!(fixture.late_file().exists());
+    assert_eq!(fixture.count(IndexId::MAIN), 1);
+    assert!(Arc::ptr_eq(
+        &main,
+        &fixture.indexes.snapshot_of(IndexId::MAIN).unwrap()
+    ));
+}
+
+#[test]
+fn late_locked_at_boot_unlocks_and_locks_on_search() {
+    let mut fixture = Fixture::prepare("late-lock");
+    fixture.boot(&[LOCAL, LOCKED]);
+    assert_eq!(fixture.hits("usb/photo.jpg"), 0);
+    fixture.probe(&[LOCAL, DATA], Request::Search);
+    fixture.expect_photo();
+    fixture.probe(&[LOCAL, LOCKED], Request::Search);
+    assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
+    assert_eq!(fixture.hits("usb/photo.jpg"), 0);
+    assert!(fixture.late_file().exists());
+    assert_eq!(fixture.count(IndexId::MAIN), 1);
+}
+
+#[test]
+fn late_main_membership_follows_the_letter_even_for_zero_serial() {
+    for serial in [0, 7] {
+        let mut fixture = Fixture::prepare("late-letter");
+        let disk = Disk {
+            serial: Some(serial),
+            ..DATA
+        };
+        fixture.boot(&[LOCAL, disk]);
+        let main = fixture.indexes.snapshot_of(IndexId::MAIN).unwrap();
+        for disks in [
+            vec![LOCAL, disk],
+            vec![LOCAL],
+            vec![
+                LOCAL,
+                Disk {
+                    serial: Some(9),
+                    ..DATA
+                },
+            ],
+        ] {
+            fixture.probe(&disks, Request::Device);
+            assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
+            assert_eq!(fixture.hits("usb/photo.jpg"), 1);
+            assert!(Arc::ptr_eq(
+                &main,
+                &fixture.indexes.snapshot_of(IndexId::MAIN).unwrap()
+            ));
+        }
+        assert_eq!(fixture.count(IndexId::MAIN), 1);
+        assert!(
+            !fixture.options.directory.exists()
+                || fs::read_dir(&fixture.options.directory).unwrap().count() == 0
+        );
+    }
+}
+
+#[test]
+fn late_switch_only_stops_and_purges_external() {
+    let mut fixture = Fixture::prepare("late-switch");
+    let portable = Disk {
+        folder: "portable",
+        ..EXTERNAL
+    };
+    let folder = fixture.dir.path().join("portable");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("travel.txt"), []).unwrap();
+    fixture.boot(&[LOCAL]);
+    let disks = [LOCAL, DATA, portable];
+    fixture.probe(&disks, Request::Device);
+    assert_eq!(fixture.indexes.ids().len(), 3);
+    wait_for("both saved", || {
+        fixture.file(7).exists() && fixture.late_file().exists()
+    });
+    assert_eq!(fixture.hits("portable/travel.txt"), 1);
+    let slot = fixture.indexes.slot_named("late-00000007.bin");
+    let original = slot.service().unwrap();
+    for enabled in [false, true] {
+        fixture.configure(|options| options.include_external = enabled);
+        assert_eq!(fixture.indexes.ids(), [IndexId::MAIN, slot.id()]);
+        assert!(fixture.late_file().exists());
+        assert!(!fixture.file(7).exists());
+        assert_eq!(fixture.hits("portable/travel.txt"), 0);
+        fixture.probe(&disks, Request::Device);
+        assert!(Arc::ptr_eq(&original, &slot.service().unwrap()));
+        assert_eq!(fixture.hits("usb/photo.jpg"), 1);
+        assert_eq!(fixture.count(slot.id()), 1);
+    }
+    wait_for("external again", || fixture.file(7).exists());
+    assert_eq!(fixture.hits("portable/travel.txt"), 1);
+    assert_eq!(fixture.count(IndexId::MAIN), 1);
+}
+
+#[test]
+fn late_restart_reuses_main_with_or_without_the_drive() {
+    let mut fixture = Fixture::prepare("late-restart");
+    fixture.boot(&[LOCAL]);
+    fixture.probe(&[LOCAL, DATA], Request::Device);
+    fixture.expect_photo();
+    fixture.probe(&[LOCAL], Request::Device);
+    assert_eq!(fixture.hits("usb/photo.jpg"), 0);
+    fixture.probe(&[LOCAL, DATA], Request::Device);
+    fixture.expect_photo();
+    fixture.restart(&[LOCAL, DATA]);
+    fixture.expect_photo();
+    fixture.restart(&[LOCAL]);
+    assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
+    assert_eq!(fixture.hits("usb/photo.jpg"), 0);
+    assert!(fixture.late_file().exists());
+}
+
+#[test]
+fn late_reenable_keeps_a_saved_zero_serial_drive_independent() {
+    let mut fixture = Fixture::prepare("late-reenable");
+    fixture.boot(&[LOCAL]);
+    let disks = [
+        LOCAL,
+        Disk {
+            serial: Some(0),
+            ..DATA
+        },
+    ];
+    fixture.probe(&disks, Request::Device);
+    let saved = fixture.options.directory.join("late-00000000.bin");
+    assert_eq!(fixture.indexes.ids().len(), 2);
+    wait_for("zero serial saved", || saved.exists());
+    assert_eq!(fixture.hits("usb/photo.jpg"), 1);
+    fixture.configure(|options| options.enabled = false);
+    assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
+    assert_eq!(fixture.hits("usb/photo.jpg"), 0);
+    assert!(saved.exists());
+    fixture.configure(|options| options.include_external = false);
+    fixture.boot(&disks);
+    assert_eq!(fixture.indexes.ids().len(), 2);
+    wait_for("zero serial back", || fixture.hits("usb/photo.jpg") == 1);
+    assert_eq!(fixture.count(IndexId::MAIN), 1);
+}
+
+#[test]
+fn late_scope_change_adopts_only_connected_drives() {
+    let mut fixture = Fixture::prepare("late-adopt");
+    fixture.boot(&[LOCAL]);
+    fixture.probe(&[LOCAL, DATA], Request::Device);
+    fixture.expect_photo();
+    let absent = fixture.options.directory.join("late-00000008.bin");
+    fs::write(&absent, []).unwrap();
+    let skip = fixture.dir.path().join("local/skip");
+    let old = fixture.indexes.slot_named("late-00000007.bin");
+    fixture.configure(|options| options.main.excluded.push(skip));
+    assert!(!old.is_enabled());
+    fixture.probe(&[LOCAL, DATA], Request::Device);
+    assert!(old.service().is_none());
+    assert!(!fixture.late_file().exists());
+    assert!(absent.exists());
+    assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
+    wait_for("new main", || {
+        fixture.count(IndexId::MAIN) == 2 && fixture.indexes.snapshot_of(IndexId::MAIN).is_some()
+    });
+    assert_eq!(fixture.hits("usb/photo.jpg"), 1);
+    assert_eq!(fixture.hits("local/home.txt"), 1);
+}
+
+#[test]
+fn late_respects_selection_and_exclusions() {
+    for case in ["other", "folder", "excluded"] {
+        let mut fixture = Fixture::prepare("late-scope");
+        let root = fixture.dir.path();
+        let chosen = root.join("usb").join("chosen");
+        fs::create_dir(&chosen).unwrap();
+        fs::write(chosen.join("chosen.txt"), []).unwrap();
+        let main = &mut Arc::get_mut(&mut fixture.options).unwrap().main;
+        match case {
+            "other" => main.roots = Some(vec![root.join("local")]),
+            "folder" => main.roots = Some(vec![root.join("local"), chosen]),
+            _ => main.excluded.push(root.join("usb")),
+        }
+        fixture.boot(&[LOCAL]);
+        fixture.probe(&[LOCAL, DATA], Request::Device);
+        if case == "folder" {
+            assert_eq!(fixture.indexes.ids().len(), 2);
+            let id = fixture.indexes.ids()[1];
+            wait_for("selected folder", || {
+                fixture.late_file().exists() && fixture.indexes.snapshot_of(id).is_some()
+            });
+            assert_eq!(fixture.hits("usb/chosen/chosen.txt"), 1);
+        } else {
+            assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
+            assert_eq!(fixture.hits("usb/chosen/chosen.txt"), 0);
+        }
+        assert_eq!(fixture.hits("usb/photo.jpg"), 0);
+        assert_eq!(fixture.hits("local/home.txt"), 1);
+    }
+}
+
+#[test]
+fn late_reclassification_replaces_the_previous_slot_in_both_directions() {
+    let mut fixture = Fixture::prepare("late-reclassify");
+    fixture.boot(&[LOCAL]);
+    fixture.probe(&[LOCAL, DATA], Request::Device);
+    fixture.expect_photo();
+    fixture.probe(&[LOCAL, EXTERNAL], Request::Device);
+    assert_eq!(fixture.indexes.ids().len(), 2);
+    assert!(!fixture.indexes.slot_named("late-00000007.bin").is_enabled());
+    wait_for("external saved", || fixture.file(7).exists());
+    assert_eq!(fixture.hits("usb/photo.jpg"), 1);
+    fixture.probe(&[LOCAL, DATA], Request::Device);
+    fixture.expect_photo();
+    fixture.configure(|options| options.include_external = false);
+    fixture.probe(&[LOCAL, EXTERNAL], Request::Device);
+    assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
+    assert_eq!(fixture.hits("usb/photo.jpg"), 0);
+    assert_eq!(fixture.count(IndexId::MAIN), 1);
+}
+
+#[test]
+fn late_reconnect_can_search_saved_rows_while_read_is_blocked() {
+    use oriel_fs::index::ProtectRead;
+    thread_local! {
+        static GUARD: std::cell::RefCell<Option<ProtectRead>> = const { std::cell::RefCell::new(None) };
+    }
+    let mut fixture = Fixture::prepare("late-blocked");
+    Arc::get_mut(&mut fixture.options).unwrap().protect = |_| GUARD.with_borrow(Clone::clone);
+    fixture.boot(&[LOCAL]);
+    fixture.probe(&[LOCAL, DATA], Request::Device);
+    fixture.expect_photo();
+    let config = fixture
+        .options
+        .config(Kind::Late, &fixture.worker.connected[&(Kind::Late, 7)]);
+    assert_eq!(config.updates, IndexUpdates::OnRequest);
+    assert!(config.refresh_on_start);
+    fixture.probe(&[LOCAL], Request::Device);
+    assert_eq!(fixture.hits("usb/photo.jpg"), 0);
+    fs::write(fixture.dir.path().join("usb/new.txt"), []).unwrap();
+    let (started, waiting) = mpsc::channel();
+    let (resume, paused) = mpsc::channel();
+    let paused = Mutex::new(paused);
+    let limit = Duration::from_secs(120);
+    GUARD.set(Some(Arc::new(move |_| {
+        started.send(()).unwrap();
+        lock(&paused).recv_timeout(limit).unwrap();
+        Some(Box::new(()))
+    })));
+    fixture.probe(&[LOCAL, DATA], Request::Device);
+    waiting.recv_timeout(limit).unwrap();
+    fixture.expect_photo();
+    assert_eq!(fixture.hits("usb/new.txt"), 0);
+    resume.send(()).unwrap();
+    wait_for("refreshed", || fixture.hits("usb/new.txt") == 1);
+    assert_eq!(fixture.hits("usb/photo.jpg"), 1);
+    assert_eq!(fixture.count(IndexId::MAIN), 1);
 }
 
 #[test]
@@ -176,7 +618,7 @@ fn automatic_switch_leaves_network_slots_running() {
     };
     for enabled in [false, true] {
         options.include_external = enabled;
-        options.stop_previous(&fixture.indexes);
+        options.stop_previous(&fixture.indexes, true);
         assert_eq!(fixture.indexes.ids(), [IndexId::MAIN, network]);
     }
 }
@@ -210,13 +652,13 @@ fn locked_removed_and_replaced_drives_leave_the_main_service_running() {
     let usb = fixture.indexes.ids()[1];
     let before = fixture
         .indexes
-        .slot_named(&cache::name(1))
+        .slot_named(&Kind::External.name(1))
         .service()
         .unwrap();
     fixture.update();
     let resumed = fixture
         .indexes
-        .slot_named(&cache::name(1))
+        .slot_named(&Kind::External.name(1))
         .service()
         .unwrap();
     assert!(Arc::ptr_eq(&before, &resumed));
@@ -385,7 +827,7 @@ fn thunderbolt_hotplug_updates_search_without_restarting_main() {
     // Disconnect after the last request. The worker drains its queue before dropping notify.
     drop(controller);
     let limit = Duration::from_secs(120);
-    for _ in 0..4 {
+    for _ in 0..6 {
         probes.recv_timeout(limit).unwrap();
     }
     assert_eq!(
@@ -418,7 +860,10 @@ fn main_is_searchable_while_an_external_serial_is_pending() {
     let controller = Controller::start(
         indexes.clone(),
         move |_| Some(drives.clone()),
-        move |_| {
+        move |root| {
+            if root.ends_with("local") {
+                return Some(3);
+            }
             started.send(()).unwrap();
             paused.recv_timeout(limit).ok()?;
             None
@@ -462,7 +907,7 @@ fn switching_off_during_a_serial_read_cannot_restore_a_drive() {
         |_| Some(fixture.drives.clone()),
         |_| {
             *lock(&latest) = None;
-            fixture.indexes.remove_drives();
+            fixture.indexes.remove_drives(false);
             Some(2)
         },
     );
@@ -474,7 +919,7 @@ fn rapid_off_on_while_a_probe_sleeps_deletes_before_reopening() {
     let dir = TestDir::new("imp019-indexes", "slow-probe");
     let directory = dir.path().join("cache");
     fs::create_dir(&directory).unwrap();
-    let saved = directory.join(cache::name(1));
+    let saved = directory.join(Kind::External.name(1));
     fs::write(&saved, []).unwrap();
     let options = |include_external| Options {
         enabled: true,
@@ -529,7 +974,7 @@ fn the_volume_configuration_follows_the_selected_folders_and_idle_policy() {
         root: "usb".into(),
         folders: vec!["photos".into()],
     };
-    let config = options.config(&drive);
+    let config = options.config(Kind::External, &drive);
     assert_eq!(config.updates, IndexUpdates::OnRequest);
     assert!(config.refresh_on_start);
     assert!(Arc::ptr_eq(&config.idle_check, &options.main.idle_check));
@@ -541,7 +986,10 @@ fn the_volume_configuration_follows_the_selected_folders_and_idle_policy() {
 #[test]
 fn disabling_during_a_scan_cannot_recreate_a_deleted_file() {
     let mut fixture = Fixture::new("cancel");
-    let mut config = fixture.options.config(&fixture.worker.connected[&1]);
+    let mut config = fixture.options.config(
+        Kind::External,
+        &fixture.worker.connected[&(Kind::External, 1)],
+    );
     let (started, waiting) = mpsc::channel();
     let (resume, paused) = mpsc::channel();
     let paused = Mutex::new(paused);
@@ -551,7 +999,7 @@ fn disabling_during_a_scan_cannot_recreate_a_deleted_file() {
         lock(&paused).recv_timeout(limit).unwrap();
         Some(Box::new(()))
     }));
-    let name = cache::name(1);
+    let name = Kind::External.name(1);
     fixture.indexes.add(&name, config);
     waiting.recv_timeout(limit).unwrap();
     let slot = fixture.indexes.slot_named(&name);
@@ -582,8 +1030,10 @@ fn manual_roots_and_disabling_persistence_preserve_files() {
         directory: fixture.options.directory.clone(),
         main: fixture.options.main.clone(),
     };
-    options.stop_previous(&fixture.indexes);
-    fixture.worker.reconfigure(&fixture.indexes, &options);
+    options.stop_previous(&fixture.indexes, false);
+    fixture
+        .worker
+        .reconfigure(&fixture.indexes, &options, false);
     assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
     assert!(fixture.file(1).exists());
     options.enabled = true;
@@ -595,7 +1045,9 @@ fn manual_roots_and_disabling_persistence_preserve_files() {
     options.include_external = crate::window::index::include_external(&settings);
     assert!(options.include_external);
     options.main.roots = settings.index_roots();
-    fixture.worker.reconfigure(&fixture.indexes, &options);
+    fixture
+        .worker
+        .reconfigure(&fixture.indexes, &options, false);
     assert!(fixture.file(1).exists());
     assert_eq!(options.scope(&fixture.drives).external.len(), 1);
 }

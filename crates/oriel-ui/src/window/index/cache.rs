@@ -9,18 +9,37 @@ use std::{
 
 const RETENTION: Duration = Duration::from_secs(90 * 86400);
 
-pub(super) fn name(serial: u32) -> String {
-    format!("{serial:08x}.bin")
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Kind {
+    External,
+    Late,
 }
 
-fn serial(path: &Path) -> Option<u32> {
+impl Kind {
+    pub fn name(self, serial: u32) -> String {
+        match self {
+            Self::External => format!("{serial:08x}.bin"),
+            Self::Late => format!("late-{serial:08x}.bin"),
+        }
+    }
+}
+
+pub(super) fn id(path: &Path) -> Option<(Kind, u32)> {
     let stem = path.file_stem()?.to_str()?;
-    let number = u32::from_str_radix(stem, 16).ok()?;
-    let expected = PathBuf::from(name(number));
-    if number == 0 || stem != expected.file_stem()? {
+    let (kind, digits) = match stem.strip_prefix("late-") {
+        Some(digits) => (Kind::Late, digits),
+        None => (Kind::External, stem),
+    };
+    let number = u32::from_str_radix(digits, 16).ok()?;
+    let expected = PathBuf::from(kind.name(number));
+    if (kind == Kind::External && number == 0) || stem != expected.file_stem()? {
         return None;
     }
-    matches!(path.extension()?.to_str()?, "bin" | "tmp").then_some(number)
+    matches!(path.extension()?.to_str()?, "bin" | "tmp").then_some((kind, number))
+}
+
+pub(super) fn remove_late(dir: &Path, serial: u32) {
+    let _ = fs::remove_file(dir.join(Kind::Late.name(serial)));
 }
 
 /// Only ordinary files directly inside our own directory, never links or subdirectories.
@@ -30,7 +49,10 @@ pub(super) fn maintain(dir: &Path, connected: &Volumes, purge: bool, now: System
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let Some(id) = serial(&path) else { continue };
+        let Some(id) = id(&path) else { continue };
+        if purge && id.0 != Kind::External {
+            continue;
+        }
         let Ok(metadata) = entry.metadata() else {
             continue;
         };
@@ -62,10 +84,38 @@ mod tests {
     use oriel_core::test_root::TestDir;
 
     #[test]
+    fn late_cache_cleanup_is_selective_and_expires_after_ninety_days() {
+        let dir = TestDir::new("imp019-indexes", "late-cache");
+        let now = SystemTime::now();
+        let external = dir.path().join("00000007.bin");
+        let late = dir.path().join("late-00000007.bin");
+        let absent = dir.path().join("late-00000000.bin");
+        let network = dir.path().join("net-1234567890abcdef.bin");
+        for path in [&external, &late, &absent, &network] {
+            fs::write(path, []).unwrap();
+        }
+        assert_eq!(id(&external), Some((Kind::External, 7)));
+        assert_eq!(id(&late), Some((Kind::Late, 7)));
+        assert_eq!(id(&absent), Some((Kind::Late, 0)));
+        assert_eq!(id(&network), None);
+        assert!(!super::super::network::is_network_file(&late));
+        maintain(dir.path(), &Volumes::new(), true, now);
+        assert!(!external.exists());
+        assert!(late.exists() && absent.exists() && network.exists());
+        remove_late(dir.path(), 7);
+        assert!(!late.exists());
+        assert!(absent.exists() && network.exists());
+        let old = fs::metadata(&absent).unwrap().modified().unwrap();
+        maintain(dir.path(), &Volumes::new(), false, old + RETENTION);
+        assert!(!absent.exists());
+        assert!(network.exists());
+    }
+
+    #[test]
     fn a_connected_volume_renews_its_last_seen_time() {
         use oriel_fs::index::drives::Volume;
         let dir = TestDir::new("imp019-indexes", "connected");
-        let path = dir.path().join(name(7));
+        let path = dir.path().join(Kind::External.name(7));
         let now = SystemTime::now();
         let old = now - RETENTION;
         fs::File::create(&path).unwrap().set_modified(old).unwrap();
@@ -74,7 +124,12 @@ mod tests {
             root: dir.path().into(),
             folders: vec![dir.path().into()],
         };
-        maintain(dir.path(), &Volumes::from([(7, drive)]), false, now);
+        maintain(
+            dir.path(),
+            &Volumes::from([((Kind::External, 7), drive)]),
+            false,
+            now,
+        );
         maintain(dir.path(), &Volumes::new(), false, now);
         assert!(path.exists());
     }
@@ -83,7 +138,7 @@ mod tests {
     fn a_busy_file_is_retried_on_the_next_disabled_start() {
         use std::os::windows::fs::OpenOptionsExt;
         let dir = TestDir::new("imp019-indexes", "retry");
-        let path = dir.path().join(name(1));
+        let path = dir.path().join(Kind::External.name(1));
         fs::write(&path, []).unwrap();
         let busy = fs::OpenOptions::new()
             .read(true)
@@ -117,7 +172,7 @@ mod tests {
                 .set_modified(old)
                 .unwrap();
         }
-        assert_eq!(name(175), "000000af.bin");
+        assert_eq!(Kind::External.name(175), "000000af.bin");
         fs::write(path("00000001.bin"), []).unwrap();
         maintain(dir.path(), &Volumes::new(), false, now);
         assert!(!path("000000af.bin").exists());

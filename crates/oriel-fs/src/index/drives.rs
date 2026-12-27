@@ -163,24 +163,31 @@ fn on_drive(path: &Path, root: &Path) -> bool {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Scope {
     /// Always passed to the service as Some, even if only external folders were selected.
-    pub main: Vec<PathBuf>,
-    pub external: Vec<ExternalFolders>,
+    pub main: Vec<DriveFolders>,
+    pub external: Vec<DriveFolders>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct ExternalFolders {
+pub struct DriveFolders {
     pub root: PathBuf,
     pub folders: Vec<PathBuf>,
 }
 
-impl ExternalFolders {
+impl DriveFolders {
     pub fn identify(self, read_serial: impl FnOnce(&Path) -> Option<u32>) -> Option<Volume> {
-        let serial = read_serial(&self.root).filter(|id| *id != 0)?;
         Some(Volume {
-            serial,
+            serial: read_serial(&self.root)?,
             root: self.root,
             folders: self.folders,
         })
+    }
+
+    pub fn identify_external(
+        self,
+        read_serial: impl FnOnce(&Path) -> Option<u32>,
+    ) -> Option<Volume> {
+        // Unrelated external disks reporting zero would all reuse the same cache file.
+        self.identify(read_serial).filter(|drive| drive.serial != 0)
     }
 }
 
@@ -215,13 +222,14 @@ pub fn scope(
         if folders.is_empty() {
             continue;
         }
+        let group = DriveFolders {
+            root: root.clone(),
+            folders,
+        };
         if matches!(drive, Drive::External(_)) {
-            result.external.push(ExternalFolders {
-                root: root.clone(),
-                folders,
-            });
+            result.external.push(group);
         } else {
-            result.main.extend(folders);
+            result.main.push(group);
         }
     }
     result
@@ -340,6 +348,10 @@ mod tests {
         }
     }
 
+    fn main_folders(plan: &Scope) -> Vec<PathBuf> {
+        plan.main.iter().flat_map(|d| d.folders.clone()).collect()
+    }
+
     fn disks() -> [Drive; 2] {
         [
             Drive::Internal(r"C:\".into()),
@@ -351,7 +363,7 @@ mod tests {
     fn default_scope_separates_usb_even_when_automatic_is_off() {
         for enabled in [false, true] {
             let plan = scope(&disks(), None, &[], enabled);
-            assert_eq!(plan.main, [Path::new(r"C:\")]);
+            assert_eq!(main_folders(&plan), [Path::new(r"C:\")]);
             assert_eq!(plan.external.len(), usize::from(enabled));
             if enabled {
                 assert_eq!(plan.external[0].folders, [Path::new(r"E:\")]);
@@ -367,7 +379,7 @@ mod tests {
         for paths in [&both[..], &both[1..], &both[..1], &both[..0]] {
             let plan = scope(&disks(), Some(paths), &[], true);
             let main = paths.contains(&local).then_some(local.clone());
-            assert_eq!(plan.main, main.as_slice());
+            assert_eq!(main_folders(&plan), main.as_slice());
             assert_eq!(plan.external.len(), usize::from(paths.contains(&usb)));
             if let Some(drive) = plan.external.first() {
                 assert_eq!(drive.folders, std::slice::from_ref(&usb));
@@ -468,7 +480,7 @@ mod tests {
                 ]
             );
             let plan = scope(&drives, None, &[], false);
-            assert_eq!(plan.main, std::slice::from_ref(&root));
+            assert_eq!(main_folders(&plan), std::slice::from_ref(&root));
             assert!(plan.external.is_empty());
         }
     }
@@ -508,7 +520,7 @@ mod tests {
                 assert_eq!(scope(&drives, None, &[], enabled), Scope::default());
                 let paths = std::slice::from_ref(&folder);
                 let selected = scope(&drives, Some(paths), &[], enabled);
-                assert_eq!(selected.main, paths);
+                assert_eq!(main_folders(&selected), paths);
                 assert!(selected.external.is_empty());
             }
         }
@@ -543,7 +555,7 @@ mod tests {
         for serial in [None, Some(0)] {
             let plan = scope(&disks(), None, &[], true);
             let drive = plan.external.into_iter().next().unwrap();
-            assert_eq!(drive.identify(|_| serial), None);
+            assert_eq!(drive.identify_external(|_| serial), None);
         }
         let windows = Path::new(r"C:\Windows");
         assert_eq!(classify(facts("X".into(), 1, None), windows), None);

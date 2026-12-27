@@ -2261,7 +2261,11 @@ fn roots(config: &IndexConfig) -> Option<Vec<PathBuf>> {
     }
     let mut roots = match &config.roots {
         Some(paths) => paths.clone(),
-        None => drives::scope(&drives::connected(None)?, None, &config.excluded, false).main,
+        None => drives::scope(&drives::connected(None)?, None, &config.excluded, false)
+            .main
+            .into_iter()
+            .flat_map(|drive| drive.folders)
+            .collect(),
     };
     roots.sort_by_key(|p| p.components().count());
     let mut chosen: Vec<PathBuf> = Vec::new();
