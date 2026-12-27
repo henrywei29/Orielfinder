@@ -1,1 +1,0 @@
-Disposable content inside the nested folder.

@@ -30,8 +30,8 @@ enum LegacyType {
 }
 use LegacyType::{Bool, Double, Int, String as Text};
 
-// Source: legacy/v1/src/OrielFolder/OrielFolder/Services/ConfigurationBackupService.cs,
-// BuildPreferenceTypes. Keep the entire whitelist, including validated-but-ignored dead keys.
+// Taken from the 1.x configuration backup (ConfigurationBackupService.BuildPreferenceTypes),
+// so its exported files stay importable. Keep the entire whitelist, including validated-but-ignored dead keys.
 static LEGACY_TYPES: &[(&str, LegacyType)] = &[
     ("UseCustomAccent", Bool),
     ("FolderCustomIconsEnabled", Bool),

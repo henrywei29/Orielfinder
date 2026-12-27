@@ -1,6 +1,6 @@
 ---
 name: Feature Request
-about: Suggest a new feature for Orielfolder
+about: Suggest a new feature for OrielFolder
 title: "[Feature] "
 labels: enhancement
 assignees: ''

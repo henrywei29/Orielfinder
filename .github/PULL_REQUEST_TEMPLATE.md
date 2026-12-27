@@ -14,7 +14,6 @@ Closes #
 
 ## Checklist
 
-- [ ] `dotnet build src/OrielFolder/OrielFolder/OrielFolder.csproj -p:Platform=x64` passes with 0 errors
-- [ ] Unit tests pass: `dotnet test src/OrielFolder/OrielFolder.Tests/OrielFolder.Tests.csproj -p:Platform=x64`
+- [ ] `tools/check.ps1` passes
 - [ ] Tested manually in the running app
 - [ ] No new warnings introduced
