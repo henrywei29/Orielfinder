@@ -12,7 +12,8 @@ use windows::{
     core::PCWSTR,
     Win32::{
         Foundation::{
-            CloseHandle, GetLastError, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+            CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION,
+            ERROR_SHARING_VIOLATION, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
         },
         Storage::FileSystem::{
             MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MOVE_FILE_FLAGS,
@@ -122,11 +123,40 @@ fn save(path: &Path, entries: &[LogEntry]) -> io::Result<()> {
     file.write_all(&bytes)?;
     file.sync_all()?;
     drop(file);
-    move_file(
-        &temp,
-        path,
-        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-    )
+    publish_log(&temp, path, std::thread::sleep)
+}
+
+fn publish_log(
+    temp: &Path,
+    path: &Path,
+    mut wait: impl FnMut(std::time::Duration),
+) -> io::Result<()> {
+    // A reader without FILE_SHARE_DELETE can briefly block replacement (including
+    // ERROR_ACCESS_DENIED). Retry only publication, never replay an append or clear.
+    let publish = || {
+        move_file(
+            temp,
+            path,
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    for delay_ms in [5, 10, 20, 40] {
+        let Err(error) = publish() else {
+            return Ok(());
+        };
+        let transient = [
+            ERROR_ACCESS_DENIED,
+            ERROR_SHARING_VIOLATION,
+            ERROR_LOCK_VIOLATION,
+        ]
+        .iter()
+        .any(|code| error.raw_os_error() == Some(code.0 as i32));
+        if !transient {
+            return Err(error);
+        }
+        wait(std::time::Duration::from_millis(delay_ms));
+    }
+    publish()
 }
 
 fn mutex_name(path: &Path) -> io::Result<Vec<u16>> {
@@ -302,6 +332,26 @@ mod tests {
             backups,
             vec![b"broken-one".to_vec(), b"broken-two".to_vec()]
         );
+    }
+
+    #[test]
+    fn clear_survives_a_reader_briefly_blocking_replacement() {
+        let tmp = Temp::new();
+        let path = tmp.0.join("action_log.json");
+        fs::write(&path, b"[{}]").unwrap();
+        let pending = path.with_file_name("action_log.json.tmp");
+        fs::write(&pending, b"[]").unwrap();
+        let mut reader = Some(
+            OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&path)
+                .unwrap(),
+        );
+        // Release after a real failed replacement, without racing a timer.
+        publish_log(&pending, &path, |_| drop(reader.take())).unwrap();
+        assert!(reader.is_none());
+        assert_eq!(fs::read(&path).unwrap(), b"[]");
     }
 
     #[test]

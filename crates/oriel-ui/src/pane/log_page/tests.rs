@@ -265,5 +265,10 @@ fn store_round_trip_newest_first_and_clear() {
     assert_eq!(order, ["c", "b", "a"]);
     log.clear();
     assert!(log.shutdown(std::time::Duration::from_secs(5)));
+    for event in log.take_results() {
+        if let LogEvent::Failed(error) = event {
+            panic!("clear failed: {error}");
+        }
+    }
     assert!(read_newest(&path, 10).unwrap().is_empty());
 }
