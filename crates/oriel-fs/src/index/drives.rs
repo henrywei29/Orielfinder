@@ -9,6 +9,7 @@ use std::{
 use windows::{
     core::PCWSTR,
     Win32::{
+        Devices::DeviceAndDriverInstallation::CM_REMOVAL_POLICY_EXPECT_SURPRISE_REMOVAL,
         Storage::FileSystem::{
             BusType1394, BusTypeUsb, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
             STORAGE_BUS_TYPE,
@@ -23,6 +24,8 @@ use windows::{
     },
 };
 
+mod device_tree;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Drive {
     Internal(PathBuf),
@@ -30,23 +33,46 @@ pub enum Drive {
     External(PathBuf),
 }
 
-fn is_external_drive(kind: u32, bus: Option<STORAGE_BUS_TYPE>) -> bool {
+pub struct DriveFacts {
+    pub root: PathBuf,
+    pub kind: u32,
+    pub bus: Option<STORAGE_BUS_TYPE>,
+    /// The whole enclosure can be unplugged, as with Thunderbolt and USB4.
+    pub in_removable_enclosure: bool,
+}
+
+fn external_by_type_or_bus(kind: u32, bus: Option<STORAGE_BUS_TYPE>) -> bool {
     // Fixed SD and MMC devices can be soldered to the motherboard.
     kind == DRIVE_REMOVABLE
         || (kind == DRIVE_FIXED && bus.is_some_and(|bus| [BusType1394, BusTypeUsb].contains(&bus)))
 }
 
-fn classify(
-    root: PathBuf,
-    windows: &Path,
-    kind: u32,
-    bus: Option<STORAGE_BUS_TYPE>,
-) -> Option<Drive> {
+fn needs_enclosure_probe(kind: u32, bus: Option<STORAGE_BUS_TYPE>) -> bool {
+    kind == DRIVE_FIXED && !external_by_type_or_bus(kind, bus)
+}
+
+fn in_removable_enclosure(policies: Option<&[u32]>) -> bool {
+    // A motherboard's hot-plug port can mark both the disk and its controller removable.
+    policies.is_some_and(|chain| {
+        chain
+            .iter()
+            .skip(2)
+            .any(|&policy| policy == CM_REMOVAL_POLICY_EXPECT_SURPRISE_REMOVAL.0)
+    })
+}
+
+fn classify(disk: DriveFacts, windows: &Path) -> Option<Drive> {
+    let DriveFacts {
+        root,
+        kind,
+        bus,
+        in_removable_enclosure,
+    } = disk;
     // Windows can boot from USB. Its files must stay in the watched index.
     if on_drive(windows, &root) {
         return Some(Drive::Internal(root));
     }
-    if is_external_drive(kind, bus) {
+    if external_by_type_or_bus(kind, bus) || (kind == DRIVE_FIXED && in_removable_enclosure) {
         return Some(Drive::External(root));
     }
     match kind {
@@ -56,7 +82,7 @@ fn classify(
     }
 }
 
-fn drive_type_and_bus(root: PathBuf) -> Option<(PathBuf, u32, Option<STORAGE_BUS_TYPE>)> {
+fn drive_facts(root: PathBuf, windows: &Path) -> Option<DriveFacts> {
     // The questions below would go to the server, which may be gone.
     if oriel_core::settings::is_network_folder(&root) {
         return None;
@@ -69,7 +95,15 @@ fn drive_type_and_bus(root: PathBuf) -> Option<(PathBuf, u32, Option<STORAGE_BUS
     } else {
         None
     };
-    Some((root, kind, bus))
+    let in_removable_enclosure = needs_enclosure_probe(kind, bus)
+        && !on_drive(windows, &root)
+        && in_removable_enclosure(device_tree::removal_policies(&root).as_deref());
+    Some(DriveFacts {
+        root,
+        kind,
+        bus,
+        in_removable_enclosure,
+    })
 }
 
 fn windows_directory() -> Option<PathBuf> {
@@ -85,12 +119,12 @@ fn windows_directory() -> Option<PathBuf> {
 /// An unknown Windows drive makes the entire result unsafe to apply, even for an empty list.
 pub fn classify_drives(
     windows_directory: Option<&Path>,
-    drives: impl IntoIterator<Item = (PathBuf, u32, Option<STORAGE_BUS_TYPE>)>,
+    drives: impl IntoIterator<Item = DriveFacts>,
 ) -> Option<Vec<Drive>> {
     let windows = windows_directory.filter(|path| crate::is_local_drive_path(path))?;
     let drives = drives
         .into_iter()
-        .filter_map(|(root, kind, bus)| classify(root, windows, kind, bus))
+        .filter_map(|disk| classify(disk, windows))
         .collect();
     Some(drives)
 }
@@ -101,9 +135,12 @@ pub fn connected(selected: Option<&[PathBuf]>) -> Option<Vec<Drive>> {
     // SAFETY: this query takes no pointers.
     let mask = unsafe { GetLogicalDrives() };
     let roots = logical_roots(mask, selected)?;
+    let windows = windows_directory()?;
     classify_drives(
-        windows_directory().as_deref(),
-        roots.into_iter().filter_map(drive_type_and_bus),
+        Some(&windows),
+        roots
+            .into_iter()
+            .filter_map(|root| drive_facts(root, &windows)),
     )
 }
 
@@ -232,7 +269,76 @@ impl Drop for Quiet {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::Storage::FileSystem::{BusTypeMmc, BusTypeSd};
+    use windows::Win32::Storage::FileSystem::{
+        BusTypeMmc, BusTypeNvme, BusTypeRAID, BusTypeSata, BusTypeSd,
+    };
+
+    fn facts(root: PathBuf, kind: u32, bus: Option<STORAGE_BUS_TYPE>) -> DriveFacts {
+        DriveFacts {
+            root,
+            kind,
+            bus,
+            in_removable_enclosure: false,
+        }
+    }
+
+    #[test]
+    fn only_surprise_removal_above_the_controller_marks_an_enclosure() {
+        let cases: &[(&str, Option<&[u32]>, bool)] = &[
+            ("Thunderbolt NVMe", Some(&[3, 3, 1, 3, 1, 3, 1, 1]), true),
+            ("internal NVMe", Some(&[1, 1, 1, 1, 1, 1, 1, 1]), false),
+            ("SATA orderly", Some(&[2, 1, 1, 1]), false),
+            ("SATA hot swap", Some(&[3, 1, 1, 1]), false),
+            ("hot plug M.2", Some(&[3, 3, 1, 1]), false),
+            ("onboard PCIe switch", Some(&[1, 1, 1, 1, 1, 1]), false),
+            ("fixed disk in enclosure", Some(&[1, 1, 3, 1]), true),
+            ("orderly bridge", Some(&[1, 1, 2, 1]), false),
+            ("disk and controller only", Some(&[3, 3]), false),
+            ("empty chain", Some(&[]), false),
+            ("query failed", None, false),
+        ];
+        for &(name, policies, expected) in cases {
+            assert_eq!(in_removable_enclosure(policies), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn windows_disk_has_a_readable_device_chain() {
+        let _quiet = Quiet::enter();
+        let windows = windows_directory().unwrap();
+        let root = windows.ancestors().last().unwrap();
+        let policies = device_tree::removal_policies(root).expect("Windows disk device chain");
+        assert!(policies.len() >= 2, "expected disk and controller");
+    }
+
+    #[test]
+    fn enclosure_classification_is_independent_of_the_fixed_disk_bus() {
+        let root = PathBuf::from(r"R:\");
+        let windows = Path::new(r"W:\Windows");
+        for bus in [
+            Some(BusTypeNvme),
+            Some(BusTypeSata),
+            Some(BusTypeRAID),
+            None,
+        ] {
+            for in_removable_enclosure in [false, true] {
+                let disk = DriveFacts {
+                    in_removable_enclosure,
+                    ..facts(root.clone(), DRIVE_FIXED, bus)
+                };
+                let expected = if in_removable_enclosure {
+                    Drive::External(root.clone())
+                } else {
+                    Drive::Internal(root.clone())
+                };
+                assert_eq!(
+                    classify_drives(Some(windows), [disk]),
+                    Some(vec![expected]),
+                    "{bus:?}, enclosure={in_removable_enclosure}"
+                );
+            }
+        }
+    }
 
     fn disks() -> [Drive; 2] {
         [
@@ -283,15 +389,38 @@ mod tests {
     }
 
     #[test]
+    fn enclosure_probes_only_for_unresolved_fixed_disks() {
+        use windows::Win32::System::WindowsProgramming::DRIVE_REMOTE;
+
+        for kind in [DRIVE_REMOTE, DRIVE_CDROM, DRIVE_RAMDISK, DRIVE_REMOVABLE] {
+            assert!(!needs_enclosure_probe(kind, None));
+        }
+        for bus in [BusTypeUsb, BusType1394] {
+            assert!(!needs_enclosure_probe(DRIVE_FIXED, Some(bus)));
+        }
+        for bus in [
+            None,
+            Some(BusTypeNvme),
+            Some(BusTypeSata),
+            Some(BusTypeRAID),
+        ] {
+            assert!(needs_enclosure_probe(DRIVE_FIXED, bus));
+        }
+    }
+
+    #[test]
     fn external_buses_and_removable_media() {
-        assert!(is_external_drive(DRIVE_REMOVABLE, None));
-        assert!(is_external_drive(DRIVE_REMOVABLE, Some(BusTypeSd)));
+        assert!(external_by_type_or_bus(DRIVE_REMOVABLE, None));
+        assert!(external_by_type_or_bus(DRIVE_REMOVABLE, Some(BusTypeSd)));
         for bus in [BusType1394, BusTypeUsb] {
-            assert!(is_external_drive(DRIVE_FIXED, Some(bus)));
-            assert!(!is_external_drive(DRIVE_CDROM, Some(bus)));
+            assert!(external_by_type_or_bus(DRIVE_FIXED, Some(bus)));
+            assert!(!external_by_type_or_bus(DRIVE_CDROM, Some(bus)));
         }
         for bus in [None, Some(11), Some(14), Some(15), Some(17)] {
-            assert!(!is_external_drive(DRIVE_FIXED, bus.map(STORAGE_BUS_TYPE)));
+            assert!(!external_by_type_or_bus(
+                DRIVE_FIXED,
+                bus.map(STORAGE_BUS_TYPE)
+            ));
         }
     }
 
@@ -302,7 +431,7 @@ mod tests {
             assert_eq!(
                 classify_drives(
                     Some(Path::new(r"C:\Windows")),
-                    [(root.clone(), DRIVE_FIXED, Some(bus))]
+                    [facts(root.clone(), DRIVE_FIXED, Some(bus))]
                 ),
                 Some(vec![Drive::Internal(root)]),
                 "{bus:?}"
@@ -313,17 +442,21 @@ mod tests {
     #[test]
     fn windows_drive_is_internal_regardless_of_type_or_bus() {
         let root = PathBuf::from(r"W:\");
-        for (kind, bus) in [
-            (DRIVE_FIXED, Some(BusTypeUsb)),
-            (DRIVE_REMOVABLE, Some(BusTypeSd)),
-            (DRIVE_REMOVABLE, None),
-            (0, None),
+        for (kind, bus, in_removable_enclosure) in [
+            (DRIVE_FIXED, Some(BusTypeUsb), false),
+            (DRIVE_FIXED, Some(BusTypeNvme), true),
+            (DRIVE_REMOVABLE, Some(BusTypeSd), false),
+            (DRIVE_REMOVABLE, None, false),
+            (0, None, false),
         ] {
             let drives = classify_drives(
                 Some(Path::new(r"w:\Windows")),
                 [
-                    (root.clone(), kind, bus),
-                    (r"C:\".into(), DRIVE_FIXED, Some(BusTypeUsb)),
+                    DriveFacts {
+                        in_removable_enclosure,
+                        ..facts(root.clone(), kind, bus)
+                    },
+                    facts(r"C:\".into(), DRIVE_FIXED, Some(BusTypeUsb)),
                 ],
             )
             .unwrap();
@@ -350,7 +483,7 @@ mod tests {
             Some(Path::new(r"\\server\share")),
         ] {
             assert_eq!(
-                classify_drives(directory, [(r"C:\".into(), DRIVE_FIXED, None)]),
+                classify_drives(directory, [facts(r"C:\".into(), DRIVE_FIXED, None)]),
                 None
             );
         }
@@ -363,10 +496,14 @@ mod tests {
 
     #[test]
     fn optical_and_ram_disks_only_contribute_selected_folders() {
-        for kind in [5, 6] {
+        for kind in [DRIVE_CDROM, DRIVE_RAMDISK] {
             let root = PathBuf::from(r"R:\");
             let folder = root.join("chosen");
-            let drives = [classify(root, Path::new(r"C:\Windows"), kind, None).unwrap()];
+            let disk = DriveFacts {
+                in_removable_enclosure: true,
+                ..facts(root, kind, None)
+            };
+            let drives = classify_drives(Some(Path::new(r"C:\Windows")), [disk]).unwrap();
             for enabled in [false, true] {
                 assert_eq!(scope(&drives, None, &[], enabled), Scope::default());
                 let paths = std::slice::from_ref(&folder);
@@ -409,9 +546,9 @@ mod tests {
             assert_eq!(drive.identify(|_| serial), None);
         }
         let windows = Path::new(r"C:\Windows");
-        assert_eq!(classify("X".into(), windows, 1, None), None);
+        assert_eq!(classify(facts("X".into(), 1, None), windows), None);
         assert_eq!(
-            classify("X".into(), windows, DRIVE_FIXED, None),
+            classify(facts("X".into(), DRIVE_FIXED, None), windows),
             Some(Drive::Internal("X".into()))
         );
     }

@@ -72,6 +72,21 @@ fn ioctl<T>(file: &File, code: u32, input: Option<&T>, out: &mut [u8]) -> Option
     .ok()?;
     (used as usize <= out.len()).then_some(used as usize)
 }
+pub(super) fn device_number(file: &File) -> Option<STORAGE_DEVICE_NUMBER> {
+    let mut bytes = [0; size_of::<STORAGE_DEVICE_NUMBER>()];
+    let used = ioctl::<()>(file, IOCTL_STORAGE_GET_DEVICE_NUMBER, None, &mut bytes)?;
+    if used != bytes.len() {
+        return None;
+    }
+    // SAFETY: the complete record contains only u32 fields. The buffer is byte-aligned.
+    Some(unsafe {
+        bytes
+            .as_ptr()
+            .cast::<STORAGE_DEVICE_NUMBER>()
+            .read_unaligned()
+    })
+}
+
 pub(super) fn bus_type(volume: &Path) -> Option<u32> {
     let file = device(volume)?;
     let query = STORAGE_PROPERTY_QUERY {

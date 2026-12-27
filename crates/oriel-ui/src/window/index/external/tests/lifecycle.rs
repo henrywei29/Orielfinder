@@ -1,10 +1,10 @@
 use super::*;
 use crate::window::index::{Change, IndexId, Notice};
 use oriel_core::test_root::TestDir;
-use oriel_fs::index::IndexEvent;
+use oriel_fs::index::{drives::DriveFacts, IndexEvent};
 use std::fs;
 use windows::Win32::{
-    Storage::FileSystem::BusTypeUsb,
+    Storage::FileSystem::{BusTypeNvme, BusTypeUsb},
     System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE},
 };
 
@@ -236,15 +236,20 @@ fn locked_removed_and_replaced_drives_leave_the_main_service_running() {
 
 #[test]
 fn windows_on_usb_stays_searchable_in_main_with_automatic_indexing_off() {
-    for (name, kind, bus) in [
-        ("windows-fixed", DRIVE_FIXED, Some(BusTypeUsb)),
-        ("windows-removable", DRIVE_REMOVABLE, None),
+    for (name, kind, bus, in_removable_enclosure) in [
+        ("windows-fixed", DRIVE_FIXED, Some(BusTypeUsb), false),
+        ("windows-removable", DRIVE_REMOVABLE, None, false),
+        ("windows-thunderbolt", DRIVE_FIXED, Some(BusTypeNvme), true),
     ] {
         let mut fixture = Fixture::prepare(name);
         let root = fixture.dir.path().join("usb");
-        fixture.drives =
-            drives::classify_drives(Some(&root.join("Windows")), [(root.clone(), kind, bus)])
-                .unwrap();
+        let disk = DriveFacts {
+            root: root.clone(),
+            kind,
+            bus,
+            in_removable_enclosure,
+        };
+        fixture.drives = drives::classify_drives(Some(&root.join("Windows")), [disk]).unwrap();
         assert_eq!(fixture.drives, [Drive::Internal(root.clone())]);
         fs::create_dir(&fixture.options.directory).unwrap();
         fixture.switch(false);
@@ -276,7 +281,12 @@ fn failed_enumeration_preserves_both_services_until_a_successful_retry() {
     fixture.worker.main = None;
     let unknown = drives::classify_drives(
         None,
-        [(fixture.dir.path().join("usb"), DRIVE_REMOVABLE, None)],
+        [DriveFacts {
+            root: fixture.dir.path().join("usb"),
+            kind: DRIVE_REMOVABLE,
+            bus: None,
+            in_removable_enclosure: false,
+        }],
     );
     fixture.discover(unknown);
     assert!(fixture.worker.main.is_none());
@@ -292,6 +302,103 @@ fn failed_enumeration_preserves_both_services_until_a_successful_retry() {
     fixture.discover(Some(Vec::new()));
     assert!(fixture.worker.main.is_some());
     assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
+}
+
+#[test]
+fn thunderbolt_hotplug_updates_search_without_restarting_main() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let fixture = Fixture::prepare("thunderbolt-hotplug");
+    let indexes = &fixture.indexes;
+    let local = fixture.dir.path().join("local");
+    let enclosure = fixture.dir.path().join("usb");
+    let attached = Arc::new(AtomicBool::new(false));
+    let connected = attached.clone();
+    let external = enclosure.clone();
+    let (notify, probes) = mpsc::channel();
+    let controller = Controller::start(
+        indexes.clone(),
+        move |_| {
+            let mut disks = vec![DriveFacts {
+                root: local.clone(),
+                kind: DRIVE_FIXED,
+                bus: Some(BusTypeNvme),
+                in_removable_enclosure: false,
+            }];
+            if connected.load(Ordering::SeqCst) {
+                disks.push(DriveFacts {
+                    root: external.clone(),
+                    kind: DRIVE_FIXED,
+                    bus: Some(BusTypeNvme),
+                    in_removable_enclosure: true,
+                });
+            }
+            notify.send(()).unwrap();
+            drives::classify_drives(Some(&local.join("Windows")), disks)
+        },
+        |_| Some(1),
+    );
+    let configure = |include_external| {
+        controller.configure(Options {
+            enabled: true,
+            include_external,
+            protect: |_| None,
+            directory: fixture.options.directory.clone(),
+            main: fixture.options.main.clone(),
+        });
+    };
+    let device = |present| {
+        attached.store(present, Ordering::SeqCst);
+        controller.send.send(Request::Device).unwrap();
+    };
+    let searchable = || {
+        indexes.ids().into_iter().any(|id| {
+            indexes.snapshot_of(id).is_some_and(|snapshot| {
+                snapshot
+                    .query_subtree(&enclosure, true, 10)
+                    .iter()
+                    .any(|row| row.name.as_str() == "photo.jpg")
+            })
+        })
+    };
+    configure(true);
+    wait_for("initial main index", || {
+        fixture.options.main.file.exists() && indexes.snapshot_of(IndexId::MAIN).is_some()
+    });
+    let main = indexes.snapshot_of(IndexId::MAIN).unwrap();
+    assert!(!searchable());
+    device(true);
+    wait_for("connected enclosure", || {
+        searchable() && fixture.file(1).exists()
+    });
+    device(false);
+    wait_for("removed enclosure", || {
+        indexes.ids() == [IndexId::MAIN] && !searchable()
+    });
+    device(true);
+    wait_for("reconnected enclosure", searchable);
+    configure(false);
+    wait_for("external cache removed", || {
+        !searchable() && !fixture.file(1).exists()
+    });
+    device(true);
+    // Disconnect after the last request. The worker drains its queue before dropping notify.
+    drop(controller);
+    let limit = Duration::from_secs(120);
+    for _ in 0..4 {
+        probes.recv_timeout(limit).unwrap();
+    }
+    assert_eq!(
+        probes.recv_timeout(limit),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+    assert!(!searchable() && !fixture.file(1).exists());
+    assert_eq!(indexes.ids(), [IndexId::MAIN]);
+    assert_eq!(fixture.count(IndexId::MAIN), 1);
+    assert!(Arc::ptr_eq(
+        &main,
+        &indexes.snapshot_of(IndexId::MAIN).unwrap()
+    ));
 }
 
 #[test]

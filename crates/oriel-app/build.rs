@@ -11,6 +11,8 @@ fn main() {
     // The native EDIT is created after first_frame. Keep its subclass DLL there too.
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:comctl32.dll");
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:dbghelp.dll");
+    // Drive discovery walks the device tree only after the first frame.
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:cfgmgr32.dll");
     // M9.14: providers start only on the first UIA WM_GETOBJECT request.
     println!("cargo:rustc-link-arg-bins=/DELAYLOAD:UIAutomationCore.dll");
     // Only used by later features (M6.8 colour dialog, M6.3 SHA-256); a static import
