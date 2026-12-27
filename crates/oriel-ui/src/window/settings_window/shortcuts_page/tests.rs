@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn bug088_disabled_shortcut_reset_keeps_its_tooltip_target() {
+    let mut view = View::new();
+    view.frame = [220., 110., 960., 780.];
+    view.layout(740., 0.);
+    let reset = view.rows[0].reset;
+    let button = &view.buttons[reset];
+    assert!(!button.control.enabled && !button.control.tooltip.is_empty());
+    let [l, t, r, b] = view.translated(button.rect, false);
+    let point = [(l + r) / 2., (t + b) / 2.];
+    assert_eq!(view.hit(point), Some(reset));
+    view.buttons[reset].visible = false;
+    assert_eq!(view.hit(point), None);
+}
+
+#[test]
 fn l10n_shortcut_buttons_fit_long_captions_and_share_edit_width() {
     let engine = TextEngine::new().unwrap();
     let mut view = View::new();

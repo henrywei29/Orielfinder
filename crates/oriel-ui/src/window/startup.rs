@@ -1399,7 +1399,7 @@ impl App {
 }
 
 #[cfg(all(test, not(feature = "release")))]
-mod activation_test;
+pub(super) mod activation_test;
 
 #[cfg(test)]
 mod tests {

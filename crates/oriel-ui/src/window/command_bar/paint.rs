@@ -242,7 +242,11 @@ impl App {
         let Some(hit) = self.command_bar.hover else {
             return;
         };
-        if self.command_bar.capturing || popup::is_open() || self.bar_button_rect(hit).is_none() {
+        if self.command_bar.capturing
+            || self.strip_blocked()
+            || popup::is_open()
+            || self.bar_layout().anchor(hit).is_none()
+        {
             return;
         }
         let Some(engine) = &self.text else { return };

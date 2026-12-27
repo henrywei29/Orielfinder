@@ -291,9 +291,14 @@ impl Window {
     }
 
     pub(super) fn pointer_down(&mut self, point: [f32; 2], middle: bool) -> bool {
+        let button = if middle { None } else { self.button_at(point) };
         if !middle {
             if let Some(capture) = self.ink_pointer_down(point) {
                 return capture;
+            }
+            if button.is_some_and(|button| !self.enabled(button)) {
+                self.pressed = None;
+                return false;
             }
             // Hand tool (panel open): left drag always pans, also over text.
             if self.ink.open && self.ink.tool == oriel_preview::annotate::Tool::Pan {
@@ -324,7 +329,7 @@ impl Window {
             self.drag = self.state.image_view.as_ref().map(|_| Drag::Pan(point));
             return self.drag.is_some();
         }
-        self.pressed = self.button_at(point);
+        self.pressed = button;
         if self.pressed.is_none() {
             if let Some(action) = self
                 .state
@@ -884,7 +889,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 window
                     .pressed
                     .take()
-                    .filter(|button| Some(*button) == window.hover)
+                    .filter(|&button| Some(button) == window.hover && window.enabled(button))
             })
             .flatten();
             // SAFETY: release only our capture, which may send WM_CAPTURECHANGED.

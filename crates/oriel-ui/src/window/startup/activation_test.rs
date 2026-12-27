@@ -10,6 +10,10 @@ thread_local! {
 
 #[test]
 fn repeated_grid_pane_activation_skips_watch_and_toolbar_updates() {
+    with_hidden_app(check_grid);
+}
+
+pub(in crate::window) fn with_hidden_app(check: fn(&mut App)) {
     let root_guard = oriel_core::test_root::TestDir::new("tmp", "oriel-grid");
     let root = root_guard.path().to_owned();
     let folder = root.join("folder");
@@ -42,7 +46,7 @@ fn repeated_grid_pane_activation_skips_watch_and_toolbar_updates() {
     };
     let cli = Cli::parse([folder.clone().into_os_string()]).unwrap();
     let load = start_load(Some(folder)).unwrap();
-    BEFORE_SHOW.set(Some(check_grid));
+    BEFORE_SHOW.set(Some(check));
     run_window(&cli, diag, settings, &shared, load, spec).unwrap();
     assert!(BEFORE_SHOW.take().is_none());
 }

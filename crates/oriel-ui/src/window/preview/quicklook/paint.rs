@@ -30,6 +30,12 @@ pub(super) enum Button {
     Reveal,
 }
 
+impl Button {
+    fn hit(self, enabled: bool, rect: [f32; 4], point: [f32; 2]) -> bool {
+        (enabled || matches!(self, Self::Action(_))) && panel::inside(rect, point)
+    }
+}
+
 pub(super) struct Chrome {
     title: Option<TextLayout>,
     name: Option<TextLayout>,
@@ -181,7 +187,7 @@ impl Window {
                 !matches!(button, Button::Previous | Button::Next)
                     || self.selection.siblings.show_buttons()
             })
-            .find(|&button| self.enabled(button) && panel::inside(self.button_rect(button), point))
+            .find(|&button| button.hit(self.enabled(button), self.button_rect(button), point))
     }
 
     pub(super) fn scroll(&mut self, axis: Axis, action: Scroll, input: InputKind) {
@@ -1063,4 +1069,16 @@ fn toast_geometry(
         middle + 14.0,
     ];
     (rect, text, Some(button))
+}
+
+#[test]
+fn bug088_disabled_quick_look_actions_keep_their_tooltips() {
+    let rect = [12., 80., 42., 110.];
+    for act in [Act::Rotate, Act::SaveRotation] {
+        let action = Button::Action(act);
+        assert!(action.hit(false, rect, [20., 90.]));
+        assert!(action.hit(true, rect, [20., 90.]));
+        assert!(!action.hit(false, rect, [20., 60.]));
+    }
+    assert!(!Button::Previous.hit(false, rect, [20., 90.]));
 }

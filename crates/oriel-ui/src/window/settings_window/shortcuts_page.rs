@@ -552,7 +552,7 @@ impl View {
             .enumerate()
             .find(|(_, b)| {
                 b.visible
-                    && b.control.enabled
+                    && (b.control.enabled || !b.control.tooltip.is_empty())
                     && contains(self.translated(b.rect, self.editor.prompt.is_some()), point)
             })
             .map(|(i, _)| i)
@@ -623,6 +623,18 @@ impl View {
         for c in &mut self.categories {
             c.collapse.tick(now_ms(), animations);
         }
+    }
+}
+
+impl State {
+    pub(super) fn disabled_shortcut(&self, target: Option<Target>) -> bool {
+        let Some(Target::Shortcut(i)) = target else {
+            return false;
+        };
+        self.shortcuts
+            .as_ref()
+            .and_then(|view| view.buttons.get(i))
+            .is_none_or(|button| !button.control.enabled)
     }
 }
 

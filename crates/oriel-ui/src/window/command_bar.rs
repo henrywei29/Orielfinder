@@ -2,6 +2,8 @@
 mod paint;
 #[cfg(not(feature = "release"))]
 mod test_hook;
+#[cfg(all(test, not(feature = "release")))]
+mod tests;
 #[cfg(not(feature = "release"))]
 pub(super) use test_hook::{run_pending_test, test_bar_step};
 
@@ -234,15 +236,20 @@ impl App {
             return;
         }
         self.command_bar.hover = hit;
-        self.command_bar
-            .fade
-            .set(hit, crate::anim::now_ms(), crate::anim::enabled());
+        self.sync_bar_hover_fade();
         self.command_bar.tooltip = None;
         platform::kill_timer(self.hwnd, TIMER_BAR_TOOLTIP);
         if self.first_frame && hit.is_some() && !self.command_bar.capturing {
             platform::set_timer(self.hwnd, TIMER_BAR_TOOLTIP, TOOLTIP_MS);
         }
         changed(self, true);
+    }
+    // A disabled button still owns its tooltip, but never starts a hover animation.
+    fn sync_bar_hover_fade(&mut self) {
+        let bar = &mut self.command_bar;
+        let highlight = bar.hover.filter(|&hit| bar.state.enabled(hit));
+        bar.fade
+            .set(highlight, crate::anim::now_ms(), crate::anim::enabled());
     }
     /// The open panel of folded buttons. Dialogs and menus hide it.
     pub(super) fn overflow_panel(&self) -> Option<OverflowPanel> {
@@ -360,12 +367,8 @@ impl App {
             self.command_bar.press = None;
             self.clear_bar_hover();
         } else {
-            if self
-                .command_bar
-                .hover
-                .is_some_and(|hit| !state.enabled(hit))
-            {
-                self.clear_bar_hover();
+            if self.command_bar.hover.is_some() {
+                self.sync_bar_hover_fade();
             }
             if self
                 .command_bar
@@ -539,14 +542,22 @@ impl App {
     fn bar_point(&self, point: POINT) -> [f32; 2] {
         [point.x, point.y].map(|v| v as f32 / self.bar_scale())
     }
+    fn press_bar_button(&mut self, hit: Option<BarHit>, effects: &mut PointerEffects) {
+        if let Some(hit) = hit.filter(|&h| self.command_bar.state.enabled(h)) {
+            self.command_bar.capturing = true;
+            self.command_bar.press = Some(hit);
+            self.set_bar_hover(None);
+            self.set_bar_hover(Some(hit));
+            effects.capture = true;
+            changed(self, true);
+        }
+    }
     /// The mouse while the panel is open. `None`: the panel is hidden right now.
     fn overflow_pointer(&mut self, msg: u32, point: POINT) -> Option<PointerEffects> {
         let panel = self.overflow_panel()?;
         let [x, y] = self.bar_point(point);
         let inside = contains(panel.rect, x, y);
-        let hit = panel
-            .hit(x, y)
-            .filter(|&h| self.command_bar.state.enabled(h));
+        let hit = panel.hit(x, y);
         let mut effects = PointerEffects::default();
         match msg {
             WM_MOUSEMOVE => {
@@ -559,16 +570,7 @@ impl App {
                 }
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if !inside => self.close_overflow(),
-            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-                if let Some(hit) = hit {
-                    self.command_bar.capturing = true;
-                    self.command_bar.press = Some(hit);
-                    self.set_bar_hover(None);
-                    self.set_bar_hover(Some(hit));
-                    effects.capture = true;
-                    changed(self, true);
-                }
-            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => self.press_bar_button(hit, &mut effects),
             WM_LBUTTONUP if self.command_bar.capturing => {
                 let press = self.command_bar.press.take();
                 self.command_bar.capturing = false;
@@ -612,7 +614,6 @@ impl App {
         }
         let hit = if !blocked {
             bar.and_then(|b| b.hit(x, y))
-                .filter(|&h| self.command_bar.state.enabled(h))
         } else {
             None
         };
@@ -627,14 +628,7 @@ impl App {
                 }
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if !owns => {
-                if let Some(hit) = hit {
-                    self.command_bar.capturing = true;
-                    self.command_bar.press = Some(hit);
-                    self.set_bar_hover(None);
-                    self.set_bar_hover(Some(hit));
-                    effects.capture = true;
-                    changed(self, true);
-                }
+                self.press_bar_button(hit, &mut effects);
             }
             WM_LBUTTONUP if owns => {
                 let press = self.command_bar.press.take();

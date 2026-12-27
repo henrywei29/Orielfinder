@@ -3012,7 +3012,7 @@ fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let mut capture = false;
     let mut release = false;
     if msg == WM_SETCURSOR {
-        let hand = with(|s| s.hover.is_some()).unwrap_or(false);
+        let hand = with(|s| s.hover.is_some() && !s.disabled_shortcut(s.hover)).unwrap_or(false);
         if lp.0 as u16 as u32 == HTCLIENT && hand {
             // SAFETY: load shared system cursor without changing physical pointer position.
             unsafe {
@@ -3044,11 +3044,15 @@ fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             WM_LBUTTONDOWN => {
                 s.stop_recording_search_shortcut();
+                let hit = s.hit(point);
+                if s.disabled_shortcut(hit) {
+                    return;
+                }
                 s.last_pointer = Some(point);
                 s.edit_sync = true;
                 s.keyboard = false;
                 s.request_tooltip(None);
-                s.pressed = s.hit(point);
+                s.pressed = hit;
                 capture = true;
                 if let Some(Target::Control(i)) = s.pressed {
                     s.focus = Focus::Control(i);
