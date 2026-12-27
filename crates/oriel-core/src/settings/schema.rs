@@ -682,6 +682,7 @@ pub static SETTINGS: &[SettingSpec] = &[
         true
     ),
     b!("PersistentIndexEnabled", true, Instant, false),
+    b!("IndexExternalDrivesEnabled", true, Instant, false),
     s!(
         "IndexRootsJson",
         [],

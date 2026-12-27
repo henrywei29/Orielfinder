@@ -16,7 +16,11 @@ use windows::Win32::{
     UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
 };
 
+mod cache;
+mod eject;
+mod external;
 mod log;
+mod plan;
 mod set;
 mod slot;
 
@@ -105,14 +109,23 @@ pub(super) fn restart(app: &App) {
     if !app.first_frame || app.tool.is_some() || !super::hub::is_session_owner(app.no) {
         return;
     }
-    let settings = app.store.snapshot();
-    if settings.persistent_index_enabled() {
-        INDEXES.replace_main(Some(main_config(app, &settings)));
-    } else {
-        INDEXES.replace_main(None);
-        INDEXES.remove_others();
-    }
+    // Live changes arrive in order. A fresh store snapshot could skip a rapid off/on pair.
+    let settings = &app.settings;
+    external::configure(external::Options {
+        enabled: settings.persistent_index_enabled(),
+        include_external: include_external(settings),
+        protect: eject::protect,
+        directory: app.paths.other_name_indexes(),
+        main: main_config(app, settings),
+    });
 }
+
+fn include_external(settings: &Settings) -> bool {
+    !oriel_core::settings::uses_default_index_scope(settings)
+        || settings.index_external_drives_enabled()
+}
+
+pub(super) use external::{drives_changed, search_opened};
 
 fn main_config(app: &App, settings: &Settings) -> IndexConfig {
     IndexConfig {
@@ -145,10 +158,12 @@ pub(super) fn release() {
 }
 
 fn announce(change: Change) {
+    if change.affects_search() {
+        super::search_window::index_changed();
+    }
     match change {
         Change::Status(status) => {
             super::hub::settings_message(super::settings_window::Message::IndexChanged);
-            super::search_window::index_changed();
             hub_event(
                 "index_status_line",
                 &[
@@ -157,7 +172,7 @@ fn announce(change: Change) {
                 ],
             );
         }
-        Change::Members => super::search_window::index_changed(),
+        Change::Members => {}
         Change::Index(id, Notice::Event(event)) => log::event(id, &event),
         Change::Index(
             id,

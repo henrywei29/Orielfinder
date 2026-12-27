@@ -7,7 +7,7 @@ use super::{
     StatusLine,
 };
 use oriel_fs::{
-    index::{IndexConfig, IndexService, IndexSnapshot},
+    index::{IndexConfig, IndexEvent, IndexService, IndexSnapshot},
     CancellationToken,
 };
 use std::{
@@ -29,6 +29,20 @@ pub(super) enum Change {
 }
 
 pub(super) type Announce = Box<dyn Fn(Change) + Send + Sync>;
+
+impl Change {
+    pub fn affects_search(&self) -> bool {
+        match self {
+            // The first ready report can precede installation of a service with a saved index.
+            Self::Members | Self::Status(_) | Self::Index(_, Notice::Replaced { .. }) => true,
+            // A rename on a removable drive can leave the aggregate count and state unchanged.
+            Self::Index(id, Notice::Event(IndexEvent::State(state))) => {
+                *id != IndexId::MAIN && state.ready && !state.scanning
+            }
+            _ => false,
+        }
+    }
+}
 
 struct Other {
     name: Box<str>,
@@ -73,7 +87,6 @@ impl Indexes {
     }
 
     /// An index with this name is replaced.
-    #[cfg_attr(not(test), expect(dead_code, reason = "removable drives come next"))]
     pub fn add(&self, name: &str, config: IndexConfig) -> IndexId {
         let slot = self.slot_named(name);
         slot.replace(Some(config));
@@ -82,7 +95,6 @@ impl Indexes {
     }
 
     /// Its file stays, so that the drive need not be read again when it comes back.
-    #[cfg_attr(not(test), expect(dead_code, reason = "removable drives come next"))]
     pub fn remove(&self, name: &str) {
         let slot = {
             let others = lock(&self.others);
@@ -90,6 +102,12 @@ impl Indexes {
             other.map(|other| other.slot.clone())
         };
         self.switch_off(slot);
+    }
+
+    pub fn finish_stops(&self) {
+        for slot in self.slots().into_iter().skip(1) {
+            slot.finish_stop();
+        }
     }
 
     pub fn remove_others(&self) {
@@ -174,7 +192,7 @@ impl Indexes {
         &self.main
     }
 
-    fn slot_named(&self, name: &str) -> Arc<IndexSlot> {
+    pub(super) fn slot_named(&self, name: &str) -> Arc<IndexSlot> {
         let mut others = lock(&self.others);
         if let Some(other) = others.iter().find(|other| *other.name == *name) {
             return other.slot.clone();
@@ -238,7 +256,7 @@ impl Indexes {
 mod tests {
     use super::*;
     use oriel_core::test_root::TestDir;
-    use oriel_fs::index::{IndexEvent, IndexState, IndexUpdates};
+    use oriel_fs::index::{IndexState, IndexUpdates};
     use std::{
         fs,
         time::{Duration, Instant},
@@ -338,6 +356,19 @@ mod tests {
         fn drop(&mut self) {
             self.indexes.stop();
         }
+    }
+
+    #[test]
+    fn a_ready_external_index_notifies_even_if_the_count_is_unchanged() {
+        let ready = |id| {
+            let state = IndexState {
+                ready: true,
+                ..Default::default()
+            };
+            Change::Index(id, Notice::Event(IndexEvent::State(state))).affects_search()
+        };
+        assert!(ready(IndexId(1)));
+        assert!(!ready(IndexId::MAIN));
     }
 
     #[test]

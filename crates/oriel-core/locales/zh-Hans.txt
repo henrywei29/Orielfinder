@@ -982,6 +982,7 @@ Settings_AppContextMenus	显示应用右键菜单
 Settings_AppContextMenusNote	关闭后将隐藏 OrielFolder 自身的右键菜单。
 Settings_Index	持久索引
 Settings_IndexEnabled	启用持久索引
+Settings_IndexExternalDrives	自动索引外接硬盘
 Settings_IndexRoots	索引根目录
 Settings_IndexExcluded	排除路径
 Settings_IndexPathsNote	更改文件夹后将重启索引服务。

@@ -39,7 +39,7 @@ pub(super) fn file_id(p: &Path) -> Option<FileId> {
         id: id.FileId.Identifier,
     })
 }
-fn device(volume: &Path) -> Option<File> {
+pub(super) fn device(volume: &Path) -> Option<File> {
     let volume = volume.to_str()?;
     let s = volume
         .strip_prefix(r"\\?\")
@@ -72,6 +72,23 @@ fn ioctl<T>(file: &File, code: u32, input: Option<&T>, out: &mut [u8]) -> Option
     .ok()?;
     (used as usize <= out.len()).then_some(used as usize)
 }
+pub(super) fn bus_type(volume: &Path) -> Option<u32> {
+    let file = device(volume)?;
+    let query = STORAGE_PROPERTY_QUERY {
+        PropertyId: StorageDeviceProperty,
+        ..Default::default()
+    };
+    let mut bytes = [0; 4096];
+    let used = ioctl(
+        &file,
+        IOCTL_STORAGE_QUERY_PROPERTY,
+        Some(&query),
+        &mut bytes,
+    )?;
+    // STORAGE_DEVICE_DESCRIPTOR.BusType follows the four string offsets.
+    Some(u32::from_le_bytes(field(&bytes[..used], 28)?))
+}
+
 pub(super) fn seek_penalty(volume: &Path) -> bool {
     let Some(f) = device(volume) else {
         return false;

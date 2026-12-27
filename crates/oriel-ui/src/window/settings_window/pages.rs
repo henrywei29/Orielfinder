@@ -478,6 +478,16 @@ fn search(settings: &Settings) -> Vec<Control> {
             TextKey::Settings_Live,
         ),
     ];
+    if oriel_core::settings::uses_default_index_scope(settings) {
+        let mut external = toggle(
+            "search.indexExternalDrives",
+            "IndexExternalDrivesEnabled",
+            TextKey::Settings_IndexExternalDrives,
+            TextKey::Settings_Live,
+        );
+        external.description.clear();
+        c.push(external);
+    }
     for (key, id, add, title) in [
         (
             "IndexRootsJson",
@@ -586,7 +596,12 @@ pub(super) fn dependencies(controls: &mut [Control], settings: &Settings) {
             c.enabled = settings.get_i64(key) == Some(2);
         }
     }
-    if let Some(c) = controls.iter_mut().find(|c| c.id == "search.indexRebuild") {
+    for c in controls.iter_mut().filter(|c| {
+        matches!(
+            c.id.as_str(),
+            "search.indexExternalDrives" | "search.indexRebuild"
+        )
+    }) {
         c.enabled = settings.persistent_index_enabled();
     }
 }
@@ -627,6 +642,32 @@ pub(super) fn autostart_description(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn automatic_drive_toggle_is_before_roots_only_in_default_scope() {
+        let mut settings = Settings::default();
+        let id = "search.indexExternalDrives";
+        for enabled in [true, false] {
+            settings.set_json("PersistentIndexEnabled", enabled.into());
+            let mut controls = build(Page::Search, &settings);
+            dependencies(&mut controls, &settings);
+            let roots = controls
+                .iter()
+                .position(|c| c.id == "search.indexRoots")
+                .unwrap();
+            let toggle = &controls[roots - 1];
+            assert_eq!(toggle.id, id);
+            assert_eq!(toggle.binding, Some("IndexExternalDrivesEnabled"));
+            assert_eq!(toggle.enabled, enabled);
+            assert!(toggle.description.is_empty());
+            assert!(cards(Page::Search, &controls)[0]
+                .rows
+                .iter()
+                .any(|r| r.controls.contains(&(roots - 1))));
+        }
+        settings.set_json("IndexRootsJson", oriel_core::json::json!(["C:/data"]));
+        assert!(!build(Page::Search, &settings).iter().any(|c| c.id == id));
+    }
+
     #[test]
     fn general_and_index_groups_keep_ids_rows_and_disabled_path_controls() {
         let mut settings = Settings::default();

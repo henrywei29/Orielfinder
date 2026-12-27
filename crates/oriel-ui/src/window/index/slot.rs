@@ -132,31 +132,34 @@ impl IndexSlot {
         generation
     }
 
+    /// Called by the drive worker before it deletes any files or queues any later opens.
+    pub fn finish_stop(&self) {
+        let _replacing = lock(&self.replacing);
+        if !self.is_enabled() {
+            self.release_old();
+        }
+    }
+
+    fn release_old(&self) {
+        let old = lock(&self.service).take();
+        if let Some(old) = old {
+            old.release();
+        }
+    }
+
     fn finish_replacing(self: &Arc<Self>, generation: u64, config: Option<IndexConfig>) {
         let _replacing = lock(&self.replacing);
         if !self.is_current(generation) {
             // A newer configuration waits for the lock. It also takes care of the old service.
             return;
         }
-        let old = lock(&self.service).take();
-        if let Some(old) = old {
-            // Can wait for a slow disk, so no thread of a window may do it.
-            old.release();
-        }
+        self.release_old();
         if !self.is_current(generation) {
             return;
         }
-        let is_enabled = config.is_some();
         let service = config.map(|config| self.start_service(generation, config));
         match service.transpose() {
-            Ok(service) => {
-                self.keep_if_current(generation, service.map(Arc::new));
-                let notice = Notice::Replaced {
-                    generation,
-                    is_enabled,
-                };
-                (self.report)(self.id, notice);
-            }
+            Ok(service) => self.keep_if_current(generation, service.map(Arc::new)),
             Err(error) => self.report_failure(generation, error),
         }
     }
@@ -176,6 +179,7 @@ impl IndexSlot {
     }
 
     fn keep_if_current(&self, generation: u64, service: Option<Arc<IndexService>>) {
+        let is_enabled = service.is_some();
         let unused = {
             let mut kept = lock(&self.service);
             if self.is_current(generation) {
@@ -188,6 +192,12 @@ impl IndexSlot {
         if let Some(unused) = unused {
             // It may already write the file that the next service is about to read.
             unused.release();
+        } else if self.is_current(generation) {
+            let notice = Notice::Replaced {
+                generation,
+                is_enabled,
+            };
+            (self.report)(self.id, notice);
         }
     }
 
@@ -263,6 +273,61 @@ impl IndexSlot {
 mod tests {
     use super::*;
     use oriel_core::test_root::TestDir;
+
+    #[test]
+    fn cleanup_can_finish_a_stop_before_the_replacement_thread_runs() {
+        let dir = TestDir::new("imp019-indexes", "finish-stop");
+        let slot = IndexSlot::new(IndexId(1), Arc::default(), Arc::new(|_, _| {}));
+        let first = slot.begin_generation(StatusLine::IDLE);
+        let config = IndexConfig {
+            roots: Some(Vec::new()),
+            file: dir.path().join("volume.bin"),
+            ..Default::default()
+        };
+        slot.finish_replacing(first, Some(config));
+        let old = slot.service().unwrap();
+        let stop = slot.begin_generation(StatusLine::DISABLED);
+        slot.finish_stop();
+        assert!(slot.service().is_none());
+        assert!(old.snapshot().is_none());
+        slot.finish_replacing(stop, None);
+    }
+
+    #[test]
+    fn ready_before_installation_still_notifies_search_with_a_snapshot() {
+        use super::super::Change;
+        use std::{sync::mpsc, time::Duration};
+
+        let dir = TestDir::new("imp019-indexes", "early");
+        let config = || IndexConfig {
+            roots: Some(Vec::new()),
+            file: dir.path().join("early.bin"),
+            ..Default::default()
+        };
+        let (sent, events) = mpsc::channel();
+        let report = Arc::new(move |id, notice| sent.send(Change::Index(id, notice)).unwrap());
+        let slot = IndexSlot::new(IndexId(1), Arc::default(), report);
+        let generation = slot.begin_generation(StatusLine::IDLE);
+        let wait_for = |done: fn(&IndexEvent) -> bool| loop {
+            let change = events.recv_timeout(Duration::from_secs(120)).unwrap();
+            if matches!(change, Change::Index(_, Notice::Event(ref event)) if done(event)) {
+                break;
+            }
+        };
+        let first = slot.start_service(generation, config()).unwrap();
+        wait_for(|event| matches!(event, IndexEvent::Save { .. }));
+        first.release();
+        let generation = slot.begin_generation(StatusLine::IDLE);
+        let ready = slot.start_service(generation, config()).unwrap();
+        wait_for(
+            |event| matches!(event, IndexEvent::State(state) if state.ready && state.saves == 0),
+        );
+        assert!(slot.service().is_none());
+        slot.keep_if_current(generation, Some(Arc::new(ready)));
+        assert!(events.try_recv().unwrap().affects_search());
+        assert!(slot.service().unwrap().snapshot().is_some());
+        slot.stop();
+    }
 
     #[test]
     fn a_delayed_shutdown_cannot_stop_a_new_service() {

@@ -1594,6 +1594,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
             with_app(App::poll_sidebar_services);
         }
         WM_DEVICECHANGE => {
+            super::hub::post(super::hub::WM_DRIVES_CHANGED);
             with_app(App::signal_sidebar_device);
             return None;
         }

@@ -1090,6 +1090,7 @@ Settings_AppContextMenus	Pokazuj menu kontekstowe aplikacji
 Settings_AppContextMenusNote	Wyłączenie ukrywa własne menu kontekstowe OrielFolder.
 Settings_Index	Trwały indeks
 Settings_IndexEnabled	Włącz trwały indeks
+Settings_IndexExternalDrives	Automatycznie indeksuj dyski zewnętrzne
 Settings_IndexRoots	Indeksowane foldery
 Settings_IndexExcluded	Wykluczone ścieżki
 Settings_IndexPathsNote	Zmiany folderów powodują ponowne uruchomienie usługi indeksowania.

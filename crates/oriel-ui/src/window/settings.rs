@@ -58,6 +58,7 @@ impl LiveApply {
             self.register("ShowGitIntegration", git);
             for key in [
                 "PersistentIndexEnabled",
+                "IndexExternalDrivesEnabled",
                 "IndexRootsJson",
                 "IndexExcludedPathsJson",
             ] {
@@ -636,6 +637,9 @@ mod tests {
     #[test]
     fn registry_matches_only_requested_keys_and_groups_handlers() {
         let mut registry = LiveApply::default();
+        let handlers = registry.handlers(&["IndexExternalDrivesEnabled".into()]);
+        assert_eq!(handlers.len(), 1);
+        assert!(std::ptr::fn_addr_eq(handlers[0], index as Handler));
         assert_eq!(registry.handlers(&["FavoritesOrderJson".into()]).len(), 1);
         assert_eq!(
             registry

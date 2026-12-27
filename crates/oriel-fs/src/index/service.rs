@@ -19,7 +19,7 @@ use windows::{
     core::PCWSTR,
     Win32::{
         Storage::FileSystem::{
-            FindClose, FindFirstFileW, GetDriveTypeW, GetLogicalDrives, FILE_ATTRIBUTE_DIRECTORY,
+            FindClose, FindFirstFileW, GetDriveTypeW, FILE_ATTRIBUTE_DIRECTORY,
             FILE_ATTRIBUTE_REPARSE_POINT, WIN32_FIND_DATAW,
         },
         System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL},
@@ -29,7 +29,11 @@ use windows::{
 mod worker;
 
 pub type IdleCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+pub type StopReading = Box<dyn Fn(Duration) -> bool + Send>;
+/// The returned registration lives until the last folder closes.
+pub type ProtectRead = Arc<dyn Fn(StopReading) -> Option<Box<dyn Send>> + Send + Sync>;
 
+#[derive(Clone)]
 pub struct IndexConfig {
     pub roots: Option<Vec<PathBuf>>,
     pub excluded: Vec<PathBuf>,
@@ -38,6 +42,9 @@ pub struct IndexConfig {
     /// this index are left out anyway.
     pub own_outputs: Vec<PathBuf>,
     pub updates: IndexUpdates,
+    /// On connection use the saved tree immediately, then check for changes made elsewhere.
+    pub refresh_on_start: bool,
+    pub protect_read: Option<ProtectRead>,
     /// So many folders are read at the same time.
     pub scan_threads: usize,
     /// Drives with moving parts are only read while this is true.
@@ -64,6 +71,8 @@ impl Default for IndexConfig {
             file: PathBuf::new(),
             own_outputs: Vec::new(),
             updates: IndexUpdates::default(),
+            refresh_on_start: false,
+            protect_read: None,
             scan_threads: cores.clamp(4, 8),
             idle_check: Arc::new(|| true),
         }
@@ -72,6 +81,7 @@ impl Default for IndexConfig {
 
 #[derive(Clone, Debug, Default)]
 pub struct IndexState {
+    pub last_scan: Option<Instant>,
     pub ready: bool,
     pub scanning: bool,
     pub entries: usize,
@@ -99,7 +109,6 @@ pub enum IndexEvent {
     },
     Usn {
         ms: f64,
-        volume: PathBuf,
         records: usize,
         dirty_dirs: usize,
         fallback: bool,
@@ -167,6 +176,9 @@ struct PendingState {
     overflow: Option<Instant>,
     // One worker wake to persist the marker, even if more signals arrive.
     mark_overflow: bool,
+    /// Taken by the worker but not yet covered by a successful save.
+    unsaved: HashSet<PathBuf>,
+    handed_over: bool,
     save_now: bool,
     dirty: HashSet<PathBuf>,
     dirty_since: Option<Instant>,
@@ -354,6 +366,11 @@ impl Pending {
     }
 
     fn take_work(state: &mut PendingState) -> Work {
+        // Keep the batch that crosses the limit: its size triggers a full scan on restart,
+        // so remembering any more individual paths would only waste memory.
+        if state.unsaved.len() <= MAX_PENDING_DIRTY {
+            state.unsaved.extend(state.dirty.iter().cloned());
+        }
         let work = Work {
             stop: state.stop,
             rebuild: std::mem::take(&mut state.rebuild),
@@ -448,6 +465,7 @@ impl LoadGate {
 
 struct Shared {
     file: PathBuf,
+    updates: IndexUpdates,
     snapshot: RwLock<Option<Arc<IndexSnapshot>>>,
     meta: RwLock<ScopeMeta>,
     state: Mutex<IndexState>,
@@ -463,6 +481,7 @@ impl Default for Shared {
     fn default() -> Self {
         Self {
             file: PathBuf::new(),
+            updates: IndexUpdates::default(),
             snapshot: RwLock::default(),
             meta: RwLock::default(),
             state: Mutex::default(),
@@ -478,13 +497,44 @@ impl Default for Shared {
 
 impl Shared {
     fn persist_overflow(&self) -> io::Result<()> {
-        // Also serves as the disk I/O barrier before a replacement service starts.
         let _io = self.disk_io.lock().unwrap_or_else(|e| e.into_inner());
         let mut pending = self.pending.state.lock().unwrap();
-        if std::mem::take(&mut pending.mark_overflow) {
+        let overflow = std::mem::take(&mut pending.mark_overflow);
+        if overflow && self.updates == IndexUpdates::Watched && !pending.handed_over {
             drop(pending);
             disk::save_overflow(&self.file)?;
         }
+        Ok(())
+    }
+
+    fn hand_over_unread_changes(&self) -> io::Result<()> {
+        // After stop, no new watcher events can arrive. A pending overflow supersedes all paths.
+        self.persist_overflow()?;
+        // Release waits for disk I/O even when the worker got here first.
+        let _io = self.disk_io.lock().unwrap_or_else(|e| e.into_inner());
+        let mut pending = self.pending.state.lock().unwrap();
+        if self.updates == IndexUpdates::OnRequest || pending.handed_over || !pending.stop {
+            return Ok(());
+        }
+        pending.handed_over = true;
+        if pending.overflow.is_some() {
+            return Ok(());
+        }
+        let mut unread = std::mem::take(&mut pending.unsaved);
+        unread.extend(pending.dirty.drain());
+        drop(pending);
+        if unread.is_empty() {
+            return Ok(());
+        }
+        let (previous, already_marked) = disk::load_dirty(&self.file, MAX_PENDING_DIRTY);
+        if already_marked {
+            return Ok(());
+        }
+        unread.extend(previous);
+        if unread.len() > MAX_PENDING_DIRTY {
+            return disk::save_overflow(&self.file);
+        }
+        disk::save_dirty(&self.file, &unread);
         Ok(())
     }
 
@@ -550,6 +600,7 @@ impl IndexService {
     ) -> io::Result<Self> {
         let shared = Arc::new(Shared {
             file: config.file.clone(),
+            updates: config.updates,
             ..Default::default()
         });
         let owner = shared.clone();
@@ -706,7 +757,7 @@ impl IndexService {
     /// Cancel scans, then finish any current local file operation. No scanner is joined.
     pub fn release(&self) {
         self.shutdown();
-        let _ = self.shared.persist_overflow();
+        let _ = self.shared.hand_over_unread_changes();
     }
 }
 
@@ -723,6 +774,71 @@ mod tests {
     use std::fs;
 
     mod cloud;
+
+    #[test]
+    fn on_request_never_leaves_an_overflow_marker_at_worker_exit() {
+        let dir = fixture();
+        let shared = Shared {
+            file: dir.path().join("drive.bin"),
+            updates: IndexUpdates::OnRequest,
+            ..Default::default()
+        };
+        shared.pending.overflow();
+        shared.pending.stop();
+        shared.hand_over_unread_changes().unwrap();
+        assert!(!disk::dirty_path(&shared.file).exists());
+    }
+
+    #[test]
+    fn unsaved_folders_past_the_limit_need_only_one_overflow_marker() {
+        let dir = fixture();
+        let shared = Shared {
+            file: dir.path().join("overflow.bin"),
+            ..Default::default()
+        };
+        {
+            let mut state = shared.pending.state.lock().unwrap();
+            state.unsaved = (0..MAX_PENDING_DIRTY)
+                .map(|i| PathBuf::from(i.to_string()))
+                .collect();
+            state.dirty.insert("first excess".into());
+            Pending::take_work(&mut state);
+            state.dirty.insert("further excess".into());
+            Pending::take_work(&mut state);
+            assert_eq!(state.unsaved.len(), MAX_PENDING_DIRTY + 1);
+        }
+        shared.pending.stop();
+        shared.hand_over_unread_changes().unwrap();
+        assert!(disk::load_dirty(&shared.file, MAX_PENDING_DIRTY).1);
+    }
+
+    #[test]
+    fn release_hands_unread_changes_to_the_next_service_before_returning() {
+        let dir = fixture();
+        let file = dir.path().join("main.bin");
+        let previous = dir.path().join("previous");
+        let changed = dir.path().join("changed");
+        disk::save_dirty(&file, &HashSet::from([previous.clone()]));
+        let service = IndexService {
+            shared: Arc::new(Shared {
+                file: file.clone(),
+                ..Default::default()
+            }),
+        };
+        let pending = &service.shared.pending;
+        pending.set_dormant(true);
+        pending.dirty([changed.clone()]);
+        let _in_flight = Pending::take_work(&mut pending.state.lock().unwrap());
+        service.release();
+        let (dirs, overflow) = disk::load_dirty(&file, MAX_PENDING_DIRTY);
+        assert!(!overflow);
+        assert_eq!(dirs, HashSet::from([key(&previous), key(&changed)]));
+
+        disk::remove_dirty(&file);
+        pending.state.lock().unwrap().dirty.insert(changed);
+        service.shared.hand_over_unread_changes().unwrap();
+        assert!(!disk::dirty_path(&file).exists());
+    }
 
     /// Hang guard only: every wait below ends on its real condition. The index threads run
     /// below normal priority, so a busy machine can hold them back for seconds.
@@ -2090,23 +2206,11 @@ fn drive_type(root: &Path) -> u32 {
     unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) }
 }
 
-fn roots(config: &IndexConfig) -> Vec<PathBuf> {
-    let mut roots = config.roots.clone().unwrap_or_else(|| {
-        // SAFETY: no pointers or caller-owned handles.
-        let mask = unsafe { GetLogicalDrives() };
-        let mut paths = Vec::new();
-        for i in 0..26 {
-            if mask & (1 << i) == 0 {
-                continue;
-            }
-            let p = PathBuf::from(format!("{}:\\", (b'A' + i) as char));
-            if drive_type(&p) == 3 {
-                paths.push(p);
-            }
-        }
-        paths.extend(std::env::var_os("USERPROFILE").map(PathBuf::from));
-        paths
-    });
+fn roots(config: &IndexConfig) -> Option<Vec<PathBuf>> {
+    let mut roots = match &config.roots {
+        Some(paths) => paths.clone(),
+        None => drives::scope(&drives::connected(None)?, None, &config.excluded, false).main,
+    };
     roots.sort_by_key(|p| p.components().count());
     let mut chosen: Vec<PathBuf> = Vec::new();
     for p in roots {
@@ -2122,7 +2226,7 @@ fn roots(config: &IndexConfig) -> Vec<PathBuf> {
             chosen.push(p);
         }
     }
-    chosen
+    Some(chosen)
 }
 
 fn is_available(folder: &Path) -> bool {
@@ -2888,7 +2992,7 @@ fn run_usn_catchup(
     for (i, r) in s.roots.iter().enumerate() {
         volumes.entry(r.volume.clone()).or_default().push(i);
     }
-    for (volume, indices) in volumes {
+    for indices in volumes.into_values() {
         let start = Instant::now();
         let mut cursor = s.roots[indices[0]].clone();
         let valid = cursor.journal != 0
@@ -2921,7 +3025,6 @@ fn run_usn_catchup(
         };
         report(IndexEvent::Usn {
             ms: ms(start),
-            volume,
             records: count,
             dirty_dirs: n,
             fallback,

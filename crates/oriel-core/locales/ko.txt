@@ -1062,6 +1062,7 @@ Settings_AppContextMenus	앱 상황에 맞는 메뉴 표시
 Settings_AppContextMenusNote	끄면 OrielFolder 자체 오른쪽 클릭 메뉴를 숨깁니다.
 Settings_Index	영구 인덱스
 Settings_IndexEnabled	영구 인덱스 사용
+Settings_IndexExternalDrives	외장 드라이브 자동 인덱싱
 Settings_IndexRoots	인덱싱할 폴더
 Settings_IndexExcluded	제외된 경로
 Settings_IndexPathsNote	폴더를 변경하면 인덱스 서비스가 다시 시작됩니다.

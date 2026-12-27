@@ -1063,6 +1063,7 @@ Settings_AppContextMenus	顯示應用程式快顯選單
 Settings_AppContextMenusNote	關閉後將隱藏 OrielFolder 自有的右鍵選單。
 Settings_Index	持續性索引
 Settings_IndexEnabled	啟用持續性索引
+Settings_IndexExternalDrives	自動索引外接硬碟
 Settings_IndexRoots	已建立索引的資料夾
 Settings_IndexExcluded	排除的路徑
 Settings_IndexPathsNote	變更資料夾會重新啟動索引服務。

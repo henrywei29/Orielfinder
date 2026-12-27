@@ -182,6 +182,27 @@ fn only_the_index_that_has_changed_is_built_again() {
 }
 
 #[test]
+fn a_single_notice_after_reconnecting_replaces_the_visible_files() {
+    let dir = TestDir::new("imp019-one-notice", "search-window");
+    let (_, store) = make_store(dir.path());
+    let indexes = Indexes::of(
+        snapshot_of(r"C:\", &[file("main.txt")], 1),
+        snapshot_of(r"E:\", &[file("old.txt")], 2),
+    );
+    let perf = PerfLog::default();
+    let mut h = indexes.open(store, &perf);
+    assert!(paths(&search(&mut h, "txt")).contains(&r"E:\old.txt".into()));
+    indexes.remove(REMOVABLE);
+    indexes.put(REMOVABLE, snapshot_of(r"F:\", &[file("new.txt")], 3));
+    h.engine.index_changed();
+    h.run_until_idle();
+    let mut visible = paths(&h.engine.take().unwrap());
+    visible.sort();
+    assert_eq!(visible, [r"C:\main.txt", r"F:\new.txt"]);
+    assert_eq!(built(&perf).len(), 3);
+}
+
+#[test]
 fn a_late_snapshot_cannot_replace_a_reconnected_drive() {
     let dir = TestDir::new("imp019-reconnected", "search-window");
     let (_, store) = make_store(dir.path());

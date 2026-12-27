@@ -1064,6 +1064,7 @@ Settings_AppContextMenus	アプリのコンテキスト メニューを表示
 Settings_AppContextMenusNote	オフにすると OrielFolder 独自の右クリック メニューを非表示にします。
 Settings_Index	永続インデックス
 Settings_IndexEnabled	永続インデックスを有効にする
+Settings_IndexExternalDrives	外付けドライブを自動的にインデックスに追加
 Settings_IndexRoots	インデックス対象のフォルダー
 Settings_IndexExcluded	除外するパス
 Settings_IndexPathsNote	フォルダーを変更するとインデックス サービスを再起動します。

@@ -122,6 +122,7 @@ impl SearchWindow {
 
     /// With an empty text box and the recent files.
     pub fn open(&mut self, asked_at: Instant) -> Result<()> {
+        crate::window::index::search_opened();
         self.search_box.clear();
         self.forget_results();
         self.failure = None;

@@ -1,5 +1,6 @@
 //! Persistent name index. Row numbers are stable for the lifetime of a published snapshot.
 mod disk;
+pub mod drives;
 mod journal;
 mod service;
 mod synthetic;
@@ -8,7 +9,9 @@ mod tests;
 use crate::search::{local_time, WalkEntry};
 pub use disk::LoadStatus;
 use oriel_search::PreparedName;
-pub use service::{IndexConfig, IndexEvent, IndexService, IndexState, IndexUpdates};
+pub use service::{
+    IndexConfig, IndexEvent, IndexService, IndexState, IndexUpdates, ProtectRead, StopReading,
+};
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},

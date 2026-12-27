@@ -51,7 +51,6 @@ pub(super) fn event(id: IndexId, event: &IndexEvent) {
         ),
         IndexEvent::Usn {
             ms,
-            volume,
             records,
             dirty_dirs,
             fallback,
@@ -60,7 +59,6 @@ pub(super) fn event(id: IndexId, event: &IndexEvent) {
             id,
             &[
                 ("ms", &ms.to_string()),
-                ("volume", &volume.to_string_lossy()),
                 ("records", &records.to_string()),
                 ("dirty_dirs", &dirty_dirs.to_string()),
                 ("fallback", &fallback.to_string()),

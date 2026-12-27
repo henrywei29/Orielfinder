@@ -10,6 +10,33 @@ use std::{
 };
 use windows::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
 
+#[test]
+fn changing_letters_loads_the_saved_tree_without_a_scan() {
+    let drive = Drive::new();
+    let old = PathBuf::from(r"Q:\").join(drive.root.strip_prefix(r"D:\").unwrap());
+    let saved = IndexSnapshot::synthetic_for_test(&[(&old, &[])], 1);
+    saved.save_for_test(&drive.file).unwrap();
+    let index = Index::start(&drive, false);
+    index.wait_for("saved header", |state| state.loads > 0);
+    assert!(index.service.state().ready);
+    let snapshot = index.service.snapshot().unwrap();
+    assert_eq!(snapshot.roots[0].path, drive.root);
+    assert_eq!(snapshot.roots[0].volume, Path::new(r"D:\"));
+    assert_eq!(index.scans(), 0);
+    index.service.release();
+}
+
+#[test]
+fn on_request_never_leaves_a_dirty_file_after_release() {
+    let drive = Drive::new();
+    let index = Index::not_in_memory(&drive);
+    let shared = &index.service.shared;
+    shared.pending.dirty([drive.root.clone()]);
+    index.service.release();
+    wait_until("worker exit", || Arc::strong_count(shared) == 1);
+    assert!(!disk::dirty_path(&drive.file).exists());
+}
+
 /// A folder that stands for a drive, and the file of its index.
 struct Drive {
     guard: oriel_core::test_root::TestDir,
@@ -77,6 +104,15 @@ impl Index {
     }
 
     fn start_with(drive: &Drive, may_read: bool, evict_idle: Duration) -> Self {
+        Self::with_registration(drive, may_read, evict_idle, None)
+    }
+
+    fn with_registration(
+        drive: &Drive,
+        may_read: bool,
+        evict_idle: Duration,
+        protect_read: Option<ProtectRead>,
+    ) -> Self {
         let may_read = Arc::new(AtomicBool::new(may_read));
         let held = Arc::new(AtomicUsize::new(0));
         let (is_free, count) = (may_read.clone(), held.clone());
@@ -84,6 +120,8 @@ impl Index {
             roots: Some(vec![drive.root.clone()]),
             file: drive.file.clone(),
             updates: IndexUpdates::OnRequest,
+            refresh_on_start: protect_read.is_some(),
+            protect_read,
             idle_check: Arc::new(move || {
                 let is_free = is_free.load(Ordering::Acquire);
                 count.fetch_add(usize::from(!is_free), Ordering::AcqRel);
@@ -99,6 +137,7 @@ impl Index {
         };
         let shared = Arc::new(Shared {
             file: drive.file.clone(),
+            updates: config.updates,
             ..Default::default()
         });
         let (send, events) = mpsc::channel();
@@ -269,6 +308,42 @@ fn the_last_index_can_be_searched_during_a_refresh() {
         fs::remove_file(drive.root.join("new.txt")).unwrap();
         wait_until("still in use", || fs::remove_file(&drive.file).is_ok());
     }
+}
+
+#[test]
+fn a_reconnect_registers_until_cancelled_and_keeps_the_saved_snapshot() {
+    let drive = Drive::new();
+    Index::complete(&drive).service.release();
+    drive.write("new.txt");
+    let (send, registered) = mpsc::channel();
+    let protect: ProtectRead = Arc::new(move |stop| {
+        let (guard, closed) = mpsc::channel::<()>();
+        send.send((stop, closed)).unwrap();
+        Some(Box::new(guard))
+    });
+    let index = Index::with_registration(&drive, false, HANG, Some(protect));
+    let (stop, closed) = registered.recv_timeout(HANG).unwrap();
+    wait_until("refresh while busy", || {
+        index.held.load(Ordering::Acquire) > 0
+    });
+    assert!(index.has(&drive, "old.txt"));
+    assert!(!index.has(&drive, "new.txt"));
+    assert!(matches!(closed.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    assert!(stop(HANG));
+    assert!(matches!(
+        closed.recv_timeout(HANG),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
+    assert!(drive.is_closed());
+    drive.unplug();
+    drive.plug_in();
+    index.go_on();
+    index.refresh();
+    assert!(index.has(&drive, "new.txt"));
+    assert!(drive.is_closed());
+    drive.unplug();
+    fs::remove_file(drive.unplugged().join("inside/deep.txt")).unwrap();
+    fs::remove_dir(drive.unplugged().join("inside")).unwrap();
 }
 
 #[test]

@@ -1090,6 +1090,7 @@ Settings_AppContextMenus	Afficher les menus contextuels de l’application
 Settings_AppContextMenusNote	La désactivation masque les menus contextuels propres à OrielFolder.
 Settings_Index	Index persistant
 Settings_IndexEnabled	Activer l’index persistant
+Settings_IndexExternalDrives	Indexer automatiquement les disques externes
 Settings_IndexRoots	Dossiers indexés
 Settings_IndexExcluded	Chemins exclus
 Settings_IndexPathsNote	Les changements de dossiers redémarrent le service d’indexation.

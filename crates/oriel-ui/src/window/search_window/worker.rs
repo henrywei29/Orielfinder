@@ -357,9 +357,10 @@ impl Worker {
 
     fn handle_index_changed(&mut self) {
         self.follow_indexes();
-        // Never rebuild a usable catalog while open; only retry when none is available yet.
+        // A disconnect and reconnect can arrive as one notice with the same id.
+        // Keep the main catalog stable, but check the versions of removable ones.
         let missing = self.catalogs.ids_without_catalog();
-        if !self.is_open || missing.is_empty() {
+        if !self.is_open {
             return;
         }
         self.last_status = (self.config.status_source)();
@@ -367,8 +368,10 @@ impl Worker {
             self.reanswer_query();
             return;
         }
-        for id in missing {
-            self.request_snapshot(id);
+        for id in self.catalogs.ids() {
+            if id != IndexId::MAIN || missing.contains(&id) {
+                self.request_snapshot(id);
+            }
         }
     }
 

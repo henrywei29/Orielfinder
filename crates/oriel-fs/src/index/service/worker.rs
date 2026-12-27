@@ -32,7 +32,7 @@ pub(super) fn run(
         fn drop(&mut self) {
             self.0.load_gate.finish(true);
             // Cancellation may exit mid-scan, before the normal worker wake.
-            let _ = self.0.persist_overflow();
+            let _ = self.0.hand_over_unread_changes();
         }
     }
     let _finish = FinishGate(shared);
@@ -82,7 +82,8 @@ enum Saving {
 impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
     fn start(mut config: IndexConfig, shared: &'a Shared, timing: Timing, report: R) -> Step<Self> {
         config.excluded = config.excluded.iter().map(|p| key(p)).collect();
-        let roots = roots(&config);
+        // A failed enumeration must never replace a saved index with an empty one.
+        let roots = roots(&config).ok_or(Stopped)?;
         let user_excluded = config.excluded.clone();
         exclude_own_files(&mut config);
         {
@@ -130,13 +131,17 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
     /// A saved index of the same folders stays in its file until somebody searches. Without one
     /// the first round scans.
     fn announce(&mut self, saved: Option<HeaderMeta>) {
-        let usable =
-            saved.filter(|saved| saved.roots == self.roots && saved.excluded == self.user_excluded);
+        let usable = saved.filter(|saved| self.matches_scope(&saved.roots, &saved.excluded));
         self.has_index = usable.is_some();
         self.is_first_round = !self.has_index;
         if self.has_index {
-            self.take_over_unread_changes();
+            if self.config.updates == IndexUpdates::Watched {
+                self.take_over_unread_changes();
+            }
             self.shared.pending.set_dormant(true);
+            if self.config.refresh_on_start {
+                self.shared.pending.refresh();
+            }
         }
         self.report_state(|state| {
             state.loads += 1;
@@ -175,7 +180,6 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
             self.do_round(work)?;
             work = self.wait_for_work();
             if work.stop {
-                self.keep_unread_changes_for_the_next_start(work.dirty);
                 return Err(Stopped);
             }
         }
@@ -208,7 +212,9 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
                     None => work.rebuild = true,
                 }
             }
-            if std::mem::take(&mut has_waiting_searches) {
+            // A search may have arrived during the load triggered by a reconnect.
+            // It can use the saved tree before the potentially slow refresh starts.
+            if std::mem::take(&mut has_waiting_searches) || work.refresh {
                 self.shared.load_gate.finish(false);
             }
         }
@@ -334,6 +340,21 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         Ok(Some(left_to_read))
     }
 
+    fn matches_scope(&self, saved: &[PathBuf], excluded: &[PathBuf]) -> bool {
+        if excluded != self.user_excluded {
+            return false;
+        }
+        if self.config.updates == IndexUpdates::Watched {
+            return saved == self.roots;
+        }
+        // The file belongs to one serial number. Only its drive letter may have changed.
+        let relative = |path: &PathBuf| path.components().skip(1).collect::<PathBuf>();
+        saved
+            .iter()
+            .map(relative)
+            .eq(self.roots.iter().map(relative))
+    }
+
     fn read_saved_index(&self) -> Step<Option<IndexSnapshot>> {
         let start = Instant::now();
         let (status, index, bytes) = {
@@ -346,9 +367,16 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
             disk::load(&self.config.file, &self.shared.stop)
         };
         self.go_on()?;
-        let index = index.filter(|index| {
-            let roots = index.roots.iter().map(|root| &root.path);
-            roots.eq(self.roots.iter()) && index.excluded == self.user_excluded
+        let index = index.and_then(|mut index| {
+            let paths: Vec<_> = index.roots.iter().map(|root| root.path.clone()).collect();
+            if !self.matches_scope(&paths, &index.excluded) {
+                return None;
+            }
+            for (root, path) in index.roots.iter_mut().zip(&self.roots) {
+                root.path.clone_from(path);
+                root.volume = path.ancestors().last().unwrap_or(path).to_owned();
+            }
+            Some(index)
         });
         if let Some(index) = &index {
             (self.report)(IndexEvent::Load {
@@ -398,11 +426,21 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         self.slow_drives.get_or_init(|| SlowDrives::of(&self.roots))
     }
 
-    /// `None` if the reading was stopped or is forbidden. All folders are closed then as well.
+    /// `None` if reading stopped, is forbidden or the drive is missing. All folders close then too.
     fn read_folders<T>(
         &self,
         read: impl FnOnce(&Pool, &CancellationToken) -> Option<T>,
     ) -> Step<Option<T>> {
+        let _registration = if let Some(protect) = &self.config.protect_read {
+            let pending = self.shared.pending.clone();
+            let stop = Box::new(move |limit| pending.stop_reading(limit));
+            let Some(guard) = protect(stop) else {
+                return Ok(None);
+            };
+            Some(guard)
+        } else {
+            None
+        };
         let Some(stop) = self.shared.pending.begin_reading() else {
             self.go_on()?;
             return Ok(None);
@@ -417,10 +455,9 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         } else {
             None
         };
-        // Nobody waits for the folders when the service ends, and one can take very long.
-        self.go_on()?;
         self.pool.close_folders();
         self.shared.pending.end_reading();
+        self.go_on()?;
         Ok(result)
     }
 
@@ -443,6 +480,7 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         index.reindex();
         index.shrink_to_fit();
         self.last_scan = Some((Instant::now(), start.elapsed()));
+        self.change_state(|state| state.last_scan = Some(Instant::now()));
         self.has_caught_up = true;
         (self.report)(IndexEvent::Scan {
             ms: ms(start),
@@ -541,8 +579,9 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
             let written = disk::save(file, index, &self.shared.stop);
             if written.is_ok() {
                 // Held meanwhile, so that no overflow is marked in between and lost.
-                let pending = self.shared.pending.state.lock().unwrap();
-                if pending.overflow.is_none() {
+                let mut pending = self.shared.pending.state.lock().unwrap();
+                pending.unsaved.clear();
+                if pending.overflow.is_none() && self.config.updates == IndexUpdates::Watched {
                     disk::remove_dirty(file);
                 }
             }
@@ -588,18 +627,6 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         self.index = None;
         self.last_saved_at = None;
         self.retry_save_at = None;
-    }
-
-    /// An index in memory has read them, and is saved with them the next time.
-    fn keep_unread_changes_for_the_next_start(&mut self, changed: HashSet<PathBuf>) {
-        if self.index.is_some() || self.shared.pending.has_overflowed() {
-            return;
-        }
-        let unread = &mut self.changed_before_start;
-        unread.extend(changed);
-        if !unread.is_empty() && unread.len() <= MAX_PENDING_DIRTY {
-            disk::save_dirty(&self.config.file, unread);
-        }
     }
 
     fn report_end_of_work(&self, saving: Saving) {

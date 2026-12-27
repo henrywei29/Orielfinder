@@ -109,6 +109,11 @@ struct Hub {
 static HUB: OnceLock<Hub> = OnceLock::new();
 
 const WM_HUB_VALVE: usize = 1;
+pub(super) const WM_DRIVES_CHANGED: u32 = WM_APP + 110;
+const DRIVE_SETTLE: usize = 110;
+const DRIVE_RECHECK: usize = 111;
+// Coalesce broadcasts first, then allow another DEBOUNCE_MS for late drive letters.
+const DRIVE_SETTLE_MS: u32 = 200;
 const HUB_UNAVAILABLE: isize = -1;
 /// Safety valve: queued requests are replayed even if the primary never reports ready.
 const VALVE_MS: u32 = 15_000;
@@ -469,6 +474,20 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 return LRESULT(0);
             };
             LRESULT(isize::from(enqueue(received, request)))
+        }
+        WM_DRIVES_CHANGED => {
+            platform::kill_timer(hwnd, DRIVE_RECHECK);
+            platform::set_timer(hwnd, DRIVE_SETTLE, DRIVE_SETTLE_MS);
+            LRESULT(0)
+        }
+        WM_TIMER if matches!(wp.0, DRIVE_SETTLE | DRIVE_RECHECK) => {
+            platform::kill_timer(hwnd, wp.0);
+            index::drives_changed();
+            if wp.0 == DRIVE_SETTLE {
+                // The first broadcast can precede assignment of the drive letter.
+                platform::set_timer(hwnd, DRIVE_RECHECK, crate::sidebar::DEBOUNCE_MS as u32);
+            }
+            LRESULT(0)
         }
         WM_TIMER if wp.0 == WM_HUB_VALVE => {
             // SAFETY: own one-shot valve timer.

@@ -982,6 +982,7 @@ Settings_AppContextMenus	Show app context menus
 Settings_AppContextMenusNote	Turning this off hides OrielFolder's own right-click menus.
 Settings_Index	Persistent index
 Settings_IndexEnabled	Enable persistent index
+Settings_IndexExternalDrives	Index external drives automatically
 Settings_IndexRoots	Indexed folders
 Settings_IndexExcluded	Excluded paths
 Settings_IndexPathsNote	Folder changes restart the index service.

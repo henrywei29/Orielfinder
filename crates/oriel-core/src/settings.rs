@@ -39,6 +39,7 @@ use windows::{
 pub const SETTINGS_VERSION: u64 = 1;
 
 pub const KEY_PERSISTENT_INDEX_ENABLED: &str = "PersistentIndexEnabled";
+pub const KEY_INDEX_EXTERNAL_DRIVES_ENABLED: &str = "IndexExternalDrivesEnabled";
 pub const KEY_INDEX_ROOTS_JSON: &str = "IndexRootsJson";
 pub const KEY_INDEX_EXCLUDED_PATHS_JSON: &str = "IndexExcludedPathsJson";
 pub const KEY_SEARCH_WINDOW_ENABLED: &str = "SearchWindowEnabled";
@@ -63,6 +64,10 @@ impl Settings {
     }
     pub fn persistent_index_enabled(&self) -> bool {
         self.bool_value(KEY_PERSISTENT_INDEX_ENABLED)
+            .unwrap_or(true)
+    }
+    pub fn index_external_drives_enabled(&self) -> bool {
+        self.bool_value(KEY_INDEX_EXTERNAL_DRIVES_ENABLED)
             .unwrap_or(true)
     }
     pub fn search_window_enabled(&self) -> bool {
@@ -185,6 +190,10 @@ pub fn effective_index_roots(settings: &Settings) -> Option<Vec<PathBuf>> {
     settings.index_roots()
 }
 
+pub fn uses_default_index_scope(settings: &Settings) -> bool {
+    effective_index_roots(settings).is_none()
+}
+
 #[cfg(test)]
 mod index_settings_tests {
     use super::*;
@@ -199,6 +208,11 @@ mod index_settings_tests {
                 s.index_roots().unwrap()
             };
             assert_eq!(effective_index_roots(&s), Some(expected));
+            assert!(!uses_default_index_scope(&s));
+            assert_eq!(
+                uses_default_index_scope(&Settings::default()),
+                mode == "absent" || cfg!(feature = "release")
+            );
             return;
         }
         for mode in ["absent", "override"] {
@@ -211,6 +225,18 @@ mod index_settings_tests {
             assert!(child.status().unwrap().success());
         }
     }
+    #[test]
+    fn automatic_external_indexing_defaults_on_and_can_be_disabled() {
+        let mut settings = Settings::default();
+        assert!(settings.index_external_drives_enabled());
+        assert_eq!(
+            settings.get(KEY_INDEX_EXTERNAL_DRIVES_ENABLED),
+            Some(true.into())
+        );
+        settings.set_json(KEY_INDEX_EXTERNAL_DRIVES_ENABLED, false.into());
+        assert!(!settings.index_external_drives_enabled());
+    }
+
     #[test]
     fn settings_and_override_path_lists() {
         let mut s = Settings::default();

@@ -1092,6 +1092,7 @@ Settings_AppContextMenus	App-Kontextmenüs anzeigen
 Settings_AppContextMenusNote	Wenn deaktiviert, werden die eigenen Kontextmenüs von OrielFolder ausgeblendet.
 Settings_Index	Dauerhafter Index
 Settings_IndexEnabled	Dauerhaften Index aktivieren
+Settings_IndexExternalDrives	Externe Laufwerke automatisch indizieren
 Settings_IndexRoots	Indizierte Ordner
 Settings_IndexExcluded	Ausgeschlossene Pfade
 Settings_IndexPathsNote	Ordneränderungen starten den Indexdienst neu.
