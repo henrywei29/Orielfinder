@@ -40,7 +40,7 @@
 | `oriel-ink-export` (per copy / export, M6.8) | On copy / export, one at a time | Writes the clipboard (no owner) / the `marked-files` output; abandoned at exit |
 | `search-owner` (one per window, M7.4) | Lazily on the first search | Owns `Corpus` + `Session`; coalescing wake channel for requests and walker batches; ingests in ~2 ms slices; publishes snapshots via `WM_APP + 70`; signalled at exit |
 | `search-walk-{i}` (4 per search, M7.4) | Search start | `FindFirstFileExW`, batches ≤ 200 over a bounded channel (8), parents before children, cancel flag + generation; never joined (`is_finished()` only for the `search_walk_stopped` event) |
-| `search-match-{i}` / `search-snapshot-{i}` (scoped, M7.3 / M7.4) | Inside one `Session::update` | `std::thread::scope` chunks, ≤ 8, only above 32 768 candidate distinct names (`Threading::Auto`) |
+| `search-match-{i}` / `search-snapshot-{i}` (scoped, M7.3 / M7.4) | Inside one `Session::update` | `std::thread::scope`, ≤ 12 with the calling thread, each takes the next 4096 names until none are left, only above 32 768 candidate distinct names (`Threading::Auto`) |
 | `oriel-quick-access` (one STA with pump per process, M7.5) | After the first frame (snapshot first, then the Quick Access read) | Read / pin / unpin verbs; results posted to every window (`WM_APP + 71`); signalled at exit, never joined |
 | `oriel-tags` (one per process, M7.6) | After the first frame | `folder-tags.json` load / atomic writes, lazy per-row lookup incl. `desktop.ini`; results via `WM_APP + 72` |
 | `oriel-shelf`, `oriel-shelf-save` (M7.7) | After the first frame / on save | Item validation, `ShelfItemsJson` writes off the UI thread |
