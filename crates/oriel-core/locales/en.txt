@@ -1005,6 +1005,8 @@ Settings_WebSearchFormat	No spaces. Start the URL with http:// or https:// and i
 Settings_Commands	Custom commands
 Settings_CommandLine	Command line
 Settings_CommandFormat	No spaces in the keyword. Close all quotes. Use {0} and {1} only as plain arguments of the program.
+Settings_Actions	Custom actions
+Settings_ActionFormat	Close all quotes. Use {0} and {1} only as plain arguments of the program.
 SearchWindow_ShortcutTaken	“{0}” is in use by another app, so it does not open the search window.
 SearchWindow_Actions	Actions
 SearchWindow_ControlPanel	Control Panel

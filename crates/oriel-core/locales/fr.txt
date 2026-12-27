@@ -1112,6 +1112,8 @@ Settings_WebSearchFormat	Aucun espace. L’URL doit commencer par http:// ou htt
 Settings_Commands	Commandes personnalisées
 Settings_CommandLine	Ligne de commande
 Settings_CommandFormat	Pas d’espace dans le mot-clé. Fermez tous les guillemets. Utilisez {0} et {1} uniquement comme arguments simples du programme.
+Settings_Actions	Actions personnalisées
+Settings_ActionFormat	Fermez tous les guillemets. Utilisez {0} et {1} uniquement comme arguments simples du programme.
 SearchWindow_ShortcutTaken	« {0} » est utilisé par une autre application et n’ouvre donc pas la fenêtre de recherche.
 SearchWindow_Actions	Actions
 SearchWindow_ControlPanel	Panneau de configuration

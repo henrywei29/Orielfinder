@@ -3,7 +3,9 @@
 //! while the user edits the list.
 use super::*;
 use crate::controls::{ButtonStyle, CardRow, TextBox};
-use oriel_core::{custom_command::CustomCommand, web_search::WebSearch};
+use oriel_core::{
+    custom_action::CustomAction, custom_command::CustomCommand, web_search::WebSearch,
+};
 
 /// The number of the first box of all lists among the text boxes of Windows.
 pub(super) const FIRST_ID: usize = 400;
@@ -52,7 +54,7 @@ pub(super) struct PairList {
 
 /// `None` if the control is no box of a list.
 pub(super) fn native_id(id: &str) -> Option<usize> {
-    let lists = [WebSearch::LIST, CustomCommand::LIST];
+    let lists = [WebSearch::LIST, CustomCommand::LIST, CustomAction::LIST];
     lists.iter().find_map(|list| list.native_id(id))
 }
 
@@ -421,7 +423,8 @@ mod tests {
 
     const EMPTY: [&str; 2] = ["", ""];
 
-    fn follows_the_rules<T: Pair>(left: [&str; 2], good: &str, bad: &str) {
+    /// Both texts of `bad` make no sense.
+    fn follows_the_rules<T: Pair>(left: [&str; 2], good: &str, bad: [&str; 2]) {
         let [own, other] = left;
         let open = || Opened::<T>::new([own, good]);
 
@@ -435,7 +438,7 @@ mod tests {
         assert_eq!(list.shown(), [[own, good], [other, good], EMPTY]);
 
         let mut list = open();
-        assert_eq!(list.write(0, ["two words", bad]), None);
+        assert_eq!(list.write(0, bad), None);
         assert_eq!(list.is_marked(0), [true, true]);
         assert_eq!(list.saved(), [[own, good]], "the last good one stays");
         assert!(list.write(0, [own, good]).is_some());
@@ -450,16 +453,33 @@ mod tests {
         assert_eq!(list.write(0, EMPTY).as_deref(), Some("[]"));
         list.settings.set_string(T::SETTING, "[]");
         assert!(T::saved_in(&list.settings).is_empty());
-        list.settings.set_string(T::SETTING, "");
-        let usual = T::saved_in(&list.settings);
-        assert_eq!(usual[0].texts(), T::example().texts());
     }
 
     #[test]
     fn all_lists_follow_the_same_rules() {
         let address = "https://example.com/?q={query}";
-        follows_the_rules::<WebSearch>(["d", "e"], address, "bad");
-        follows_the_rules::<CustomCommand>(["d", "e"], "tool.exe {query}", "\"tool.exe");
+        let bad_line = "\"tool.exe";
+        follows_the_rules::<WebSearch>(["d", "e"], address, ["two words", "bad"]);
+        let bad_command = ["two words", bad_line];
+        follows_the_rules::<CustomCommand>(["d", "e"], "tool.exe {query}", bad_command);
+        let names = ["My editor", "Another editor"];
+        follows_the_rules::<CustomAction>(names, "tool.exe {path}", ["\u{7}", bad_line]);
+    }
+
+    #[test]
+    fn the_empty_boxes_show_what_makes_sense() {
+        fn first<T: Pair>() -> Option<T> {
+            T::saved_in(&Settings::default()).into_iter().next()
+        }
+        let search = first::<WebSearch>().unwrap();
+        assert_eq!(search.texts(), WebSearch::example().texts());
+        assert_eq!(
+            CustomCommand::example().texts(),
+            ["ping", "ping.exe {query}"]
+        );
+        // There are no usual actions, because everybody has other programs.
+        assert!(first::<CustomAction>().is_none());
+        assert_eq!(CustomAction::example().name(), "VS Code");
     }
 
     #[test]

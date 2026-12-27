@@ -1085,6 +1085,8 @@ Settings_WebSearchFormat	兩格都不能有空格。網址須以 http:// 或 htt
 Settings_Commands	自訂命令
 Settings_CommandLine	命令列
 Settings_CommandFormat	關鍵字不能有空格，引號要成對，{0} 和 {1} 只能用作程式的一般參數。
+Settings_Actions	自訂動作
+Settings_ActionFormat	引號要成對，{0} 和 {1} 只能用作程式的一般參數。
 SearchWindow_ShortcutTaken	「{0}」已被其他程式佔用，按下後不會開啟搜尋視窗。
 SearchWindow_Actions	動作
 SearchWindow_ControlPanel	控制台

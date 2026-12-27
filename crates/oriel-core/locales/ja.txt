@@ -1086,6 +1086,8 @@ Settings_WebSearchFormat	空白は使えません。URL は http:// または ht
 Settings_Commands	カスタム コマンド
 Settings_CommandLine	コマンド ライン
 Settings_CommandFormat	キーワードに空白は使えません。引用符は必ず閉じてください。{0} と {1} はプログラムの通常の引数としてのみ使えます。
+Settings_Actions	カスタム アクション
+Settings_ActionFormat	引用符は必ず閉じてください。{0} と {1} はプログラムの通常の引数としてのみ使えます。
 SearchWindow_ShortcutTaken	「{0}」はほかのアプリで使用されているため、検索ウィンドウは開きません。
 SearchWindow_Actions	アクション
 SearchWindow_ControlPanel	コントロール パネル

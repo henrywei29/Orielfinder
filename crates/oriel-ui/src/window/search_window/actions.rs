@@ -24,7 +24,7 @@ use oriel_core::{
 use oriel_fs::route::WriteRefusal;
 use oriel_shell::{
     clipboard,
-    context_menu::{Action as ShellAction, Event, ShellMenus},
+    context_menu::{Action as ShellAction, Event, ShellMenus, Terminal},
     fileops, find_program,
     system_items::Program,
     IconService,
@@ -40,7 +40,7 @@ use std::{
 use windows::Win32::Foundation::WIN32_ERROR;
 
 /// An error is a text for the user.
-type Started = Result<(), String>;
+pub(super) type Started = Result<(), String>;
 
 pub(super) struct Actions {
     store: SettingsStore,
@@ -55,8 +55,15 @@ pub(super) struct Actions {
 
 struct Running {
     name: String,
-    /// Explorer is one of the programs that can open an archive.
-    may_open_explorer: bool,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Usual,
+    /// Explorer is one of the programs that can open it.
+    Archive,
+    Terminal,
 }
 
 /// What a command does with a program.
@@ -115,7 +122,7 @@ impl Actions {
                 copied(clipboard::set_text(0, &row.name))
             }
             Target::Command(target) => {
-                self.check_command(&target.command, *command == Cmd::RunAsAdmin)
+                self.start_command_line(&target.command, *command == Cmd::RunAsAdmin)
             }
         }
     }
@@ -153,6 +160,7 @@ impl Actions {
             Cmd::OpenContainingFolder => show_in_folder(path),
             Cmd::OpenWith => self.start_dialog(name, ShellAction::OpenWith(path.clone())),
             Cmd::RunAsAdmin => self.start_dialog(name, ShellAction::RunAsAdmin(path.clone())),
+            Cmd::OpenTerminal => self.open_terminal(file.folder()),
             Cmd::Copy => return copied(clipboard::set_files(std::slice::from_ref(path), false)),
             Cmd::CopyPath => return copied(clipboard::set_text(0, &text_of_path(path))),
             // Without an owner the dialog does not disappear together with this window.
@@ -179,25 +187,36 @@ impl Actions {
     }
 
     fn start_program(&mut self, name: &str, path: &Path) {
-        let id = self.remember(name, false);
+        let id = self.remember(name, Kind::Usual);
         self.service.open_default(0, id, path);
+    }
+
+    /// The same one as in a main window.
+    fn open_terminal(&mut self, folder: &Path) {
+        let settings = self.store.snapshot();
+        let terminal = Terminal::from_setting(settings.string_value("DefaultTerminal"));
+        let id = self.remember(terminal.program(), Kind::Terminal);
+        self.dialogs.run(id, terminal.open_in(folder));
     }
 
     fn start_dialog(&mut self, name: &str, action: ShellAction) {
         let is_archive =
             matches!(&action, ShellAction::OpenWith(path) if local_zip_root(path, false).is_some());
-        if is_archive {
+        let kind = if is_archive {
             allow_explicit_explorer();
-        }
-        let id = self.remember(name, is_archive);
+            Kind::Archive
+        } else {
+            Kind::Usual
+        };
+        let id = self.remember(name, kind);
         self.dialogs.run(id, action);
     }
 
-    fn remember(&mut self, name: &str, may_open_explorer: bool) -> u64 {
+    fn remember(&mut self, name: &str, kind: Kind) -> u64 {
         self.last_id += 1;
         let running = Running {
             name: name.to_owned(),
-            may_open_explorer,
+            kind,
         };
         self.running.insert(self.last_id, running);
         self.last_id
@@ -212,7 +231,8 @@ impl Actions {
         })
     }
 
-    fn check_command(&self, command: &ReadyCommand, as_admin: bool) -> Started {
+    /// Finds the program first. Only then is it certain that it cannot misunderstand a text.
+    pub fn start_command_line(&self, command: &ReadyCommand, as_admin: bool) -> Started {
         let (command, program) = (command.clone(), command.line.program());
         let checked = program.clone();
         self.check_in_background(move || Checked::Command {
@@ -300,16 +320,21 @@ impl Actions {
 
     fn dialog_finished(&mut self, id: u64, result: Result<(), String>) -> Option<String> {
         let running = self.running.remove(&id);
-        match result {
-            Ok(()) => {
-                // The user may have taken longer to choose a program than the permission lasts.
-                if running.is_some_and(|running| running.may_open_explorer) {
-                    allow_explicit_explorer();
-                }
-                None
+        let kind = running.as_ref().map(|running| running.kind);
+        let Err(error) = result else {
+            // The user may have taken longer to choose a program than the permission lasts.
+            if kind == Some(Kind::Archive) {
+                allow_explicit_explorer();
             }
-            Err(error) => Some(strings().shell_action_failed(&error)),
-        }
+            return None;
+        };
+        Some(match running {
+            Some(Running {
+                name,
+                kind: Kind::Terminal,
+            }) => strings().terminal_failed(&name),
+            _ => strings().shell_action_failed(&error),
+        })
     }
 
     /// The icon service has tried to open a file.

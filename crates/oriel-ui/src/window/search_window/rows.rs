@@ -88,6 +88,12 @@ pub(super) struct CommandTarget {
 }
 
 impl FileTarget {
+    /// Where the file is. A folder stands for itself.
+    pub fn folder(&self) -> &Path {
+        let parent = self.path.parent().filter(|_| !self.is_dir);
+        parent.unwrap_or(&self.path)
+    }
+
     /// Only from the text: the path can be on a server that is gone.
     pub fn at(path: PathBuf, is_dir: bool) -> Self {
         let parent = path

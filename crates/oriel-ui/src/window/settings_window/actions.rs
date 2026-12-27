@@ -1,5 +1,8 @@
 use super::*;
-use oriel_core::{autostart, catalogue::Key as TextKey, settings::schema, web_search::WebSearch};
+use oriel_core::{
+    autostart, catalogue::Key as TextKey, custom_action::CustomAction,
+    custom_command::CustomCommand, settings::schema, web_search::WebSearch,
+};
 
 fn decorate_autostart(
     c: &mut Control,
@@ -180,6 +183,12 @@ impl State {
                 &self.commands,
                 &self.programs,
             );
+            command_rows::update(
+                &mut page.controls,
+                &self.settings,
+                &self.custom_actions,
+                &self.programs,
+            );
             page.text.clear();
         }
         self.edit_sync = true;
@@ -287,7 +296,8 @@ impl State {
         if page == Page::Search
             && (self.search_window_action(&id)
                 || self.pair_list_action::<WebSearch>(&id)
-                || self.command_action(&id))
+                || self.command_line_action::<CustomCommand>(&id)
+                || self.command_line_action::<CustomAction>(&id))
         {
             return true;
         }

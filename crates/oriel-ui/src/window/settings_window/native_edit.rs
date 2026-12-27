@@ -648,8 +648,12 @@ mod tests {
     }
 
     #[test]
-    fn pairs_have_two_ids_per_row_and_room_for_two_more_lists() {
-        for (list, first) in [("windowWeb", 400), ("windowCommands", 402)] {
+    fn pairs_have_two_ids_per_row_and_room_for_one_more_list() {
+        for (list, first) in [
+            ("windowWeb", 400),
+            ("windowCommands", 402),
+            ("windowActions", 404),
+        ] {
             for row in [0, 1, 13, 8192] {
                 for (column, side) in ["left", "right"].iter().enumerate() {
                     let id = format!("search.{list}.{row}.{side}");

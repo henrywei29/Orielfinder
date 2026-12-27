@@ -10,6 +10,7 @@ use oriel_core::{
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use windows::Win32::Foundation::{ERROR_BAD_ARGUMENTS, ERROR_FILE_NOT_FOUND, WIN32_ERROR};
 
@@ -35,7 +36,7 @@ pub(super) enum CommandStart {
 pub(super) struct Commands {
     commands: Vec<CustomCommand>,
     /// From the last time somebody has looked.
-    files: ProgramFiles,
+    files: Arc<ProgramFiles>,
 }
 
 impl Commands {
@@ -53,7 +54,7 @@ impl Commands {
         commands.map(|command| command.line().program()).collect()
     }
 
-    pub fn accept(&mut self, files: ProgramFiles) {
+    pub fn accept(&mut self, files: Arc<ProgramFiles>) {
         self.files = files;
     }
 
@@ -72,11 +73,20 @@ impl Commands {
             line,
             folder,
         };
-        let file = self.files.get(&command.line.program()).cloned().flatten();
-        let path = file.as_ref().map(|file| file.path.to_string_lossy());
+        let file = file_of(&command, &self.files);
+        let path = file.map(|file| file.path.to_string_lossy());
         command.arguments(path.as_deref())?;
+        let file = file.cloned();
         Some(Row::command(command, file))
     }
+}
+
+/// `None` if there is no such program, or if nobody has looked for it yet.
+pub(super) fn file_of<'a>(
+    command: &ReadyCommand,
+    programs: &'a ProgramFiles,
+) -> Option<&'a FileTarget> {
+    programs.get(&command.line.program())?.as_ref()
 }
 
 /// What `find` finds now counts, and not what the row shows: that can be an hour old, or

@@ -148,6 +148,8 @@ pub(super) struct Inbox {
 pub(super) struct Shared {
     pub inbox: Mutex<Inbox>,
     pub outbox: Mutex<Option<Results>>,
+    /// Of the user's commands and actions, from the last time somebody has looked.
+    pub program_files: Mutex<Arc<ProgramFiles>>,
     pub posted: AtomicBool,
     pub quit: AtomicBool,
 }
@@ -250,6 +252,11 @@ impl Engine {
         inbox.picks.push_back(PickRecord { query, address });
         drop(inbox);
         self.wake();
+    }
+
+    pub fn program_files(&self) -> Arc<ProgramFiles> {
+        let files = self.shared.program_files.lock();
+        files.unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn index_changed(&self) {

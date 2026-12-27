@@ -200,33 +200,57 @@ impl Terminal {
             _ => Self::Wt,
         }
     }
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::Wt => "wt.exe",
+            Self::PowerShell => "powershell.exe",
+            Self::Cmd => "cmd.exe",
+        }
+    }
     /// Program and arguments that open this terminal in `path`.
     pub fn command(self, path: &Path) -> (String, String) {
         let text = path.to_string_lossy();
-        match self {
+        let arguments = match self {
             Self::Wt => {
                 // Quotes stripped (spec); trailing backslashes doubled so `"D:\"` does not
-                // escape the closing quote under the C runtime's argv rules.
-                let clean = text.replace('"', "");
+                // escape the closing quote under the C runtime's argv rules. Even inside of
+                // quotes, ";" starts another command unless there is a backslash before it.
+                let clean = text.replace('"', "").replace(';', "\\;");
                 let trailing = clean.len() - clean.trim_end_matches('\\').len();
-                (
-                    "wt.exe".into(),
-                    format!("-d \"{clean}{}\"", "\\".repeat(trailing)),
-                )
+                format!("-d \"{clean}{}\"", "\\".repeat(trailing))
             }
-            Self::PowerShell => (
-                "powershell.exe".into(),
-                format!(
-                    "-NoExit -Command \"Set-Location -LiteralPath '{}'\"",
-                    text.replace('\'', "''")
-                ),
+            Self::PowerShell => format!(
+                "-NoExit -Command \"Set-Location -LiteralPath '{}'\"",
+                doubled_quotes(&text)
             ),
-            Self::Cmd => (
-                "cmd.exe".into(),
-                format!("/K cd /d \"{}\"", text.replace('"', "\"\"")),
-            ),
+            Self::Cmd => format!("/K cd /d \"{}\"", text.replace('"', "\"\"")),
+        };
+        (self.program().into(), arguments)
+    }
+    /// Starts this terminal in `folder`, as long as the folder is still there.
+    pub fn open_in(self, folder: &Path) -> Action {
+        let (file, params) = self.command(folder);
+        Action::Launch {
+            file,
+            params,
+            dir: Some(folder.to_path_buf()),
+            require_dir: true,
+            as_admin: false,
         }
     }
+}
+
+/// For a text in single quotes. PowerShell also takes the curly ones for its end, and what
+/// comes after that is code.
+fn doubled_quotes(text: &str) -> String {
+    let mut doubled = String::new();
+    for letter in text.chars() {
+        if matches!(letter, '\'' | '\u{2018}'..='\u{201B}') {
+            doubled.push(letter);
+        }
+        doubled.push(letter);
+    }
+    doubled
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -1047,5 +1071,50 @@ mod tests {
             Terminal::Wt.command(Path::new(r#"D:\x"y"#)).1,
             r#"-d "D:\xy""#
         );
+    }
+    #[test]
+    fn the_name_of_a_folder_never_becomes_a_command_in_a_terminal() {
+        assert_eq!(
+            Terminal::Wt.command(Path::new(r"D:\a;calc\;b")).1,
+            r#"-d "D:\a\;calc\\;b""#
+        );
+        for (folder, quoted) in [
+            (
+                "a\u{2019};calc;\u{2019}",
+                "a\u{2019}\u{2019};calc;\u{2019}\u{2019}",
+            ),
+            (
+                "a\u{2018}b\u{201A}c\u{201B}",
+                "a\u{2018}\u{2018}b\u{201A}\u{201A}c\u{201B}\u{201B}",
+            ),
+        ] {
+            let (_, arguments) = Terminal::PowerShell.command(Path::new(folder));
+            let expected = format!("-NoExit -Command \"Set-Location -LiteralPath '{quoted}'\"");
+            assert_eq!(arguments, expected);
+        }
+    }
+    #[test]
+    fn every_terminal_starts_in_the_folder() {
+        let folder = Path::new(r"D:\Work");
+        for (terminal, program) in [
+            (Terminal::Wt, "wt.exe"),
+            (Terminal::PowerShell, "powershell.exe"),
+            (Terminal::Cmd, "cmd.exe"),
+        ] {
+            let Action::Launch {
+                file,
+                params,
+                dir,
+                require_dir,
+                as_admin,
+            } = terminal.open_in(folder)
+            else {
+                panic!("nothing starts");
+            };
+            assert_eq!((file.as_str(), terminal.program()), (program, program));
+            assert_eq!(params, terminal.command(folder).1);
+            assert_eq!(dir.as_deref(), Some(folder));
+            assert!(require_dir && !as_admin);
+        }
     }
 }

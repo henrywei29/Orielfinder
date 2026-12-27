@@ -42,7 +42,7 @@ impl Reader {
         let is = |extension: &str| file.ends_with(extension);
         match file.strip_suffix(".exe").unwrap_or(file) {
             "cmd" => Self::CommandPrompt,
-            "wt" => Self::WindowsTerminal,
+            "wt" | "windowsterminal" => Self::WindowsTerminal,
             "bash" | "sh" | "wsl" => Self::LinuxShell,
             "powershell" | "pwsh" => Self::PowerShell,
             _ if is(".bat") || is(".cmd") => Self::CommandPrompt,

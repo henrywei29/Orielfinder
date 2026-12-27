@@ -5,6 +5,7 @@ mod pages;
 mod recovery;
 pub mod schema;
 use crate::{
+    custom_action::{actions_from_json, CustomAction},
     custom_command::{commands_from_json, usual_commands, CustomCommand},
     language::Lang,
     web_search::{searches_from_json, usual_searches, WebSearch},
@@ -45,6 +46,7 @@ pub const KEY_SEARCH_WINDOW_IGNORE_FULLSCREEN: &str = "SearchWindowIgnoreFullscr
 pub const KEY_SEARCH_WINDOW_WEB_ENABLED: &str = "SearchWindowWebEnabled";
 pub const KEY_SEARCH_WINDOW_WEB_JSON: &str = "SearchWindowWebJson";
 pub const KEY_SEARCH_WINDOW_COMMANDS_JSON: &str = "SearchWindowCommandsJson";
+pub const KEY_SEARCH_WINDOW_ACTIONS_JSON: &str = "SearchWindowActionsJson";
 
 impl Settings {
     pub fn zip_legacy_code_page(&self) -> u32 {
@@ -83,6 +85,12 @@ impl Settings {
         self.string_value(KEY_SEARCH_WINDOW_COMMANDS_JSON)
             .and_then(commands_from_json)
             .unwrap_or_else(usual_commands)
+    }
+    /// There are none until the user adds some.
+    pub fn custom_actions(&self) -> Vec<CustomAction> {
+        self.string_value(KEY_SEARCH_WINDOW_ACTIONS_JSON)
+            .and_then(actions_from_json)
+            .unwrap_or_default()
     }
     fn index_paths(&self, key: &str) -> Option<Vec<PathBuf>> {
         let parsed;
@@ -1749,6 +1757,26 @@ mod search_window_settings_tests {
             assert_eq!(spec.normalize(saved.into()), saved);
             settings.set_string(KEY_SEARCH_WINDOW_COMMANDS_JSON, saved);
             assert_eq!(settings.custom_commands().len(), expected);
+        }
+    }
+
+    #[test]
+    fn there_are_no_actions_until_the_user_adds_some() {
+        let mut settings = Settings::default();
+        assert!(settings.custom_actions().is_empty());
+        let spec = schema::find(KEY_SEARCH_WINDOW_ACTIONS_JSON).unwrap();
+        assert!(spec.backup);
+        for (saved, expected) in [
+            (
+                r#"[["Hex","hex.exe {path}"],["VS Code","code.exe {path}"]]"#,
+                2,
+            ),
+            ("[]", 0),
+            ("", 0),
+        ] {
+            assert_eq!(spec.normalize(saved.into()), saved);
+            settings.set_string(KEY_SEARCH_WINDOW_ACTIONS_JSON, saved);
+            assert_eq!(settings.custom_actions().len(), expected);
         }
     }
 

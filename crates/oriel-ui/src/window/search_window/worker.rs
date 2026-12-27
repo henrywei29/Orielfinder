@@ -17,8 +17,9 @@ use super::{
 };
 use crate::strings::Strings;
 use crate::window::{index::StatusLine, search::worker::now as current_local_time, split::profile};
-use oriel_core::settings::{
-    decode_search_picks, RecentItem, SettingsStore, SEARCH_WINDOW_PICKS_JSON,
+use oriel_core::{
+    custom_action::CustomAction,
+    settings::{decode_search_picks, RecentItem, SettingsStore, SEARCH_WINDOW_PICKS_JSON},
 };
 use oriel_fs::index::IndexSnapshot;
 use oriel_search::{LocalDateTime, Picks};
@@ -263,13 +264,13 @@ impl Worker {
         self.request_merged_recent();
         self.websites = None;
         self.commands.clear();
+        let settings = self.store.snapshot();
         if wanted == Wanted::Everything {
-            let settings = self.store.snapshot();
             self.load_system_lists();
             self.websites = Websites::from_settings(&settings, strings);
             self.commands.reload(&settings);
-            self.find_programs();
         }
+        self.find_programs(&settings.custom_actions());
 
         if let Some(active) = self.active_catalog.as_mut() {
             active.recompute_boosts(boost_trie);
@@ -517,8 +518,9 @@ impl Worker {
 
     /// Somebody can have installed a program since the last time. This takes long if one of
     /// them is on a server that is gone.
-    fn find_programs(&mut self) {
-        let programs = self.commands.programs();
+    fn find_programs(&mut self, actions: &[CustomAction]) {
+        let mut programs = self.commands.programs();
+        programs.extend(actions.iter().map(|action| action.line().program()));
         if self.is_finding_programs || programs.is_empty() {
             return;
         }
@@ -545,6 +547,9 @@ impl Worker {
 
     fn handle_program_files(&mut self, files: ProgramFiles) {
         self.is_finding_programs = false;
+        let files = Arc::new(files);
+        let known = self.shared.program_files.lock();
+        *known.unwrap_or_else(|e| e.into_inner()) = files.clone();
         self.commands.accept(files);
         self.reanswer_text_query();
     }

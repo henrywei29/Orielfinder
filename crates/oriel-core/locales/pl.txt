@@ -1112,6 +1112,8 @@ Settings_WebSearchFormat	Bez spacji. Adres URL musi zaczynać się od http:// lu
 Settings_Commands	Własne polecenia
 Settings_CommandLine	Wiersz polecenia
 Settings_CommandFormat	Bez spacji w słowie kluczowym. Zamknij wszystkie cudzysłowy. Używaj {0} i {1} tylko jako zwykłych argumentów programu.
+Settings_Actions	Własne akcje
+Settings_ActionFormat	Zamknij wszystkie cudzysłowy. Używaj {0} i {1} tylko jako zwykłych argumentów programu.
 SearchWindow_ShortcutTaken	„{0}” jest używany przez inną aplikację, więc nie otwiera okna wyszukiwania.
 SearchWindow_Actions	Akcje
 SearchWindow_ControlPanel	Panel sterowania

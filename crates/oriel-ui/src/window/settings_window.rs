@@ -364,7 +364,8 @@ pub(super) struct State {
     search_shortcut: Option<search_window_card::Recorder>,
     web_searches: pair_list::Editing<oriel_core::web_search::WebSearch>,
     commands: pair_list::Editing<oriel_core::custom_command::CustomCommand>,
-    /// Of the commands.
+    custom_actions: pair_list::Editing<oriel_core::custom_action::CustomAction>,
+    /// Of the commands and the actions.
     programs: command_rows::Programs,
     about: about_page::Model,
     opensource: opensource_page::View,
@@ -472,6 +473,7 @@ pub(super) fn run(
             search_shortcut: None,
             web_searches: Default::default(),
             commands: Default::default(),
+            custom_actions: Default::default(),
             programs: Default::default(),
             about: Default::default(),
             opensource: Default::default(),
@@ -939,6 +941,7 @@ impl State {
                     if p == Page::Search {
                         self.web_searches.keep_boxes(&mut page.controls, &mut old);
                         self.commands.keep_boxes(&mut page.controls, &mut old);
+                        self.custom_actions.keep_boxes(&mut page.controls, &mut old);
                     }
                 }
                 if i == Page::Recommended as usize {

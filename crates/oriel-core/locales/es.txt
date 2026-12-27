@@ -1112,6 +1112,8 @@ Settings_WebSearchFormat	Sin espacios. La URL debe empezar por http:// o https:/
 Settings_Commands	Comandos personalizados
 Settings_CommandLine	Línea de comandos
 Settings_CommandFormat	Sin espacios en la palabra clave. Cierre todas las comillas. Use {0} y {1} solo como argumentos normales del programa.
+Settings_Actions	Acciones personalizadas
+Settings_ActionFormat	Cierre todas las comillas. Use {0} y {1} solo como argumentos normales del programa.
 SearchWindow_ShortcutTaken	«{0}» está en uso por otra aplicación, por lo que no abre la ventana de búsqueda.
 SearchWindow_Actions	Acciones
 SearchWindow_ControlPanel	Panel de control

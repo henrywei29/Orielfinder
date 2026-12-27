@@ -1,6 +1,8 @@
 //! What the user does with the results: the keys, opening a result, and its menu.
 
 use super::{
+    actions::Started,
+    custom_actions::{actions_for, ActionForRow},
     footer::FooterAction,
     input::{key_command, Action, KeyCommand, Modifiers},
     native,
@@ -11,7 +13,10 @@ use super::{
 };
 use crate::{
     pane::{
-        context_menu::{runs_as_admin, search_result_menu, Cmd, FoundFileInfo, SearchResultInfo},
+        context_menu::{
+            append_custom_actions, runs_as_admin, search_result_menu, Cmd, FoundFileInfo,
+            SearchResultInfo,
+        },
         menus::{Origin, Popup},
     },
     window::{file_dialog_picker::FoundItem, hub, platform::strings, popup},
@@ -114,15 +119,31 @@ impl SearchWindow {
         let Some(row) = self.rows().get(index).cloned() else {
             return;
         };
-        if let (true, Some(results)) = (is_choice(command, &row), &self.results) {
-            self.engine.record_pick(&results.text, &row.address());
-        }
+        self.learn_from(command, &row);
         if *command == Cmd::Open && self.give_to_dialog(&row) {
             self.close(Closing::Dismissed);
             return;
         }
         native::let_others_come_to_front();
-        match self.actions.run(command, &row) {
+        let started = self.actions.run(command, &row);
+        self.close_after(command, started);
+    }
+
+    fn run_custom_action(&mut self, command: &Cmd, action: &ActionForRow, row: &Row) {
+        self.learn_from(command, row);
+        native::let_others_come_to_front();
+        let started = self.actions.start_command_line(&action.command, false);
+        self.close_after(command, started);
+    }
+
+    fn learn_from(&self, command: &Cmd, row: &Row) {
+        if let (true, Some(results)) = (is_choice(command, row), &self.results) {
+            self.engine.record_pick(&results.text, &row.address());
+        }
+    }
+
+    fn close_after(&mut self, command: &Cmd, started: Started) {
+        match started {
             Ok(()) => self.close(closing_after(command)),
             Err(text) => self.show_failure(text),
         }
@@ -151,8 +172,11 @@ impl SearchWindow {
             return;
         };
         self.select_and_paint(index);
+        let actions = actions_for(&row, &self.store.snapshot(), &self.engine.program_files());
+        let mut nodes = search_result_menu(strings(), menu_info(&row));
+        append_custom_actions(&mut nodes, actions.iter().map(ActionForRow::menu_item));
         let menu = Popup {
-            nodes: search_result_menu(strings(), menu_info(&row)),
+            nodes,
             point,
             // `run_command` knows the row, so nobody asks this.
             origin: Origin::Folder {
@@ -168,8 +192,12 @@ impl SearchWindow {
             icons: Vec::new(),
         };
         let (command, _) = popup::track(self.hwnd, &menu, Instant::now());
-        if let Some(command) = command {
-            self.run_command(&command, index);
+        match command {
+            Some(command @ Cmd::CustomAction(number)) => {
+                self.run_custom_action(&command, &actions[number], &row);
+            }
+            Some(command) => self.run_command(&command, index),
+            None => {}
         }
     }
 
@@ -194,7 +222,11 @@ fn is_choice(command: &Cmd, row: &Row) -> bool {
     let is_for_keyword = matches!(row.target, Target::Website(_) | Target::Command(_));
     let is_opened = matches!(
         command,
-        Cmd::Open | Cmd::RunAsAdmin | Cmd::OpenContainingFolder
+        Cmd::Open
+            | Cmd::RunAsAdmin
+            | Cmd::OpenContainingFolder
+            | Cmd::OpenTerminal
+            | Cmd::CustomAction(_)
     );
     is_opened && !is_for_keyword
 }
@@ -330,7 +362,13 @@ mod tests {
     #[test]
     fn the_search_learns_from_what_is_opened_but_not_from_keywords() {
         let file = Row::at(r"D:\setup.exe", 0);
-        for command in [Cmd::Open, Cmd::RunAsAdmin, Cmd::OpenContainingFolder] {
+        for command in [
+            Cmd::Open,
+            Cmd::RunAsAdmin,
+            Cmd::OpenContainingFolder,
+            Cmd::OpenTerminal,
+            Cmd::CustomAction(0),
+        ] {
             assert!(is_choice(&command, &file), "{command:?}");
             assert!(!is_choice(&command, &self::command()), "{command:?}");
             assert!(!is_choice(&command, &website()), "{command:?}");
@@ -358,7 +396,12 @@ mod tests {
         for command in [Cmd::Copy, Cmd::CopyPath, Cmd::CopyCommandLine] {
             assert_eq!(closing_after(&command), Closing::Dismissed);
         }
-        for command in [Cmd::Open, Cmd::OpenContainingFolder, Cmd::Properties] {
+        for command in [
+            Cmd::Open,
+            Cmd::OpenContainingFolder,
+            Cmd::Properties,
+            Cmd::CustomAction(0),
+        ] {
             assert_eq!(closing_after(&command), Closing::ResultOpened);
         }
     }

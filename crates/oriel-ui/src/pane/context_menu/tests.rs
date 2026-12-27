@@ -736,7 +736,7 @@ fn search_result_commands(dir: bool, ext: &str, in_folder: bool, local: bool) ->
 
 #[test]
 fn a_search_result_can_be_opened_and_copied_but_not_changed() {
-    let after_opening = ["", "Copy", "CopyPath", "", "Properties"];
+    let after_opening = ["OpenTerminal", "", "Copy", "CopyPath", "", "Properties"];
     assert_eq!(
         search_result_commands(false, "txt", true, true),
         [
@@ -765,8 +765,54 @@ fn a_search_result_can_be_opened_and_copied_but_not_changed() {
 fn a_drive_is_in_no_folder_that_could_be_opened() {
     assert_eq!(
         search_result_commands(true, "", false, true),
-        ["Open", "", "Copy", "CopyPath", "", "Properties"]
+        [
+            "Open",
+            "OpenTerminal",
+            "",
+            "Copy",
+            "CopyPath",
+            "",
+            "Properties"
+        ]
     );
+}
+
+#[test]
+fn the_actions_of_the_user_are_at_the_end_and_have_no_access_keys() {
+    let names: Vec<String> = (0..30).map(|number| format!("Tool & {number}")).collect();
+    for count in [0, 1, 30] {
+        let mut nodes = search_result_menu(&ZH, SearchResultInfo::Program(Some("exe")));
+        let without = nodes.clone();
+        let actions = names[..count].iter().map(|name| CustomActionItem {
+            name,
+            enabled: name != "Tool & 7",
+        });
+        append_custom_actions(&mut nodes, actions);
+        let (before, own) = nodes.split_at(without.len());
+        assert_eq!(before, without);
+        let Some((line, own)) = own.split_first() else {
+            assert_eq!(count, 0, "no line without actions");
+            continue;
+        };
+        assert_eq!((line, own.len()), (&Node::Separator, count));
+        for (place, node) in own.iter().enumerate() {
+            let Node::Item {
+                cmd,
+                label,
+                enabled,
+                ..
+            } = node
+            else {
+                panic!("unexpected {node:?}");
+            };
+            assert_eq!(*cmd, Cmd::CustomAction(place));
+            assert_eq!(*label, names[place]);
+            assert_eq!(*enabled, place != 7);
+        }
+        let keys = menu_keys(&nodes);
+        assert_eq!(keys[..without.len()], menu_keys(&without));
+        assert!(keys[without.len()..].iter().all(Option::is_none));
+    }
 }
 
 #[test]
@@ -824,7 +870,7 @@ fn every_command_of_a_search_result_has_its_own_access_key() {
     let program = SearchResultInfo::Program(Some("exe"));
     for labels in [&EN, &ZH] {
         for (info, commands) in [
-            (file, 7),
+            (file, 8),
             (program, 4),
             (SearchResultInfo::Website, 2),
             (SearchResultInfo::Command, 3),

@@ -118,6 +118,8 @@ fn quotes_of_the_user_stay_where_they_are() {
         (r#"explorer.exe /select,"{folder}""#, r#"/select,"C:\a b""#),
         (r#"x.exe  /a:"b c"   d\"e "f""#, r#"/a:"b c"   d\"e "f""#),
         (r#"x.exe /a:"b"%SystemRoot%"#, r#"/a:"b"C:\Windows"#),
+        (r#"x.exe "say ""hi""" a"#, r#""say ""hi""" a"#),
+        (r#"x.exe "" "{folder}""#, r#""" "C:\a b""#),
     ] {
         let line = ready(line, "", folder);
         assert_eq!(line.arguments_with(None, variable).unwrap(), expected);
@@ -195,6 +197,9 @@ fn lines_that_make_no_sense_are_refused() {
         r#"x.exe {query}"a""#,
         r#"x.exe "a""{query}""#,
         r#"x.exe "notepad \"{query}\"""#,
+        r#"x.exe """" {query}"#,
+        r#"x.exe "say ""hi""" {query}"#,
+        r#"x.exe {folder} "a""b" c"#,
     ] {
         assert_eq!(CommandLine::parse(line, &PLACES), None, "{line:?}");
     }
@@ -268,8 +273,11 @@ fn the_name_of_a_folder_is_not_trusted_either() {
 
 #[test]
 fn other_shells_have_their_own_dangerous_letters() {
-    assert_eq!(given("wt.exe -d {query}", None, "a;b"), None);
-    assert!(given("wt.exe -d {query}", None, "a&b").is_some());
+    for terminal in ["wt.exe", r"C:\Terminal\WindowsTerminal.exe"] {
+        let line = format!("{terminal} -d {{query}}");
+        assert_eq!(given(&line, None, "a;b"), None, "{line}");
+        assert!(given(&line, None, "a&b").is_some(), "{line}");
+    }
     for letter in "\"'`$;&|<>()\n".chars() {
         let text = format!("a{letter}b");
         assert_eq!(given("wsl.exe ls {query}", None, &text), None, "{text:?}");

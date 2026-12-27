@@ -27,6 +27,9 @@ struct Argument {
     /// Exactly what the user has written, with the quotes.
     written: String,
     pieces: Vec<Piece>,
+    /// Two quotes inside of quotes, as in `"a ""b"" c"`. The next argument is somewhere else
+    /// for programs that use the C runtime than for those that ask Windows.
+    has_doubled_quotes: bool,
 }
 
 /// The part of an argument from one quote to the next.
@@ -60,8 +63,11 @@ impl CommandLine {
             arguments: split_arguments(rest)?,
         };
         let is_in_program = places.iter().any(|place| program.contains(place));
+        let has_place = places.iter().any(|place| parsed.has(place));
+        let has_doubled_quotes = parsed.arguments.iter().any(|a| a.has_doubled_quotes);
         let is_kept_together = |argument: &Argument| argument.keeps_texts_together(places);
         let is_safe = !is_in_program
+            && !(has_place && has_doubled_quotes)
             && parsed.arguments.iter().all(is_kept_together)
             && readers::take_texts(&parsed.parts(program, |_| None), &no_texts(places));
         is_safe.then_some(parsed)
@@ -140,6 +146,7 @@ impl Argument {
         let mut pieces = Vec::new();
         let mut piece = Piece::default();
         let mut backslashes = 0;
+        let mut has_doubled_quotes = false;
         while let Some(letter) = letters.next_if(|&next| piece.is_quoted || !is_space(next)) {
             written.push(letter);
             match letter {
@@ -155,6 +162,7 @@ impl Argument {
                     } else if piece.is_quoted && letters.next_if_eq(&'"').is_some() {
                         written.push('"');
                         piece.text.push('"');
+                        has_doubled_quotes = true;
                     } else {
                         let is_quoted = !piece.is_quoted;
                         let text = String::new();
@@ -176,6 +184,7 @@ impl Argument {
             space_before,
             written,
             pieces,
+            has_doubled_quotes,
         })
     }
 

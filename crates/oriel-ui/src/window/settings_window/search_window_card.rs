@@ -12,7 +12,7 @@ use crate::{
         trigger,
     },
 };
-use oriel_core::custom_command::CustomCommand;
+use oriel_core::{custom_action::CustomAction, custom_command::CustomCommand};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_ESCAPE};
 
 const SWITCH: &str = "search.windowEnabled";
@@ -67,6 +67,7 @@ pub(super) fn card(controls: &[Control]) -> Option<Card> {
         .row(CardRow::new(vec![index(FULL_SCREEN)?]));
     card.rows.extend(web_search_rows::rows(controls));
     card.rows.extend(pair_list::rows::<CustomCommand>(controls));
+    card.rows.extend(pair_list::rows::<CustomAction>(controls));
     Some(card)
 }
 

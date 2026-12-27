@@ -61,6 +61,8 @@ impl Labels for Strings {
             Cmd::InvertSelection => self.t(Key::InvertSelection),
             Cmd::Refresh => self.t(Key::Refresh),
             Cmd::Undo => self.t(Key::Ui_menu_cmd_11),
+            // The user has given it a name.
+            Cmd::CustomAction(_) => "",
             Cmd::Capacity => "",
             Cmd::Eject => self.t(Key::Eject),
             Cmd::Disconnect => self.t(Key::DisconnectDrive),

@@ -1130,18 +1130,12 @@ impl Pane<'_> {
         if oriel_core::location::VirtualLocation::from_path(folder).is_some() {
             return;
         }
-        let kind = Terminal::from_setting(ctx.settings.string_value("DefaultTerminal"));
-        let (file, params) = kind.command(folder);
-        record(ctx.diag, "open_terminal", &[("program", &file)]);
+        let terminal = Terminal::from_setting(ctx.settings.string_value("DefaultTerminal"));
+        let program = terminal.program();
+        record(ctx.diag, "open_terminal", &[("program", program)]);
         self.run_shell(
-            Action::Launch {
-                file: file.clone(),
-                params,
-                dir: Some(folder.to_path_buf()),
-                require_dir: true,
-                as_admin: false,
-            },
-            ActionKind::Terminal(file),
+            terminal.open_in(folder),
+            ActionKind::Terminal(program.into()),
         );
     }
     /// Ctrl+` / Ctrl+': terminal in the focused folder / Miller column (09 table).

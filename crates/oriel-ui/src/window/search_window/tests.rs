@@ -12,9 +12,9 @@ use super::{
 use crate::window::{index::StatusLine, search::worker::boost_for};
 use oriel_core::{
     settings::{
-        decode_search_picks, RecentItem, Settings, SettingsStore, KEY_SEARCH_WINDOW_COMMANDS_JSON,
-        KEY_SEARCH_WINDOW_WEB_ENABLED, KEY_SEARCH_WINDOW_WEB_JSON, SEARCH_PICKS_JSON,
-        SEARCH_WINDOW_PICKS_JSON,
+        decode_search_picks, RecentItem, Settings, SettingsStore, KEY_SEARCH_WINDOW_ACTIONS_JSON,
+        KEY_SEARCH_WINDOW_COMMANDS_JSON, KEY_SEARCH_WINDOW_WEB_ENABLED, KEY_SEARCH_WINDOW_WEB_JSON,
+        SEARCH_PICKS_JSON, SEARCH_WINDOW_PICKS_JSON,
     },
     test_root::TestDir,
 };

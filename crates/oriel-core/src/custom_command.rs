@@ -1,6 +1,6 @@
 //! Commands of the user: a keyword in the search window runs a command line.
 
-use crate::command_line::CommandLine;
+use crate::{command_line::CommandLine, pairs};
 
 /// Stands for what the user has typed after the keyword.
 pub const WORDS: &str = "{query}";
@@ -79,21 +79,13 @@ pub fn usual_commands() -> Vec<CustomCommand> {
 
 /// Commands that make no sense are left out. `None` if it is no list at all.
 pub fn commands_from_json(json: &str) -> Option<Vec<CustomCommand>> {
-    let pairs = pairs_from_json(json)?;
-    let command = |[keyword, line]: &[String; 2]| CustomCommand::from_fields(keyword, line).ok();
-    Some(pairs.iter().filter_map(command).collect())
+    pairs::from_json(json, |[keyword, line]| {
+        CustomCommand::from_fields(keyword, line).ok()
+    })
 }
 
 pub fn commands_to_json(commands: &[CustomCommand]) -> String {
-    let pairs: Vec<_> = commands.iter().map(CustomCommand::fields).collect();
-    serde_json::json!(pairs).to_string()
-}
-
-/// `[["left","right"], …]`. What is no pair of texts is left out.
-fn pairs_from_json(json: &str) -> Option<Vec<[String; 2]>> {
-    let entries: Vec<serde_json::Value> = serde_json::from_str(json).ok()?;
-    let pair = |entry| serde_json::from_value(entry).ok();
-    Some(entries.into_iter().filter_map(pair).collect())
+    pairs::to_json(commands.iter().map(CustomCommand::fields))
 }
 
 #[cfg(test)]

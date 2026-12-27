@@ -131,13 +131,52 @@ fn the_program_of_a_command_is_found_while_its_row_is_there() {
     h.engine.opened(Instant::now()).unwrap();
     let before = everything_for(&mut h, "tool");
     let path = PathBuf::from(r"D:\Tools\tool.exe");
-    h.step_after(|| found.send(Some(path.clone())).unwrap());
+    found.send(Some(path.clone())).unwrap();
+    wait_for_programs(&mut h);
     let after = h.engine.take().unwrap();
     assert_eq!(after.generation, before.generation);
     assert_eq!(first_row(&after), first_row(&before));
     let file = command_in(&after).unwrap().file.as_ref().unwrap();
     assert_eq!((&file.path, file.is_dir), (&path, false));
     assert_eq!(searches.load(Ordering::Relaxed), 1);
+}
+
+/// The menu has to know which program an action starts.
+#[test]
+fn the_programs_of_the_actions_are_found_too() {
+    let dir = TestDir::new("imp019-action-programs", "search-window");
+    let store = store_with(dir.path(), r#"[["one","one.exe"]]"#);
+    let actions = r#"[["Two","two {path}"],["Gone","gone.exe"]]"#;
+    store
+        .set(KEY_SEARCH_WINDOW_ACTIONS_JSON, actions.into())
+        .unwrap();
+    let programs = FakePrograms::default();
+    programs
+        .lock()
+        .unwrap()
+        .extend([("one.exe", r"D:\one.exe"), ("two", r"D:\two.cmd")]);
+    // A file dialog takes no commands, but the menu is the same.
+    for (wanted, command) in [
+        (Wanted::Everything, Some(r"D:\one.exe")),
+        (Wanted::Files, None),
+    ] {
+        let config = EngineConfig {
+            program_finder: finds(&programs),
+            ..config_with(&[])
+        };
+        let mut h = Harness::new(store.clone(), config);
+        assert!(h.engine.program_files().is_empty());
+        h.engine.opened_for(wanted, Instant::now()).unwrap();
+        wait_for_programs(&mut h);
+        let files = h.engine.program_files();
+        let found = |name: &str| {
+            let file = files.get(name)?.as_ref()?;
+            file.path.to_str()
+        };
+        assert_eq!(found("one.exe"), command);
+        assert_eq!(found("two"), Some(r"D:\two.cmd"));
+        assert_eq!(files.get("gone.exe"), Some(&None));
+    }
 }
 
 #[test]

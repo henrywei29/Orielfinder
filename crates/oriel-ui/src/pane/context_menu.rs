@@ -40,6 +40,8 @@ pub enum Cmd {
     /// "显示更多选项": the native Shell menu at the same anchor.
     ShellMenu,
     OpenTerminal,
+    /// One of the user's own, by its place in the menu.
+    CustomAction(usize),
     NewFolder,
     /// ShellNew entry by index into the cached scan.
     NewFile(usize),
@@ -302,6 +304,31 @@ pub fn search_result_menu(labels: &dyn Labels, info: SearchResultInfo<'_>) -> Ve
         ],
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CustomActionItem<'a> {
+    pub name: &'a str,
+    pub enabled: bool,
+}
+/// They come last, so everything else stays where it is however many the user has.
+pub fn append_custom_actions<'a>(
+    nodes: &mut Vec<Node>,
+    actions: impl Iterator<Item = CustomActionItem<'a>>,
+) {
+    nodes.push(Node::Separator);
+    nodes.extend(actions.enumerate().map(|(place, action)| Node::Item {
+        cmd: Cmd::CustomAction(place),
+        label: action.name.to_owned(),
+        key: None,
+        shortcut: None,
+        glyph: None,
+        icon: None,
+        enabled: action.enabled,
+        check: Check::None,
+    }));
+    if nodes.last() == Some(&Node::Separator) {
+        nodes.pop();
+    }
+}
 fn open_item(labels: &dyn Labels) -> Node {
     item(labels, Cmd::Open, Some('O'), Some(glyph::OPEN))
 }
@@ -330,6 +357,9 @@ fn found_file_menu(labels: &dyn Labels, info: FoundFileInfo<'_>) -> Vec<Node> {
     }
     if info.local && info.in_folder {
         nodes.push(item(labels, Cmd::OpenContainingFolder, None, Some(0xED53)));
+    }
+    if info.local {
+        nodes.push(item(labels, Cmd::OpenTerminal, Some('E'), Some(TERMINAL)));
     }
     nodes.push(Node::Separator);
     if info.local {

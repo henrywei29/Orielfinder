@@ -11,6 +11,7 @@ mod catalog;
 mod choosing;
 mod commands;
 mod control;
+mod custom_actions;
 pub(super) mod double_ctrl;
 mod engine;
 mod footer;
