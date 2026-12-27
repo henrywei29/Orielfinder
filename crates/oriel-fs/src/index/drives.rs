@@ -2,20 +2,22 @@
 
 use super::{journal, key};
 use std::{
-    os::windows::ffi::OsStrExt,
+    ffi::OsString,
+    os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
 };
 use windows::{
     core::PCWSTR,
     Win32::{
         Storage::FileSystem::{
-            BusType1394, BusTypeMmc, BusTypeSd, BusTypeUsb, GetDriveTypeW, GetLogicalDrives,
-            GetVolumeInformationW, STORAGE_BUS_TYPE,
+            BusType1394, BusTypeUsb, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+            STORAGE_BUS_TYPE,
         },
         System::{
             Diagnostics::Debug::{
                 GetThreadErrorMode, SetThreadErrorMode, SEM_FAILCRITICALERRORS, THREAD_ERROR_MODE,
             },
+            SystemInformation::GetSystemWindowsDirectoryW,
             WindowsProgramming::{DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOVABLE},
         },
     },
@@ -29,13 +31,21 @@ pub enum Drive {
 }
 
 fn is_external_drive(kind: u32, bus: Option<STORAGE_BUS_TYPE>) -> bool {
+    // Fixed SD and MMC devices can be soldered to the motherboard.
     kind == DRIVE_REMOVABLE
-        || (kind == DRIVE_FIXED
-            && bus
-                .is_some_and(|bus| [BusType1394, BusTypeUsb, BusTypeSd, BusTypeMmc].contains(&bus)))
+        || (kind == DRIVE_FIXED && bus.is_some_and(|bus| [BusType1394, BusTypeUsb].contains(&bus)))
 }
 
-fn classify(root: PathBuf, kind: u32, bus: Option<STORAGE_BUS_TYPE>) -> Option<Drive> {
+fn classify(
+    root: PathBuf,
+    windows: &Path,
+    kind: u32,
+    bus: Option<STORAGE_BUS_TYPE>,
+) -> Option<Drive> {
+    // Windows can boot from USB. Its files must stay in the watched index.
+    if on_drive(windows, &root) {
+        return Some(Drive::Internal(root));
+    }
     if is_external_drive(kind, bus) {
         return Some(Drive::External(root));
     }
@@ -46,7 +56,7 @@ fn classify(root: PathBuf, kind: u32, bus: Option<STORAGE_BUS_TYPE>) -> Option<D
     }
 }
 
-fn drive_type_and_bus(root: PathBuf) -> Option<Drive> {
+fn drive_type_and_bus(root: PathBuf) -> Option<(PathBuf, u32, Option<STORAGE_BUS_TYPE>)> {
     // The questions below would go to the server, which may be gone.
     if oriel_core::settings::is_network_folder(&root) {
         return None;
@@ -59,7 +69,30 @@ fn drive_type_and_bus(root: PathBuf) -> Option<Drive> {
     } else {
         None
     };
-    classify(root, kind, bus)
+    Some((root, kind, bus))
+}
+
+fn windows_directory() -> Option<PathBuf> {
+    let mut buffer = [0u16; 260];
+    // SAFETY: the writable slice supplies the buffer and its capacity in UTF-16 code units.
+    let length = unsafe { GetSystemWindowsDirectoryW(Some(&mut buffer)) } as usize;
+    if length == 0 || length >= buffer.len() {
+        return None;
+    }
+    Some(OsString::from_wide(&buffer[..length]).into())
+}
+
+/// An unknown Windows drive makes the entire result unsafe to apply, even for an empty list.
+pub fn classify_drives(
+    windows_directory: Option<&Path>,
+    drives: impl IntoIterator<Item = (PathBuf, u32, Option<STORAGE_BUS_TYPE>)>,
+) -> Option<Vec<Drive>> {
+    let windows = windows_directory.filter(|path| crate::is_local_drive_path(path))?;
+    let drives = drives
+        .into_iter()
+        .filter_map(|(root, kind, bus)| classify(root, windows, kind, bus))
+        .collect();
+    Some(drives)
 }
 
 /// None means enumeration failed. A successful enumeration can still yield no selected drives.
@@ -68,7 +101,10 @@ pub fn connected(selected: Option<&[PathBuf]>) -> Option<Vec<Drive>> {
     // SAFETY: this query takes no pointers.
     let mask = unsafe { GetLogicalDrives() };
     let roots = logical_roots(mask, selected)?;
-    Some(roots.into_iter().filter_map(drive_type_and_bus).collect())
+    classify_drives(
+        windows_directory().as_deref(),
+        roots.into_iter().filter_map(drive_type_and_bus),
+    )
 }
 
 fn logical_roots(mask: u32, selected: Option<&[PathBuf]>) -> Option<Vec<PathBuf>> {
@@ -196,6 +232,7 @@ impl Drop for Quiet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::Storage::FileSystem::{BusTypeMmc, BusTypeSd};
 
     fn disks() -> [Drive; 2] {
         [
@@ -248,9 +285,10 @@ mod tests {
     #[test]
     fn external_buses_and_removable_media() {
         assert!(is_external_drive(DRIVE_REMOVABLE, None));
-        for bus in [4, 7, 12, 13] {
-            assert!(is_external_drive(DRIVE_FIXED, Some(STORAGE_BUS_TYPE(bus))));
-            assert!(!is_external_drive(DRIVE_CDROM, Some(STORAGE_BUS_TYPE(bus))));
+        assert!(is_external_drive(DRIVE_REMOVABLE, Some(BusTypeSd)));
+        for bus in [BusType1394, BusTypeUsb] {
+            assert!(is_external_drive(DRIVE_FIXED, Some(bus)));
+            assert!(!is_external_drive(DRIVE_CDROM, Some(bus)));
         }
         for bus in [None, Some(11), Some(14), Some(15), Some(17)] {
             assert!(!is_external_drive(DRIVE_FIXED, bus.map(STORAGE_BUS_TYPE)));
@@ -258,11 +296,77 @@ mod tests {
     }
 
     #[test]
+    fn fixed_sd_and_mmc_stay_internal() {
+        for bus in [BusTypeSd, BusTypeMmc] {
+            let root = PathBuf::from(r"E:\");
+            assert_eq!(
+                classify_drives(
+                    Some(Path::new(r"C:\Windows")),
+                    [(root.clone(), DRIVE_FIXED, Some(bus))]
+                ),
+                Some(vec![Drive::Internal(root)]),
+                "{bus:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn windows_drive_is_internal_regardless_of_type_or_bus() {
+        let root = PathBuf::from(r"W:\");
+        for (kind, bus) in [
+            (DRIVE_FIXED, Some(BusTypeUsb)),
+            (DRIVE_REMOVABLE, Some(BusTypeSd)),
+            (DRIVE_REMOVABLE, None),
+            (0, None),
+        ] {
+            let drives = classify_drives(
+                Some(Path::new(r"w:\Windows")),
+                [
+                    (root.clone(), kind, bus),
+                    (r"C:\".into(), DRIVE_FIXED, Some(BusTypeUsb)),
+                ],
+            )
+            .unwrap();
+            assert_eq!(
+                drives,
+                [
+                    Drive::Internal(root.clone()),
+                    Drive::External(r"C:\".into())
+                ]
+            );
+            let plan = scope(&drives, None, &[], false);
+            assert_eq!(plan.main, std::slice::from_ref(&root));
+            assert!(plan.external.is_empty());
+        }
+    }
+
+    #[test]
+    fn unknown_windows_directory_is_a_failed_enumeration() {
+        assert_eq!(classify_drives(None, []), None);
+        for directory in [
+            None,
+            Some(Path::new("")),
+            Some(Path::new(r"W:Windows")),
+            Some(Path::new(r"\\server\share")),
+        ] {
+            assert_eq!(
+                classify_drives(directory, [(r"C:\".into(), DRIVE_FIXED, None)]),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn system_windows_directory_provides_a_local_drive() {
+        assert!(windows_directory().is_some_and(|path| crate::is_local_drive_path(&path)));
+    }
+
+    #[test]
     fn optical_and_ram_disks_only_contribute_selected_folders() {
         for kind in [5, 6] {
             let root = PathBuf::from(r"R:\");
             let folder = root.join("chosen");
-            let drives = [classify(root, kind, None).unwrap()];
+            let drives = [classify(root, Path::new(r"C:\Windows"), kind, None).unwrap()];
             for enabled in [false, true] {
                 assert_eq!(scope(&drives, None, &[], enabled), Scope::default());
                 let paths = std::slice::from_ref(&folder);
@@ -304,9 +408,10 @@ mod tests {
             let drive = plan.external.into_iter().next().unwrap();
             assert_eq!(drive.identify(|_| serial), None);
         }
-        assert_eq!(classify("X".into(), 1, None), None);
+        let windows = Path::new(r"C:\Windows");
+        assert_eq!(classify("X".into(), windows, 1, None), None);
         assert_eq!(
-            classify("X".into(), DRIVE_FIXED, None),
+            classify("X".into(), windows, DRIVE_FIXED, None),
             Some(Drive::Internal("X".into()))
         );
     }

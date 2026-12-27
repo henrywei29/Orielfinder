@@ -124,6 +124,9 @@ pub(in crate::window) fn search_opened() {
     let _ = DRIVES.send.send(Request::Search);
 }
 
+/// Even without device or search events, renew connected caches and expire stale ones daily.
+const CACHE_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+
 fn run(
     indexes: &Indexes,
     latest: &Mutex<Option<Arc<Options>>>,
@@ -134,7 +137,7 @@ fn run(
     let mut worker = Worker::default();
     let mut configured = None;
     loop {
-        let request = match receive.recv_timeout(Duration::from_secs(86400)) {
+        let request = match receive.recv_timeout(CACHE_MAINTENANCE_INTERVAL) {
             Ok(request) => request,
             Err(mpsc::RecvTimeoutError::Timeout) => Request::Device,
             Err(mpsc::RecvTimeoutError::Disconnected) => return,

@@ -3,6 +3,10 @@ use crate::window::index::{Change, IndexId, Notice};
 use oriel_core::test_root::TestDir;
 use oriel_fs::index::IndexEvent;
 use std::fs;
+use windows::Win32::{
+    Storage::FileSystem::BusTypeUsb,
+    System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE},
+};
 
 struct Fixture {
     dir: TestDir,
@@ -24,6 +28,15 @@ fn wait_for(what: &str, done: impl Fn() -> bool) {
 
 impl Fixture {
     fn new(name: &str) -> Self {
+        let mut fixture = Self::prepare(name);
+        fixture.update();
+        wait_for("initial saves", || {
+            fixture.file(1).exists() && fixture.options.main.file.exists()
+        });
+        fixture
+    }
+
+    fn prepare(name: &str) -> Self {
         let dir = TestDir::new("imp019-indexes", name);
         let root = dir.path();
         let local = root.join("local");
@@ -42,13 +55,13 @@ impl Fixture {
             enabled: true,
             include_external: true,
             protect: |_| None,
-            directory: root.join("cache"),
+            directory: root.join("name-indexes"),
             main: IndexConfig {
                 file: root.join("main.bin"),
                 ..Default::default()
             },
         };
-        let mut fixture = Self {
+        Self {
             dir,
             scans,
             indexes,
@@ -56,12 +69,7 @@ impl Fixture {
             options: Arc::new(options),
             drives: vec![Drive::Internal(local), Drive::External(usb)],
             serial: 1,
-        };
-        fixture.update();
-        wait_for("initial saves", || {
-            fixture.file(1).exists() && fixture.options.main.file.exists()
-        });
-        fixture
+        }
     }
 
     fn update(&mut self) {
@@ -227,13 +235,50 @@ fn locked_removed_and_replaced_drives_leave_the_main_service_running() {
 }
 
 #[test]
+fn windows_on_usb_stays_searchable_in_main_with_automatic_indexing_off() {
+    for (name, kind, bus) in [
+        ("windows-fixed", DRIVE_FIXED, Some(BusTypeUsb)),
+        ("windows-removable", DRIVE_REMOVABLE, None),
+    ] {
+        let mut fixture = Fixture::prepare(name);
+        let root = fixture.dir.path().join("usb");
+        fixture.drives =
+            drives::classify_drives(Some(&root.join("Windows")), [(root.clone(), kind, bus)])
+                .unwrap();
+        assert_eq!(fixture.drives, [Drive::Internal(root.clone())]);
+        fs::create_dir(&fixture.options.directory).unwrap();
+        fixture.switch(false);
+        wait_for("main index saved", || fixture.options.main.file.exists());
+        let saved = fs::read(&fixture.options.main.file).unwrap();
+        let main = fixture.indexes.snapshot_of(IndexId::MAIN).unwrap();
+        fixture.switch(true);
+        assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
+        assert_eq!(fs::read_dir(&fixture.options.directory).unwrap().count(), 0);
+
+        fixture.switch(false);
+        let current = fixture.indexes.snapshot_of(IndexId::MAIN).unwrap();
+        assert!(Arc::ptr_eq(&main, &current));
+        assert!(current
+            .query_subtree(&root, true, 10)
+            .iter()
+            .any(|row| row.name.as_str() == "photo.jpg"));
+        assert_eq!(fs::read(&fixture.options.main.file).unwrap(), saved);
+        assert_eq!(fs::read_dir(&fixture.options.directory).unwrap().count(), 0);
+    }
+}
+
+#[test]
 fn failed_enumeration_preserves_both_services_until_a_successful_retry() {
     let mut fixture = Fixture::new("enumeration-failed");
     let main = fixture.indexes.snapshot_of(IndexId::MAIN).unwrap();
     let usb = fixture.indexes.ids()[1];
     let other = fixture.indexes.snapshot_of(usb).unwrap();
     fixture.worker.main = None;
-    fixture.discover(None);
+    let unknown = drives::classify_drives(
+        None,
+        [(fixture.dir.path().join("usb"), DRIVE_REMOVABLE, None)],
+    );
+    fixture.discover(unknown);
     assert!(fixture.worker.main.is_none());
     assert!(Arc::ptr_eq(
         &main,
@@ -243,6 +288,7 @@ fn failed_enumeration_preserves_both_services_until_a_successful_retry() {
         &other,
         &fixture.indexes.snapshot_of(usb).unwrap()
     ));
+    assert!(fixture.options.main.file.exists() && fixture.file(1).exists());
     fixture.discover(Some(Vec::new()));
     assert!(fixture.worker.main.is_some());
     assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
