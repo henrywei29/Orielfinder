@@ -390,13 +390,6 @@ impl Input {
     }
 }
 pub(crate) fn content_term(text: &str) -> Option<String> {
-    if !text
-        .as_bytes()
-        .windows(8)
-        .any(|b| b.eq_ignore_ascii_case(b"content:"))
-    {
-        return None;
-    }
     oriel_search::SearchQuery::parse(text, now())
         .content_filter()
         .map(str::to_owned)
@@ -1302,6 +1295,7 @@ mod tests {
             ("content:plum size:>1b", Some("beta.txt")),
             ("content:plum nonexistent", Some("")),
             ("alpha", None),
+            ("src/ui/ content：apple ext:txt", Some("alpha.txt")),
         ]
         .into_iter()
         .enumerate()

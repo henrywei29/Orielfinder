@@ -1,6 +1,6 @@
 use crate::{
     compact,
-    name::scalar_eq_ignore_case,
+    name::{find_ignore_case, scalar_eq_ignore_case},
     scoring::{
         find, initials_start, pinyin_match, tolerant_word_match, NameView, ScoreScratch, Term,
     },
@@ -28,11 +28,7 @@ pub fn matched_ranges(query: &SearchQuery, name: &str) -> Vec<Range<usize>> {
     let spans = compact_spans(name);
     // Guard against any hypothetical normalization mismatch so indexing never panics.
     if spans.len() != view.scalars.len() {
-        return merge_ranges(
-            find_raw_ignore_case(name, scorer.raw())
-                .into_iter()
-                .collect(),
-        );
+        return merge_ranges(find_ignore_case(name, scorer.raw()).into_iter().collect());
     }
 
     let mut ranges = Vec::new();
@@ -46,14 +42,14 @@ pub fn matched_ranges(query: &SearchQuery, name: &str) -> Vec<Range<usize>> {
     // Punctuation- or emoji-only tokens disappear from compact terms; highlight them verbatim.
     for token in tokenize(scorer.raw()) {
         if !token.is_empty() && compact(token).is_empty() {
-            if let Some(span) = find_raw_ignore_case(name, token) {
+            if let Some(span) = find_ignore_case(name, token) {
                 ranges.push(span);
             }
         }
     }
 
     if ranges.is_empty() {
-        if let Some(span) = find_raw_ignore_case(name, scorer.raw()) {
+        if let Some(span) = find_ignore_case(name, scorer.raw()) {
             ranges.push(span);
         }
     }
@@ -76,7 +72,7 @@ fn term_ranges(
     if let Some(pos) = find(view.scalars, term) {
         return Some(vec![compact_range_to_bytes(spans, pos..pos + len)]);
     }
-    if let Some(raw_span) = find_raw_ignore_case(raw_name, &term.text) {
+    if let Some(raw_span) = find_ignore_case(raw_name, &term.text) {
         return Some(vec![raw_span]);
     }
 
@@ -170,30 +166,6 @@ fn compact_spans(name: &str) -> Vec<Range<usize>> {
         }
     }
     spans
-}
-
-fn find_raw_ignore_case(haystack: &str, needle: &str) -> Option<Range<usize>> {
-    if needle.is_empty() {
-        return None;
-    }
-    if haystack.is_ascii() && needle.is_ascii() {
-        return haystack
-            .as_bytes()
-            .windows(needle.len())
-            .position(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
-            .map(|start| start..start + needle.len());
-    }
-    for (start, _) in haystack.char_indices() {
-        let mut iter = haystack[start..].chars();
-        if needle
-            .chars()
-            .all(|q| iter.next().is_some_and(|c| scalar_eq_ignore_case(c, q)))
-        {
-            let end = haystack.len() - iter.as_str().len();
-            return Some(start..end);
-        }
-    }
-    None
 }
 
 fn wildcard_ranges(wildcard: &WildcardMatcher, name: &str) -> Vec<Range<usize>> {

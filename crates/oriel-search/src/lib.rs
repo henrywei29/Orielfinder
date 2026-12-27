@@ -7,12 +7,15 @@
 
 mod corpus;
 mod date;
+mod exclusion;
 mod filters;
+mod folders;
 mod highlight;
 mod name;
 mod pinyin;
 mod ranking;
 mod scoring;
+mod syntax;
 mod wildcard;
 
 pub use corpus::{AppendEntry, AppendError, Corpus, Entry, EntryFlags, EntryId, NameId, NameInput};
@@ -24,7 +27,11 @@ pub use ranking::{
     Picks, SearchHooks, SearchResult, Session, SessionStats, Threading, THREAD_THRESHOLD,
 };
 pub use scoring::{MatchClass, NameScorer, PreparedName};
+pub use syntax::{is_content_filter, tokenize};
 pub use wildcard::WildcardMatcher;
+
+use exclusion::Exclusion;
+use filters::Limit;
 
 /// Borrowed file-system facts; no paths, handles, I/O or timezone conversion are needed.
 #[derive(Clone, Copy, Debug)]
@@ -45,156 +52,40 @@ pub struct SearchQuery {
     name: Option<String>,
     matcher: Option<NameMatcher>,
     wildcard: Option<WildcardMatcher>,
+    filters: Filters,
+}
+
+/// Everything besides the name. `Session` compares it as a whole to know whether it can go on
+/// from its last results, so whatever is added here counts at once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Filters {
     directory: Option<bool>,
     kind: Option<FileKind>,
-    size: Option<(CompareOp, u64)>,
-    date: Option<(CompareOp, LocalDateTime)>,
+    size: Option<Limit<u64>>,
+    date: Option<Limit<LocalDateTime>>,
+    /// Any of them, with their dots.
     extensions: Option<Vec<String>>,
-    path_terms: Vec<String>,
+    /// See [`folders::FolderFilter`].
+    folders: Vec<Vec<String>>,
+    excluded: Vec<Exclusion>,
     content: Option<String>,
 }
 
-enum FilterToken<'a> {
-    Consumed,
-    Remainder(&'a str),
-    NotFilter,
-}
-
-fn parse_content_value(value: &str) -> &str {
-    value
-        .strip_prefix(['"', '\''])
-        .and_then(|rest| rest.strip_suffix(value.chars().next()?))
-        .unwrap_or(value)
-        .trim()
-}
-
-fn parse_extensions(value: &str) -> Option<Vec<String>> {
-    let extensions: Vec<_> = value
-        .split(';')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| {
-            if s.starts_with('.') {
-                s.to_owned()
-            } else {
-                format!(".{s}")
-            }
-        })
-        .collect();
-    (!extensions.is_empty()).then_some(extensions)
+impl Filters {
+    fn add_extensions(&mut self, extensions: &[&str]) {
+        if !extensions.is_empty() {
+            let known = self.extensions.get_or_insert_default();
+            known.extend(filters::with_dots(extensions));
+        }
+    }
 }
 
 impl SearchQuery {
     /// Parse once using caller-supplied local time. Invalid filters become name text.
-    /// Repeated valid filters replace earlier filters of the same type.
+    /// Repeated valid filters replace earlier filters of the same type; extensions, folders
+    /// and exclusions add up.
     pub fn parse(text: &str, now: LocalDateTime) -> Self {
-        let mut query = Self::default();
-        let mut terms = Vec::new();
-        for (token, quoted) in tokenize_groups(text, true) {
-            match query.apply_filter(token, quoted, now) {
-                FilterToken::Consumed => {}
-                FilterToken::Remainder(rest) if !rest.is_empty() => {
-                    query.push_term(rest, false, &mut terms);
-                }
-                FilterToken::Remainder(_) => {}
-                FilterToken::NotFilter => {
-                    query.push_term(token, quoted, &mut terms);
-                }
-            }
-        }
-        if !terms.is_empty() {
-            let name = terms.join(" ");
-            if name.contains(['*', '?']) {
-                query.wildcard = Some(WildcardMatcher::new(&name));
-            } else {
-                query.matcher = Some(NameMatcher::new(&name, &terms));
-            }
-            query.name = Some(name);
-        }
-        query
-    }
-
-    fn apply_filter<'a>(
-        &mut self,
-        token: &'a str,
-        quoted: bool,
-        now: LocalDateTime,
-    ) -> FilterToken<'a> {
-        let Some((prefix, raw_value)) = token.split_once(':') else {
-            return FilterToken::NotFilter;
-        };
-        if !prefix.is_ascii() {
-            return FilterToken::NotFilter;
-        }
-        let prefix = prefix.to_ascii_lowercase();
-        let value = raw_value.trim();
-        match prefix.as_str() {
-            "content" => {
-                let term = parse_content_value(value);
-                if term.is_empty() {
-                    FilterToken::NotFilter
-                } else {
-                    self.content = Some(term.to_owned());
-                    FilterToken::Consumed
-                }
-            }
-            "kind" => match FileKind::parse(value) {
-                Some(kind) => {
-                    self.kind = Some(kind);
-                    FilterToken::Consumed
-                }
-                None => FilterToken::NotFilter,
-            },
-            "size" => match filters::parse_size(value) {
-                Some(size) => {
-                    self.size = Some(size);
-                    FilterToken::Consumed
-                }
-                None => FilterToken::NotFilter,
-            },
-            "date" => match date::parse_date(value, now) {
-                Some(date) => {
-                    self.date = Some(date);
-                    FilterToken::Consumed
-                }
-                None => FilterToken::NotFilter,
-            },
-            "ext" => match parse_extensions(value) {
-                Some(extensions) => {
-                    self.extensions = Some(extensions);
-                    FilterToken::Consumed
-                }
-                None => FilterToken::NotFilter,
-            },
-            // Listary-style shorthand prefixes take optional trailing name/path text;
-            // quoting the token escapes the prefix back into literal name text.
-            "folder" if !quoted => {
-                self.directory = Some(true);
-                FilterToken::Remainder(raw_value)
-            }
-            "file" if !quoted => {
-                self.directory = Some(false);
-                FilterToken::Remainder(raw_value)
-            }
-            "doc" | "pic" | "video" | "audio" if !quoted => {
-                self.kind = FileKind::parse(&prefix);
-                FilterToken::Remainder(raw_value)
-            }
-            _ => FilterToken::NotFilter,
-        }
-    }
-
-    fn push_term<'a>(&mut self, token: &'a str, quoted: bool, terms: &mut Vec<&'a str>) {
-        if !quoted && token.ends_with(['/', '\\']) {
-            self.path_terms.extend(
-                token
-                    .split(['/', '\\'])
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
-            );
-        } else {
-            terms.push(token);
-        }
+        syntax::parse(text, now)
     }
 
     /// Whether no effective name or metadata filters are present.
@@ -209,17 +100,11 @@ impl SearchQuery {
     }
 
     fn has_filters(&self) -> bool {
-        self.content.is_some()
-            || self.directory.is_some()
-            || self.kind.is_some()
-            || self.size.is_some()
-            || self.date.is_some()
-            || self.extensions.is_some()
-            || !self.path_terms.is_empty()
+        self.filters != Filters::default()
     }
 
     pub fn content_filter(&self) -> Option<&str> {
-        self.content.as_deref()
+        self.filters.content.as_deref()
     }
 
     /// Name tokens joined by a single space, before normalization.
@@ -227,15 +112,21 @@ impl SearchQuery {
         self.name.as_deref()
     }
 
-    /// An unquoted name token ending in `/` or `\` is removed from name text and split on
-    /// either separator into consecutive path terms; empty components are ignored.
-    /// Terms match distinct ancestor folders in root-to-leaf order (subsequence).
+    /// The folders that an entry has to be in, one path after the other. In `work\report`
+    /// everything before the last separator (`\` or `/`) is a path; empty components are
+    /// ignored. Within a path the folders match distinct ancestors in root-to-leaf order
+    /// (subsequence), and different paths match independently of each other.
     /// The search root is excluded unless explicitly inserted into the corpus.
-    /// Quoted groups stay literal name text, preserving M7.2 quote semantics.
+    /// Quoted groups are paths only if they contain a `\`, which no name can have.
     /// Path-only queries list descendants of matching folders. Path constraints
     /// require a corpus/Session; the borrow-only `matches` API checks name/metadata.
-    pub fn path_terms(&self) -> &[String] {
-        &self.path_terms
+    pub fn path_terms(&self) -> Vec<&str> {
+        self.filters
+            .folders
+            .iter()
+            .flatten()
+            .map(String::as_str)
+            .collect()
     }
 
     /// Prepared tolerant name matcher, absent for wildcard queries.
@@ -250,27 +141,37 @@ impl SearchQuery {
 
     /// Directory constraint: `Some(true)` for `folder:`, `Some(false)` for `file:`.
     pub fn directory_filter(&self) -> Option<bool> {
-        self.directory
+        self.filters.directory
     }
 
     /// Selected kind category.
     pub fn kind_filter(&self) -> Option<FileKind> {
-        self.kind
+        self.filters.kind
     }
 
-    /// Size comparison and its threshold in bytes.
+    /// Size comparison and its threshold in bytes, absent for a range.
     pub fn size_filter(&self) -> Option<(CompareOp, u64)> {
-        self.size
+        self.filters.size.and_then(Limit::comparison)
     }
 
-    /// Date comparison and its local-midnight threshold.
+    /// Smallest and largest size of a range such as `10mb..1gb`.
+    pub fn size_range(&self) -> Option<(u64, u64)> {
+        self.filters.size.and_then(Limit::range)
+    }
+
+    /// Date comparison and its threshold, absent for a range.
     pub fn date_filter(&self) -> Option<(CompareOp, LocalDateTime)> {
-        self.date
+        self.filters.date.and_then(Limit::comparison)
+    }
+
+    /// First and last moment of a month, a year or a range such as `2026-01..2026-06`.
+    pub fn date_range(&self) -> Option<(LocalDateTime, LocalDateTime)> {
+        self.filters.date.and_then(Limit::range)
     }
 
     /// Normalized dotted extensions, matched with OR and ignoring case.
     pub fn extensions(&self) -> Option<&[String]> {
-        self.extensions.as_deref()
+        self.filters.extensions.as_deref()
     }
 
     /// Match an entry using stack scratch for ordinary names (up to 256 normalized scalars).
@@ -299,22 +200,32 @@ impl SearchQuery {
     }
 
     pub(crate) fn excludes_directories(&self) -> bool {
-        self.directory == Some(false)
-            || self.kind.is_some()
-            || self.size.is_some()
-            || self.extensions.is_some()
+        let filters = &self.filters;
+        filters.directory == Some(false)
+            || filters.kind.is_some()
+            || filters.size.is_some()
+            || filters.extensions.is_some()
     }
 
     pub(crate) fn matches_name_metadata(&self, name: &str) -> bool {
-        if self.kind.is_none() && self.extensions.is_none() {
+        self.matches_extension(name) && !self.is_excluded(name)
+    }
+
+    pub(crate) fn matches_extension(&self, name: &str) -> bool {
+        let (kind, extensions) = (self.filters.kind, &self.filters.extensions);
+        if kind.is_none() && extensions.is_none() {
             return true;
         }
-        let ext = filters::extension(name);
-        self.kind.is_none_or(|kind| kind.matches_extension(ext))
-            && self
-                .extensions
+        let extension = filters::extension(name);
+        kind.is_none_or(|kind| kind.matches_extension(extension))
+            && extensions
                 .as_ref()
-                .is_none_or(|extensions| extensions.iter().any(|e| name::eq_ignore_case(e, ext)))
+                .is_none_or(|extensions| filters::is_one_of(extensions, extension))
+    }
+
+    pub(crate) fn is_excluded(&self, name: &str) -> bool {
+        let mut excluded = self.filters.excluded.iter();
+        excluded.any(|exclusion| exclusion.applies_to(name))
     }
 
     pub(crate) fn matches_row_metadata(
@@ -323,76 +234,18 @@ impl SearchQuery {
         size: u64,
         modified: Option<LocalDateTime>,
     ) -> bool {
-        if self.directory.is_some_and(|want_dir| want_dir != is_dir) {
+        let filters = &self.filters;
+        if filters.directory.is_some_and(|want_dir| want_dir != is_dir) {
             return false;
         }
-        if self.excludes_directories() {
-            if is_dir {
-                return false;
-            }
-            if self
-                .size
-                .is_some_and(|(op, bytes)| !op.compare(size, bytes))
-            {
-                return false;
-            }
+        if is_dir && self.excludes_directories() {
+            return false;
         }
-        if let Some((op, threshold)) = self.date {
-            let Some(modified) = modified else {
-                return false;
-            };
-            let matches = if op == CompareOp::Equals {
-                modified.date() == threshold.date()
-            } else {
-                op.compare(modified, threshold)
-            };
-            if !matches {
-                return false;
-            }
+        if filters.size.is_some_and(|limit| !limit.allows(size)) {
+            return false;
         }
-        true
+        filters
+            .date
+            .is_none_or(|limit| modified.is_some_and(|modified| date::allows(limit, modified)))
     }
-}
-
-/// Split on whitespace, preserving quote-led groups (without their quotes).
-/// Only the same quote closes a group; escapes are not interpreted. An unclosed
-/// group extends to the end. Quotes within an unquoted token remain literal.
-pub fn tokenize(text: &str) -> Vec<&str> {
-    tokenize_groups(text, false)
-        .into_iter()
-        .map(|(token, _)| token)
-        .collect()
-}
-
-fn tokenize_groups(text: &str, content_quotes: bool) -> Vec<(&str, bool)> {
-    let mut rest = text;
-    let mut tokens = Vec::new();
-    loop {
-        rest = rest.trim_start();
-        let Some(first) = rest.chars().next() else {
-            break;
-        };
-        if first == '\'' || first == '"' {
-            rest = &rest[1..];
-            let end = rest.find(first).unwrap_or(rest.len());
-            tokens.push((&rest[..end], true));
-            rest = &rest[end..];
-            if !rest.is_empty() {
-                rest = &rest[1..];
-            }
-        } else {
-            let quote = rest
-                .get(..8)
-                .filter(|p| content_quotes && p.eq_ignore_ascii_case("content:"))
-                .and_then(|_| rest[8..].chars().next())
-                .filter(|q| matches!(q, '"' | '\''));
-            let end = match quote {
-                Some(q) => rest[9..].find(q).map_or(rest.len(), |i| i + 10),
-                None => rest.find(char::is_whitespace).unwrap_or(rest.len()),
-            };
-            tokens.push((&rest[..end], false));
-            rest = &rest[end..];
-        }
-    }
-    tokens
 }

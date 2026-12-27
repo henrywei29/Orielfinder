@@ -1,4 +1,7 @@
-use crate::{filters::operator, CompareOp};
+use crate::{
+    filters::{operator, split_range, Limit},
+    CompareOp,
+};
 
 /// Validated Gregorian local civil date-time, with nanosecond precision.
 /// Years are 1..=9999; no timezone, clock, DST or leap-second conversion is performed.
@@ -62,6 +65,16 @@ impl LocalDateTime {
         (self.hour, self.minute, self.second, self.nanosecond)
     }
 
+    fn end_of_day(self) -> Self {
+        Self {
+            hour: 23,
+            minute: 59,
+            second: 59,
+            nanosecond: 999_999_999,
+            ..self
+        }
+    }
+
     fn previous_day(self) -> Option<Self> {
         if self.day > 1 {
             Self::midnight(self.year, self.month, self.day - 1)
@@ -109,43 +122,102 @@ fn month_days(year: i32, month: u8) -> u8 {
     }
 }
 
-pub(crate) fn parse_date(text: &str, now: LocalDateTime) -> Option<(CompareOp, LocalDateTime)> {
-    let preset = match text.to_ascii_lowercase().as_str() {
-        "today" => Some(now.days_before(0)),
-        "yesterday" => Some(now.days_before(1)),
-        "thisweek" => Some(now.days_before(now.weekday_from_monday())),
-        "lastweek" => Some(now.days_before(now.weekday_from_monday() + 7)),
-        "thismonth" => Some(LocalDateTime::midnight(now.year, now.month, 1)),
-        "lastmonth" => Some(if now.month == 1 {
-            LocalDateTime::midnight(now.year - 1, 12, 1)
-        } else {
-            LocalDateTime::midnight(now.year, now.month - 1, 1)
-        }),
-        "thisyear" => Some(LocalDateTime::midnight(now.year, 1, 1)),
-        "lastyear" => Some(LocalDateTime::midnight(now.year - 1, 1, 1)),
+/// `date:` takes a word such as `today`, a day, a month, a year, or a range of them.
+pub(crate) fn parse_date(text: &str, now: LocalDateTime) -> Option<Limit<LocalDateTime>> {
+    if let Some(start) = start_of_preset(text, now) {
+        return Some(Limit::Compared(CompareOp::GreaterOrEqual, start));
+    }
+    if let Some((from, to)) = split_range(text) {
+        return Limit::from_to(Period::parse(from)?.first, Period::parse(to)?.last);
+    }
+    let (op, period) = operator(text);
+    Some(Period::parse(period)?.limit(op))
+}
+
+/// Whether a time is within the limit.
+pub(crate) fn allows(limit: Limit<LocalDateTime>, time: LocalDateTime) -> bool {
+    match limit {
+        // The threshold is a midnight, and the whole day counts.
+        Limit::Compared(CompareOp::Equals, day) => time.date() == day.date(),
+        _ => limit.allows(time),
+    }
+}
+
+/// The midnight from which on everything counts.
+fn start_of_preset(text: &str, now: LocalDateTime) -> Option<LocalDateTime> {
+    match text.to_ascii_lowercase().as_str() {
+        "today" => now.days_before(0),
+        "yesterday" => now.days_before(1),
+        // A midnight again, so that the oldest day is there as a whole.
+        "week" => now.days_before(7),
+        "month" => now.days_before(30),
+        "year" => now.days_before(365),
+        "thisweek" => now.days_before(now.weekday_from_monday()),
+        "lastweek" => now.days_before(now.weekday_from_monday() + 7),
+        "thismonth" => LocalDateTime::midnight(now.year, now.month, 1),
+        "lastmonth" if now.month == 1 => LocalDateTime::midnight(now.year - 1, 12, 1),
+        "lastmonth" => LocalDateTime::midnight(now.year, now.month - 1, 1),
+        "thisyear" => LocalDateTime::midnight(now.year, 1, 1),
+        "lastyear" => LocalDateTime::midnight(now.year - 1, 1, 1),
         _ => None,
-    };
-    if let Some(date) = preset {
-        return Some((CompareOp::GreaterOrEqual, date?));
     }
-    let (op, date) = operator(text);
-    let bytes = date.as_bytes();
-    if bytes.len() != 10
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || !bytes
-            .iter()
-            .enumerate()
-            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
-    {
-        return None;
+}
+
+/// `2026`, `2026-07` or `2026-07-15`: its first and its last moment.
+struct Period {
+    first: LocalDateTime,
+    last: LocalDateTime,
+    is_day: bool,
+}
+
+impl Period {
+    fn parse(text: &str) -> Option<Self> {
+        let parts: Vec<_> = text.split('-').collect();
+        let (first, last_day) = match parts[..] {
+            [year] => {
+                let year = number(year, 4)?;
+                (
+                    LocalDateTime::midnight(year, 1, 1)?,
+                    LocalDateTime::midnight(year, 12, 31)?,
+                )
+            }
+            [year, month] => {
+                let (year, month) = (number(year, 4)?, number(month, 2)?);
+                (
+                    LocalDateTime::midnight(year, month, 1)?,
+                    LocalDateTime::midnight(year, month, month_days(year, month))?,
+                )
+            }
+            [year, month, day] => {
+                let (year, month) = (number(year, 4)?, number(month, 2)?);
+                let day = LocalDateTime::midnight(year, month, number(day, 2)?)?;
+                (day, day)
+            }
+            _ => return None,
+        };
+        Some(Self {
+            first,
+            last: last_day.end_of_day(),
+            is_day: parts.len() == 3,
+        })
     }
-    Some((
-        op,
-        LocalDateTime::midnight(
-            date[..4].parse().ok()?,
-            date[5..7].parse().ok()?,
-            date[8..].parse().ok()?,
-        )?,
-    ))
+
+    fn limit(self, op: Option<CompareOp>) -> Limit<LocalDateTime> {
+        use CompareOp::*;
+        if self.is_day {
+            // `>2026-07-15` has always meant "after that midnight".
+            return Limit::Compared(op.unwrap_or(Equals), self.first);
+        }
+        match op {
+            None | Some(Equals) => Limit::Range(self.first, self.last),
+            Some(op @ (GreaterOrEqual | LessThan)) => Limit::Compared(op, self.first),
+            Some(op @ (GreaterThan | LessOrEqual)) => Limit::Compared(op, self.last),
+        }
+    }
+}
+
+/// A number that is written with exactly so many digits.
+fn number<T: std::str::FromStr>(text: &str, digits: usize) -> Option<T> {
+    let is_number = text.len() == digits && text.bytes().all(|byte| byte.is_ascii_digit());
+    is_number.then(|| text.parse().ok())?
 }

@@ -206,6 +206,9 @@ fn matching_bench(now: LocalDateTime) {
             "src\\ main",
             "kind:doc 2024",
             "*.log",
+            "report -draft",
+            "*.pdf report",
+            "ui\\ src\\ main",
         ] {
             let single = measure(&corpus, query, now, Threading::Single);
             let parallel = measure(&corpus, query, now, Threading::Parallel);

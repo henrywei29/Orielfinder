@@ -1,5 +1,6 @@
 use crate::{
-    scoring::{can_refine, same_constraints, ScoreScratch},
+    folders::FolderFilter,
+    scoring::{can_refine, ScoreScratch},
     Corpus, EntryId, LocalDateTime, MatchClass, NameId, NameScorer, SearchQuery,
 };
 use std::{
@@ -164,9 +165,7 @@ pub struct Session {
     last: Option<SearchQuery>,
     candidates: Vec<NameId>,
     classes: Vec<Option<MatchClass>>,
-    path_names: Vec<Vec<bool>>,
-    path_progress: Vec<usize>,
-    path_folder_watermark: usize,
+    folders: FolderFilter,
     entry_watermark: usize,
     matches: Vec<SearchResult>,
     matched_folders: usize,
@@ -191,7 +190,7 @@ impl Session {
             self.corpus = Some(corpus.identity);
         }
         let same = self.last.as_ref().is_some_and(|last| {
-            same_constraints(last, &query)
+            last.filters == query.filters
                 && last.name_filter() == query.name_filter()
                 && last.name_matcher().map(|m| m.terms()) == query.name_matcher().map(|m| m.terms())
         });
@@ -200,10 +199,10 @@ impl Session {
                 .last
                 .as_ref()
                 .is_some_and(|last| can_refine(last, &query));
-        let same_paths = self
+        let same_folders = self
             .last
             .as_ref()
-            .is_some_and(|last| last.path_terms() == query.path_terms());
+            .is_some_and(|last| last.filters.folders == query.filters.folders);
         let old_names = self.classes.len();
         let name_start = if same { old_names } else { 0 };
         let mut candidates = if refine {
@@ -235,48 +234,13 @@ impl Session {
                 self.candidates.push(id);
             }
         }
-        if !same_paths {
-            self.path_names.clear();
-            self.path_progress.clear();
+        if !same_folders {
+            self.folders = FolderFilter::new(&query.filters.folders);
         }
-        let path_start = if same_paths {
-            self.path_folder_watermark
-        } else {
-            0
-        };
-        self.path_names
-            .resize_with(query.path_terms().len(), Vec::new);
-        for (term, values) in query.path_terms().iter().zip(&mut self.path_names) {
-            let scorer = NameScorer::new(term);
-            let ids = &corpus.folder_names[path_start..];
-            values.resize(corpus.name_count(), false);
-            for (&id, (_, class)) in
-                ids.iter()
-                    .zip(evaluate(corpus, &scorer, ids, hooks.threading, None))
-            {
-                values[id.0 as usize] = class.is_some();
-            }
-        }
-        self.path_folder_watermark = corpus.folder_names.len();
+        self.folders.read_new_names(corpus, hooks.threading);
         self.stats.name_time = started.elapsed();
         let entry_started = Instant::now();
-        // Parent-before-child invariant makes ordered, distinct-ancestor matching
-        // one linear propagation pass, with no per-result ancestor traversal.
-        if !query.path_terms().is_empty() {
-            for i in self.path_progress.len()..corpus.len() {
-                let row = &corpus.entries[i];
-                let before = row.parent().map_or(0, |p| self.path_progress[p.0 as usize]);
-                let after = if row.flags().is_dir()
-                    && before < self.path_names.len()
-                    && self.path_names[before][row.name.0 as usize]
-                {
-                    before + 1
-                } else {
-                    before
-                };
-                self.path_progress.push(after);
-            }
-        }
+        self.folders.read_new_entries(corpus);
         let entry_start = if same {
             self.entry_watermark
         } else {
@@ -289,7 +253,7 @@ impl Session {
             let Some(class) = self.classes[row.name.0 as usize] else {
                 continue;
             };
-            let modified = if query.date_filter().is_some() {
+            let modified = if query.filters.date.is_some() {
                 corpus.modified(row)
             } else {
                 None
@@ -300,10 +264,7 @@ impl Session {
             if !query.matches_row_metadata(row.flags().is_dir(), row.size, modified) {
                 continue;
             }
-            if !query.path_terms().is_empty()
-                && row.parent().map_or(0, |p| self.path_progress[p.0 as usize])
-                    != query.path_terms().len()
-            {
+            if !self.folders.is_inside(row.parent()) {
                 continue;
             }
             self.matches.push(SearchResult {
@@ -338,7 +299,7 @@ impl Session {
     }
 }
 
-fn evaluate(
+pub(crate) fn evaluate(
     corpus: &Corpus,
     scorer: &NameScorer,
     ids: &[NameId],
@@ -431,9 +392,10 @@ impl<'a> NameMetadata<'a> {
         Self { query, allowed }
     }
     fn matches(&self, name: &str) -> bool {
-        let Some(q) = self.query else {
-            return true;
-        };
+        self.query
+            .is_none_or(|query| self.matches_extension(query, name) && !query.is_excluded(name))
+    }
+    fn matches_extension(&self, query: &SearchQuery, name: &str) -> bool {
         if let Some(allowed) = &self.allowed {
             let ext = crate::filters::extension(name);
             if ext.is_ascii() {
@@ -444,7 +406,7 @@ impl<'a> NameMetadata<'a> {
                     .is_ok();
             }
         }
-        q.matches_name_metadata(name)
+        query.matches_extension(name)
     }
 }
 

@@ -651,13 +651,18 @@ const UNKNOWN_WORDS: &str = "g qzx qzx";
 
 /// Does not start it, because that would leave the program open on the screen.
 ///
-/// Only programs from the Store: Windows keeps the list of the others in the folder that a
-/// user has for local data, and the program under test has one of its own.
+/// Cannot pick just any entry: the program under test runs with its own user data folder
+/// and cannot see per-user desktop shortcuts (whose `app_id` may be a path containing `!`),
+/// while other built-in apps can share a name with a Windows Settings page. The Microsoft
+/// Store (`Microsoft.WindowsStore_...`) is present on every machine and has no Settings
+/// page of the same name.
 #[test]
 fn a_program_of_the_start_menu_is_found() {
     let programs = oriel_shell::system_items::programs().unwrap().programs;
-    let from_store = programs.iter().find(|found| found.app_id.contains('!'));
-    let name = &from_store.expect("no program").name;
+    let store = programs
+        .iter()
+        .find(|found| found.app_id.starts_with("Microsoft.WindowsStore_"));
+    let name = &store.expect("no Microsoft Store").name;
     let program = Program::start();
     program.open();
     program.wait_for_list("programs");

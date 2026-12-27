@@ -481,6 +481,14 @@ impl NameScorer {
             (!joined.is_empty() && wildcard.is_none()).then(|| NameMatcher::new(&joined, &tokens));
         Self::prepare(joined, legacy, wildcard)
     }
+    /// One folder of a path. Its words belong together, as in `"My Projects\"`.
+    pub(crate) fn for_folder(name: &str) -> Self {
+        // `D:` is that drive, not every folder with a D in its name.
+        let is_exact = name.ends_with(':') || name.contains(['*', '?']);
+        let wildcard = is_exact.then(|| WildcardMatcher::new(name));
+        let words = (!is_exact).then(|| NameMatcher::new(name, &[name]));
+        Self::prepare(name.to_owned(), words, wildcard)
+    }
     /// Build a name scorer from the name/wildcard portion of a parsed query.
     pub(crate) fn from_query(q: &SearchQuery) -> Self {
         Self::prepare(
@@ -857,19 +865,8 @@ pub(crate) fn pinyin_match(
     best
 }
 
-pub(crate) fn same_constraints(a: &SearchQuery, b: &SearchQuery) -> bool {
-    if a.content_filter() != b.content_filter() {
-        return false;
-    }
-    a.path_terms() == b.path_terms()
-        && a.directory_filter() == b.directory_filter()
-        && a.kind_filter() == b.kind_filter()
-        && a.size_filter() == b.size_filter()
-        && a.date_filter() == b.date_filter()
-        && a.extensions() == b.extensions()
-}
 pub(crate) fn can_refine(a: &SearchQuery, b: &SearchQuery) -> bool {
-    if !same_constraints(a, b) || a.wildcard_matcher().is_some() || b.wildcard_matcher().is_some() {
+    if a.filters != b.filters || a.wildcard_matcher().is_some() || b.wildcard_matcher().is_some() {
         return false;
     }
     let (Some(old), Some(new), Some(am), Some(bm)) = (

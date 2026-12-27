@@ -9,7 +9,8 @@ use super::{
 use crate::window::search::worker::entry_flags;
 use oriel_fs::index::{IndexSnapshot, Subtree};
 use oriel_search::{
-    tokenize, AppendEntry, Corpus, EntryId, LocalDateTime, Picks, SearchHooks, SearchQuery, Session,
+    is_content_filter, tokenize, AppendEntry, Corpus, EntryId, LocalDateTime, Picks, SearchHooks,
+    SearchQuery, Session,
 };
 use std::{
     sync::Arc,
@@ -25,12 +26,7 @@ pub(super) struct CatalogKey {
 /// Pane search answers `content:...` through Windows Search. The search window only knows names,
 /// so it answers with nothing: ignoring the filter would list the whole index instead.
 pub(super) fn is_content_query(text: &str, parsed: &SearchQuery) -> bool {
-    parsed.content_filter().is_some()
-        || tokenize(text).into_iter().any(|token| {
-            token
-                .get(..8)
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("content:"))
-        })
+    parsed.content_filter().is_some() || tokenize(text).into_iter().any(is_content_filter)
 }
 
 #[derive(Default)]

@@ -4,7 +4,7 @@ use crate::{name::scalar_eq_ignore_case, MatchScratch};
 /// `?` exactly one scalar; all other characters are literal. No NFKC or tolerance.
 /// One iterative last-star engine handles every pattern in O(name * pattern) worst
 /// case, O(name + pattern) storage, with no recursion, regex or exponential search.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WildcardMatcher {
     pattern: Vec<char>,
     ascii: Option<Vec<u8>>,

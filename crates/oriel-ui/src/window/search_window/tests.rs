@@ -1285,8 +1285,15 @@ fn merged_recent_items_respect_hidden_entries_and_thirty_item_cap() {
 fn content_queries_return_empty_without_listing_index() {
     let dir = TestDir::new("imp019-content", "search-window");
     let (_, store) = make_store(dir.path());
-    let rows = [file("content.txt"), file("annual_report.pdf")];
-    let mut h = Harness::new(store, ready_config(snapshot_of(r"D:\Lib", &rows, 1)));
+    let rows = [
+        file("content.txt"),
+        file("annual_report.pdf"),
+        file("预算.xlsx"),
+        file("预算_content.xlsx"),
+    ];
+    let mut config = ready_config(snapshot_of(r"D:\Lib", &rows, 1));
+    config.system_source = Some(fast_lists(&["预算工具", "Content Viewer"]));
+    let mut h = Harness::new(store, config);
 
     let _ = h.engine.opened(Instant::now()).unwrap();
     h.run_until_idle();
@@ -1297,19 +1304,18 @@ fn content_queries_return_empty_without_listing_index() {
         "annual content:secret",
         r#"CONTENT:"multi word""#,
         "content:",
+        "content：",
+        "content：预算",
+        "预算 content：",
     ] {
-        let _ = h.engine.search(query, Instant::now());
-        h.step();
-        let res = h.engine.take().unwrap();
+        let res = everything_for(&mut h, query);
         assert!(
             res.rows.is_empty() && res.total_matches == 0,
             "unexpected hits for {query:?}"
         );
     }
 
-    let _ = h.engine.search("content.txt", Instant::now());
-    h.step();
-    assert_eq!(h.engine.take().unwrap().rows.len(), 1);
+    assert_eq!(everything_for(&mut h, "content.txt").rows.len(), 1);
 }
 
 // UTF-16 ranges, notification `posted` reset, and perf event privacy

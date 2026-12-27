@@ -1,3 +1,5 @@
+use crate::name;
+
 /// Comparison shared by size and local-date filters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompareOp {
@@ -7,7 +9,7 @@ pub enum CompareOp {
     LessThan,
     /// Equal bytes, or the same calendar day for dates.
     Equals,
-    /// At least the threshold (the default when no operator is supplied).
+    /// At least the threshold (what a size without an operator means).
     GreaterOrEqual,
     /// At most the threshold.
     LessOrEqual,
@@ -21,6 +23,42 @@ impl CompareOp {
             Self::Equals => value == target,
             Self::GreaterOrEqual => value >= target,
             Self::LessOrEqual => value <= target,
+        }
+    }
+}
+
+/// What `size:` or `date:` allows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Limit<T> {
+    Compared(CompareOp, T),
+    /// Both ends are allowed too.
+    Range(T, T),
+}
+
+impl<T: Copy + Ord> Limit<T> {
+    /// A range that ends before it begins makes no sense.
+    pub fn from_to(from: T, to: T) -> Option<Self> {
+        (from <= to).then_some(Self::Range(from, to))
+    }
+
+    pub fn allows(self, value: T) -> bool {
+        match self {
+            Self::Compared(op, target) => op.compare(value, target),
+            Self::Range(from, to) => (from..=to).contains(&value),
+        }
+    }
+
+    pub fn comparison(self) -> Option<(CompareOp, T)> {
+        match self {
+            Self::Compared(op, target) => Some((op, target)),
+            Self::Range(..) => None,
+        }
+    }
+
+    pub fn range(self) -> Option<(T, T)> {
+        match self {
+            Self::Compared(..) => None,
+            Self::Range(from, to) => Some((from, to)),
         }
     }
 }
@@ -115,7 +153,27 @@ pub(crate) fn extension(name: &str) -> &str {
         .map_or("", |i| &basename[i..])
 }
 
-pub(crate) fn operator(text: &str) -> (CompareOp, &str) {
+/// A list of extensions as they are compared: each one with its dot.
+pub(crate) fn with_dots<'a>(extensions: &'a [&'a str]) -> impl Iterator<Item = String> + 'a {
+    let without_dot = |extension: &'a str| extension.strip_prefix('.').unwrap_or(extension);
+    extensions
+        .iter()
+        .map(move |extension| format!(".{}", without_dot(extension)))
+}
+
+pub(crate) fn is_one_of(extensions: &[String], extension: &str) -> bool {
+    extensions
+        .iter()
+        .any(|known| name::eq_ignore_case(known, extension))
+}
+
+/// The two ends of `from..to`.
+pub(crate) fn split_range(text: &str) -> Option<(&str, &str)> {
+    let (from, to) = text.split_once("..")?;
+    Some((from.trim(), to.trim()))
+}
+
+pub(crate) fn operator(text: &str) -> (Option<CompareOp>, &str) {
     for (prefix, op) in [
         (">=", CompareOp::GreaterOrEqual),
         ("<=", CompareOp::LessOrEqual),
@@ -124,13 +182,13 @@ pub(crate) fn operator(text: &str) -> (CompareOp, &str) {
         ("=", CompareOp::Equals),
     ] {
         if let Some(rest) = text.strip_prefix(prefix) {
-            return (op, rest);
+            return (Some(op), rest);
         }
     }
-    (CompareOp::GreaterOrEqual, text)
+    (None, text)
 }
 
-pub(crate) fn parse_size(value: &str) -> Option<(CompareOp, u64)> {
+pub(crate) fn parse_size(value: &str) -> Option<Limit<u64>> {
     let value = value.to_ascii_lowercase();
     let preset = match value.as_str() {
         "empty" => Some((CompareOp::Equals, 0)),
@@ -141,15 +199,24 @@ pub(crate) fn parse_size(value: &str) -> Option<(CompareOp, u64)> {
         "huge" | "gigantic" => Some((CompareOp::GreaterThan, 1024 * 1024 * 1024)),
         _ => None,
     };
-    if preset.is_some() {
-        return preset;
+    if let Some((op, bytes)) = preset {
+        return Some(Limit::Compared(op, bytes));
     }
-    let (op, rest) = operator(&value);
-    let end = rest
+    if let Some((from, to)) = split_range(&value) {
+        return Limit::from_to(parse_bytes(from)?, parse_bytes(to)?);
+    }
+    let (op, bytes) = operator(&value);
+    let op = op.unwrap_or(CompareOp::GreaterOrEqual);
+    Some(Limit::Compared(op, parse_bytes(bytes)?))
+}
+
+/// `1.5mb`, already in lower case.
+fn parse_bytes(text: &str) -> Option<u64> {
+    let end = text
         .find(|c: char| !c.is_ascii_digit() && c != '.')
-        .unwrap_or(rest.len());
-    let number = &rest[..end];
-    let multiplier: u64 = match rest[end..].trim_start() {
+        .unwrap_or(text.len());
+    let number = &text[..end];
+    let multiplier: u64 = match text[end..].trim_start() {
         "" | "b" => 1,
         "kb" => 1024,
         "mb" => 1024_u64.pow(2),
@@ -175,5 +242,5 @@ pub(crate) fn parse_size(value: &str) -> Option<(CompareOp, u64)> {
         });
         bytes = bytes.checked_add(fractional_bytes)?;
     }
-    Some((op, bytes))
+    Some(bytes)
 }

@@ -130,6 +130,31 @@ pub(crate) fn eq_ignore_case(a: &str, b: &str) -> bool {
     }
 }
 
+/// Where `needle` is, just as it is written apart from upper and lower case.
+pub(crate) fn find_ignore_case(haystack: &str, needle: &str) -> Option<std::ops::Range<usize>> {
+    if needle.is_empty() {
+        return None;
+    }
+    if haystack.is_ascii() && needle.is_ascii() {
+        return haystack
+            .as_bytes()
+            .windows(needle.len())
+            .position(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
+            .map(|start| start..start + needle.len());
+    }
+    for (start, _) in haystack.char_indices() {
+        let mut iter = haystack[start..].chars();
+        if needle
+            .chars()
+            .all(|q| iter.next().is_some_and(|c| scalar_eq_ignore_case(c, q)))
+        {
+            let end = haystack.len() - iter.as_str().len();
+            return Some(start..end);
+        }
+    }
+    None
+}
+
 fn contains(haystack: &[char], needle: &[char]) -> bool {
     needle.is_empty()
         || haystack

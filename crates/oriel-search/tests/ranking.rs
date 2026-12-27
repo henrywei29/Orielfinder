@@ -149,7 +149,7 @@ fn corpus_batches_paths_filters_and_parent_invariant() {
         [file]
     );
     assert!(search(&c, "main/ main").is_empty());
-    assert!(search(&c, "ui/ src/ main").is_empty());
+    assert!(search(&c, "ui/src/ main").is_empty());
     assert!(search(&c, "src/ src/ main").is_empty());
     assert_eq!(
         search(&c, "src/ kind:code size:>100 date:today ext:rs").len(),
@@ -938,4 +938,383 @@ fn session_transitions_across_folder_file_and_shorthand_kind_filters_match_fresh
             .collect::<Vec<_>>(),
         [repo_file]
     );
+}
+
+fn add_entry(
+    c: &mut Corpus,
+    name: &str,
+    parent: Option<EntryId>,
+    dir: bool,
+    size: u64,
+    modified: Option<LocalDateTime>,
+) -> EntryId {
+    c.append_batch([AppendEntry {
+        name: name.into(),
+        parent,
+        flags: if dir {
+            EntryFlags::DIRECTORY
+        } else {
+            EntryFlags::default()
+        },
+        size,
+        modified,
+    }])
+    .unwrap()[0]
+}
+
+fn ids_of(c: &Corpus, text: &str) -> Vec<EntryId> {
+    search(c, text).into_iter().map(|r| r.entry).collect()
+}
+
+#[test]
+fn drive_letter_in_path_matches_only_that_drive_root() {
+    let mut c = Corpus::default();
+    let c_drive = add(&mut c, "C:", None, true);
+    let c_docs = add(&mut c, "Documents", Some(c_drive), true);
+    let _c_report = add(&mut c, "报告.pdf", Some(c_docs), false);
+    let c_d_folder = add(&mut c, "D_Backup", Some(c_drive), true);
+    let _c_d_report = add(&mut c, "报告.pdf", Some(c_d_folder), false);
+
+    let d_drive = add(&mut c, "D:", None, true);
+    let d_work = add(&mut c, "工作", Some(d_drive), true);
+    let d_report = add(&mut c, "报告.pdf", Some(d_work), false);
+
+    for query in [r"D:\报告", "d:/报告", r"D:\工作\报告"] {
+        assert_eq!(ids_of(&c, query), [d_report], "{query}");
+    }
+}
+
+#[test]
+fn unquoted_and_quoted_folder_paths_match_inside_the_tree() {
+    let mut c = Corpus::default();
+    let d = add(&mut c, "D:", None, true);
+    let my_projects = add(&mut c, "My Projects", Some(d), true);
+    let phrase_hit = add(&mut c, "报告 2026.pdf", Some(my_projects), false);
+    let swapped_words = add(&mut c, "2026 报告.pdf", Some(my_projects), false);
+    let other_team = add(&mut c, "Projects of My Team", Some(d), true);
+    let _wrong_folder = add(&mut c, "报告 2026.pdf", Some(other_team), false);
+
+    let work = add(&mut c, "工作", Some(d), true);
+    let work_sub = add(&mut c, "子报告", Some(work), true);
+    let work_pdf = add(&mut c, "年度报告.pdf", Some(work), false);
+    let work_invoice = add(&mut c, "发票.pdf", Some(work), false);
+    let _work_txt = add(&mut c, "年度报告.txt", Some(work), false);
+
+    assert_eq!(
+        ids_of(&c, r#""D:\My Projects\" 报告"#),
+        [phrase_hit, swapped_words]
+    );
+    assert_eq!(ids_of(&c, r#""D:\My Projects\报告 2026""#), [phrase_hit]);
+    assert_eq!(ids_of(&c, r#""D:\My Pro"#), [my_projects]);
+    assert_eq!(ids_of(&c, r"folder:工作\报告"), [work_sub]);
+    assert_eq!(ids_of(&c, r"工作\*.pdf"), [work_invoice, work_pdf]);
+    assert_eq!(ids_of(&c, r"工作\*.pdf 发票"), [work_invoice]);
+}
+
+#[test]
+fn connected_folders_keep_order_while_separate_paths_ignore_order_and_repeats_nest() {
+    let mut c = Corpus::default();
+    let a1 = add(&mut c, "a", None, true);
+    let b1 = add(&mut c, "b", Some(a1), true);
+    let c1 = add(&mut c, "c", Some(b1), true);
+    let abc = add(&mut c, "target.txt", Some(c1), false);
+
+    let c2 = add(&mut c, "c", None, true);
+    let a2 = add(&mut c, "a", Some(c2), true);
+    let b2 = add(&mut c, "b", Some(a2), true);
+    let cab = add(&mut c, "target.txt", Some(b2), false);
+
+    // Only half of `a\b\` is present on this branch.
+    let c_half = add(&mut c, "c", Some(a1), true);
+    let _ac_only = add(&mut c, "target.txt", Some(c_half), false);
+
+    let ab_then_c = ids_of(&c, r"a\b\ c\ target");
+    assert_eq!(ab_then_c, [abc, cab]);
+    assert_eq!(ids_of(&c, r"c\ a\b\ target"), ab_then_c);
+    assert!(ids_of(&c, r"b\a\ target").is_empty());
+    assert!(ids_of(&c, r"b\a\ c\ target").is_empty());
+
+    let src1 = add(&mut c, "src", None, true);
+    let _one_src = add(&mut c, "main.rs", Some(src1), false);
+    let mid = add(&mut c, "pkg", Some(src1), true);
+    let src2 = add(&mut c, "src", Some(mid), true);
+    let two_srcs = add(&mut c, "main.rs", Some(src2), false);
+    assert_eq!(ids_of(&c, r"src\ src\ main"), [two_srcs]);
+}
+
+#[test]
+fn sixty_fourth_folder_bit_matches_and_sixty_fifth_becomes_name_text() {
+    let mut c = Corpus::default();
+    let mut parent = None;
+    let mut folder_63 = None;
+    for i in 1..=64 {
+        parent = Some(add(&mut c, &format!("d{i:02}"), parent, true));
+        if i == 63 {
+            folder_63 = parent;
+        }
+    }
+    let _at_63 = add(&mut c, "leaf.txt", folder_63, false);
+    let at_64 = add(&mut c, "leaf.txt", parent, false);
+
+    let chain_64: String = (1..=64).map(|i| format!(r"d{i:02}\")).collect();
+    let separate_64: String = (1..=64).map(|i| format!(r"d{i:02}\ ")).collect();
+    assert_eq!(ids_of(&c, &format!("{chain_64}leaf")), [at_64]);
+    assert_eq!(ids_of(&c, &format!("{separate_64}leaf")), [at_64]);
+    assert!(ids_of(&c, &format!(r"{separate_64}d65\leaf")).is_empty());
+}
+
+fn rich_filter_corpus() -> (Corpus, LocalDateTime) {
+    let ref_now = LocalDateTime::new(2026, 7, 15, 12, 0, 0, 0).unwrap();
+    let d_jan = Some(LocalDateTime::midnight(2026, 1, 10).unwrap());
+    let d_jun = Some(LocalDateTime::midnight(2026, 6, 20).unwrap());
+    let d_jul = Some(LocalDateTime::midnight(2026, 7, 12).unwrap());
+    let d_old = Some(LocalDateTime::midnight(2025, 3, 1).unwrap());
+    let mb = 1_048_576_u64;
+
+    let mut c = Corpus::default();
+    let c_drive = add_entry(&mut c, "C:", None, true, 0, d_jul);
+    let c_docs = add_entry(&mut c, "Documents", Some(c_drive), true, 0, d_jul);
+    add_entry(&mut c, "报告.pdf", Some(c_docs), false, 20 * mb, d_jul);
+
+    let d_drive = add_entry(&mut c, "D:", None, true, 0, d_jul);
+    let work = add_entry(&mut c, "工作", Some(d_drive), true, 0, d_jul);
+    add_entry(&mut c, "年度报告.pdf", Some(work), false, 25 * mb, d_jun);
+    add_entry(
+        &mut c,
+        "年度报告-草稿.pdf",
+        Some(work),
+        false,
+        25 * mb,
+        d_jun,
+    );
+    add_entry(&mut c, "发票汇总.pdf", Some(work), false, 500, d_jul);
+    add_entry(&mut c, "发票明细.docx", Some(work), false, 15 * mb, d_jan);
+    add_entry(&mut c, "无日期报告.pdf", Some(work), false, 20 * mb, None);
+
+    let projects = add_entry(&mut c, "My Projects", Some(d_drive), true, 0, d_jul);
+    add_entry(
+        &mut c,
+        "report_2026.pdf",
+        Some(projects),
+        false,
+        30 * mb,
+        d_jun,
+    );
+    add_entry(
+        &mut c,
+        "report_draft.pdf",
+        Some(projects),
+        false,
+        30 * mb,
+        d_jun,
+    );
+    add_entry(
+        &mut c,
+        "report 第一 稿.docx",
+        Some(projects),
+        false,
+        30 * mb,
+        d_jun,
+    );
+    add_entry(
+        &mut c,
+        "report_clean.docx",
+        Some(projects),
+        false,
+        30 * mb,
+        d_jan,
+    );
+    add_entry(&mut c, "report.tmp", Some(projects), false, 30 * mb, d_jun);
+    add_entry(&mut c, "report.bak", Some(projects), false, 30 * mb, d_jun);
+    add_entry(
+        &mut c,
+        "huge_report.pdf",
+        Some(projects),
+        false,
+        2048 * mb,
+        d_old,
+    );
+
+    let src = add_entry(&mut c, "src", Some(d_drive), true, 0, d_jul);
+    let ui = add_entry(&mut c, "ui", Some(src), true, 0, d_jul);
+    add_entry(&mut c, "main.rs", Some(ui), false, 4_000, d_jul);
+    let inner_src = add_entry(&mut c, "src", Some(ui), true, 0, d_jul);
+    add_entry(
+        &mut c,
+        "main_nested.rs",
+        Some(inner_src),
+        false,
+        8_000,
+        d_jul,
+    );
+    (c, ref_now)
+}
+
+#[test]
+fn character_by_character_typing_and_deleting_across_new_filters_matches_fresh_search() {
+    let (c, ref_now) = rich_filter_corpus();
+    let hooks = SearchHooks::default();
+    let fresh = |q: &str| Session::default().update(&c, q, ref_now, &hooks).to_vec();
+
+    let queries = [
+        "报告 -草稿",
+        r#"report -"第一 稿" -ext:tmp;bak -*.bak"#,
+        "date:week",
+        "date:2026-01..2026-06",
+        "date:>2026-06",
+        "size:10mb..1gb",
+        "'size:10 mb..1 gb'",
+        "ext:pdf ext:docx report",
+        "*.pdf 发票",
+        "*.pdf *.docx",
+        r"D:\工作\报告",
+        r"ui\ src\ main",
+        r"src\ src\ main",
+        r#""D:\My Projects\" ext:pdf ext:docx date:2026-01..2026-06 size:10mb..1gb report -draft -"第一 稿""#,
+    ];
+
+    let mut session = Session::default();
+    for query in queries {
+        let ends: Vec<usize> = query
+            .char_indices()
+            .map(|(i, ch)| i + ch.len_utf8())
+            .collect();
+        for &end in &ends {
+            let prefix = &query[..end];
+            assert_eq!(
+                session.update(&c, prefix, ref_now, &hooks),
+                fresh(prefix),
+                "{prefix:?}"
+            );
+        }
+        for &end in ends.iter().rev() {
+            let prefix = &query[..end];
+            assert_eq!(
+                session.update(&c, prefix, ref_now, &hooks),
+                fresh(prefix),
+                "del {prefix:?}"
+            );
+        }
+        assert_eq!(session.update(&c, "", ref_now, &hooks), fresh(""));
+    }
+
+    // Backspacing or replacing filters mid-session must never retain stale matches.
+    let edits = [
+        "report",
+        "report -d",
+        "report -dr",
+        "report -",
+        "report",
+        "*.pdf",
+        "*.pdf ",
+        "*.pdf 发票",
+        "*.pdf",
+        "size:10mb..1gb",
+        "size:10mb..",
+        "date:2026-01..2026-06",
+        "date:>2026-06",
+        r"D:\工作\报告",
+        r"C:\Documents\报告",
+    ];
+    for step in edits {
+        assert_eq!(
+            session.update(&c, step, ref_now, &hooks),
+            fresh(step),
+            "step {step:?}"
+        );
+    }
+}
+
+fn append_streaming_batch(c: &mut Corpus, d_drive: EntryId, batch: usize) -> usize {
+    let before = c.len();
+    let d_jun = Some(LocalDateTime::midnight(2026, 6, 15).unwrap());
+    let mb = 1_048_576_u64;
+
+    let work_branch = add_entry(c, "工作", Some(d_drive), true, 0, d_jun);
+    add_entry(
+        c,
+        &format!("新增报告_{batch}.pdf"),
+        Some(work_branch),
+        false,
+        20 * mb,
+        d_jun,
+    );
+    add_entry(
+        c,
+        &format!("新增报告_草稿_{batch}.pdf"),
+        Some(work_branch),
+        false,
+        20 * mb,
+        d_jun,
+    );
+
+    let proj_branch = add_entry(c, "My Projects", Some(d_drive), true, 0, d_jun);
+    add_entry(
+        c,
+        &format!("stream_report_{batch}.docx"),
+        Some(proj_branch),
+        false,
+        40 * mb,
+        d_jun,
+    );
+    add_entry(
+        c,
+        &format!("stream_report_draft_{batch}.pdf"),
+        Some(proj_branch),
+        false,
+        40 * mb,
+        d_jun,
+    );
+
+    let outer_src = add_entry(c, "src", Some(d_drive), true, 0, d_jun);
+    let ui = add_entry(c, "ui", Some(outer_src), true, 0, d_jun);
+    let inner_src = add_entry(c, "src", Some(ui), true, 0, d_jun);
+    add_entry(
+        c,
+        &format!("main_stream_{batch}.rs"),
+        Some(inner_src),
+        false,
+        12 * mb,
+        d_jun,
+    );
+    c.len() - before
+}
+
+#[test]
+fn streaming_new_files_and_folders_while_searching_new_filters_matches_fresh_search() {
+    let (mut c, ref_now) = rich_filter_corpus();
+    let hooks = SearchHooks::default();
+    let queries = [
+        "report -draft -ext:tmp -*.bak",
+        "date:2026-01..2026-06",
+        "size:10mb..1gb",
+        "ext:pdf ext:docx *.xlsx",
+        r"ui\ src\ main",
+        r"src\ src\ main",
+        r"D:\工作\报告 -草稿",
+        r#""D:\My Projects\" *.pdf ext:docx date:2026-01..2026-07 size:10mb..1gb report -draft"#,
+    ];
+    let mut sessions: Vec<Session> = (0..queries.len()).map(|_| Session::default()).collect();
+    for (s, q) in sessions.iter_mut().zip(queries) {
+        assert_eq!(
+            s.update(&c, q, ref_now, &hooks),
+            Session::default().update(&c, q, ref_now, &hooks),
+            "initial {q}"
+        );
+    }
+
+    let d_drive = c.find_relative("D:").unwrap();
+    for batch in 0..4 {
+        let added = append_streaming_batch(&mut c, d_drive, batch);
+        for (s, q) in sessions.iter_mut().zip(queries) {
+            let actual = s.update(&c, q, ref_now, &hooks).to_vec();
+            let expected = Session::default().update(&c, q, ref_now, &hooks).to_vec();
+            assert_eq!(actual, expected, "batch {batch} query {q:?}");
+            assert_eq!(
+                s.stats().evaluated_entries,
+                added,
+                "batch {batch} query {q:?}"
+            );
+        }
+    }
 }
