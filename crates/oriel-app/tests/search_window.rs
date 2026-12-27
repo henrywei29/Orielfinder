@@ -4,6 +4,8 @@
 //! The mouse stays where the user has left it. Text is only typed after checking that
 //! the program under test is in front.
 #![cfg(not(feature = "release"))]
+#[path = "support/picker.rs"]
+mod picker;
 #[path = "support/m99.rs"]
 mod support;
 
@@ -23,10 +25,10 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::*,
             WindowsAndMessaging::{
-                FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
+                FindWindowExW, GetClassNameW, GetDlgItem, GetForegroundWindow, GetWindowLongPtrW,
                 GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
-                SendMessageW, SetForegroundWindow, GWL_EXSTYLE, WM_GETTEXT, WS_EX_APPWINDOW,
-                WS_EX_TOOLWINDOW,
+                PostMessageW, SendMessageW, SetForegroundWindow, GWL_EXSTYLE, WM_GETTEXT,
+                WM_KEYDOWN, WM_SETTEXT, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
             },
         },
     },
@@ -40,6 +42,7 @@ const COMBINATION: &str = "Ctrl+Alt+F23";
 // ---- The program under test ----
 
 struct Program {
+    scope: String,
     run: Run,
     // Deletes the folder at the end, so it goes last.
     fixture: Fixture,
@@ -63,13 +66,18 @@ impl Program {
         }
         fs::write(&file, all.to_string()).unwrap();
 
-        let mut run = fixture.start("tab:state", false);
+        let scope = support::new_scope();
+        let mut run = fixture.start_in_scope(&scope, "tab:state");
         run.wait(|events| {
             events
                 .iter()
                 .any(|e| e["event"] == "index_status_line" && e["state"] == "ready")
         });
-        Self { run, fixture }
+        Self {
+            scope,
+            run,
+            fixture,
+        }
     }
 
     fn search_window(&self) -> Option<HWND> {
@@ -163,16 +171,39 @@ impl Program {
         wait("results", || shown() > before);
     }
 
-    fn text(&self) -> String {
+    /// The number of results for this text instead of the one from before.
+    fn rows_for(&self, text: &str) -> usize {
+        if !self.text().is_empty() {
+            self.write_and_count_rows("");
+        }
+        self.write_and_count_rows(text)
+    }
+
+    /// Without keys: while the user types, there are also results for the first letters.
+    fn write_and_count_rows(&self, text: &str) -> usize {
+        let before = self.rows_shown().len();
+        write(self.text_box(), text);
+        wait("results", || self.rows_shown().len() > before);
+        self.rows_shown()[before]
+    }
+
+    /// One number for every text that has its results on the screen.
+    fn rows_shown(&self) -> Vec<usize> {
+        let events = self.run.events();
+        let shown = events
+            .iter()
+            .filter(|e| e["event"] == "search_window_shown");
+        shown.map(|e| number(e, "rows") as usize).collect()
+    }
+
+    fn text_box(&self) -> HWND {
         let window = self.search_window().unwrap();
-        let mut text = [0u16; 256];
-        // SAFETY: Windows copies the text of a control in another process into the buffer.
-        let length = unsafe {
-            let edit = FindWindowExW(window, None, w!("EDIT"), PCWSTR::null()).unwrap();
-            let (size, buffer) = (WPARAM(text.len()), LPARAM(text.as_mut_ptr() as isize));
-            SendMessageW(edit, WM_GETTEXT, size, buffer).0
-        };
-        String::from_utf16_lossy(&text[..length as usize])
+        // SAFETY: only looks for a child window.
+        unsafe { FindWindowExW(window, None, w!("EDIT"), PCWSTR::null()) }.unwrap()
+    }
+
+    fn text(&self) -> String {
+        text_in(self.text_box())
     }
 
     // ---- Keys for this program only ----
@@ -202,6 +233,11 @@ impl Program {
         events.iter().filter(is_it).count()
     }
 
+    /// It arrives a little after the window has opened for the first time.
+    fn wait_for_list(&self, list: &str) {
+        wait(list, || self.times("search_window_list", "list", list) > 0);
+    }
+
     fn wait_for_folder(&self, folder: &Path, times: usize) {
         let folder = folder.to_string_lossy();
         wait(&format!("{folder} opens"), || {
@@ -226,6 +262,30 @@ impl Program {
         let details = object(&self.run.state(), "control_details");
         let found = details.as_array().unwrap().iter().find(|c| c["id"] == id);
         found.unwrap_or_else(|| panic!("no control {id}")).clone()
+    }
+
+    fn wait_until_visible(&mut self, control: &str, is_visible: bool) {
+        let started = Instant::now();
+        while self.control(control)["visible"] != is_visible {
+            assert!(started.elapsed() < TIMEOUT, "{control}: {is_visible}");
+        }
+    }
+
+    fn open_settings(&mut self) {
+        self.run.hook("settings:open:tools");
+        self.run.wait(|e| count(e, "settings_page") > 0);
+    }
+
+    /// Writes into a text box of the settings page and presses Enter in it, without the
+    /// real keyboard. A box with this number of Windows has to be there.
+    fn write_into_box(&self, number: i32, text: &str) {
+        let boxes = windows_of(self.run.child.id());
+        // SAFETY: only looks for a child window.
+        let mut boxes = boxes.filter_map(|window| unsafe { GetDlgItem(window, number) }.ok());
+        let edit = boxes.next().expect("no such text box");
+        write(edit, text);
+        // SAFETY: a message without pointers.
+        unsafe { PostMessageW(edit, WM_KEYDOWN, WPARAM(VK_RETURN.0.into()), None) }.unwrap();
     }
 }
 
@@ -263,6 +323,21 @@ fn title(window: HWND) -> String {
     // SAFETY: Windows writes at most the length of the array.
     let length = unsafe { GetWindowTextW(window, &mut text) };
     String::from_utf16_lossy(&text[..length.max(0) as usize])
+}
+
+fn text_in(edit: HWND) -> String {
+    let mut text = [0u16; 256];
+    let (size, buffer) = (WPARAM(text.len()), LPARAM(text.as_mut_ptr() as isize));
+    // SAFETY: Windows copies the text of a control in another process into the buffer.
+    let length = unsafe { SendMessageW(edit, WM_GETTEXT, size, buffer) }.0;
+    String::from_utf16_lossy(&text[..length as usize])
+}
+
+/// Puts the text into a control of another process.
+fn write(edit: HWND, text: &str) {
+    let text = HSTRING::from(text);
+    // SAFETY: Windows copies the text into the other process before the call returns.
+    unsafe { SendMessageW(edit, WM_SETTEXT, None, LPARAM(text.as_ptr() as isize)) };
 }
 
 fn process_of(window: HWND) -> u32 {
@@ -500,15 +575,17 @@ fn right_opens_the_menu_and_escape_closes_only_the_menu() {
     assert!(program.is_open());
 }
 
-fn visible_windows(process: u32) -> usize {
-    let mut windows = 0;
-    let mut found = HWND::default();
+fn windows_of(process: u32) -> impl Iterator<Item = HWND> {
     // SAFETY: only looks for windows.
-    while let Ok(next) = unsafe { FindWindowExW(None, found, PCWSTR::null(), PCWSTR::null()) } {
-        found = next;
-        windows += usize::from(process_of(found) == process && has_size(found));
-    }
-    windows
+    let after = |window| unsafe { FindWindowExW(None, window, PCWSTR::null(), PCWSTR::null()) };
+    let all = std::iter::successors(after(HWND::default()).ok(), move |last| after(*last).ok());
+    all.filter(move |window| process_of(*window) == process)
+}
+
+fn visible_windows(process: u32) -> usize {
+    windows_of(process)
+        .filter(|window| has_size(*window))
+        .count()
 }
 
 fn has_size(window: HWND) -> bool {
@@ -522,6 +599,106 @@ fn has_size(window: HWND) -> bool {
             && rect.right > rect.left
             && rect.bottom > rect.top
     }
+}
+
+// ---- OrielFolder's own open dialog ----
+
+#[test]
+fn in_an_open_dialog_the_result_is_filled_in_and_not_confirmed() {
+    const NAME_BOX: i32 = 101;
+    let program = Program::with_settings(&[], |folder| {
+        some_folders(folder);
+        fs::write(folder.join("two words").join("needle.txt"), b"").unwrap();
+    });
+    // The dialog may only come to the front from a program that is there.
+    program.bring_main_window_to_front();
+    let (process, folder) = (program.run.child.id(), &program.fixture.folder);
+    let dialog = picker::Picker::open_in(&program.scope, process, folder);
+    wait("the dialog", || foreground() == dialog.hwnd);
+
+    program.open();
+    assert_eq!(program.rows_for(UNKNOWN_WORDS), 0, "only files");
+    assert_eq!(program.rows_for("needle"), 1);
+    program.tap(VK_RETURN);
+    program.wait_until_closed();
+    wait("the dialog is in front again", || {
+        foreground() == dialog.hwnd
+    });
+    // SAFETY: only looks for a child window.
+    let name = unsafe { GetDlgItem(dialog.hwnd, NAME_BOX) }.unwrap();
+    wait("the name", || text_in(name) == "needle.txt");
+    dialog.cancel();
+}
+
+// ---- Programs, settings and websites ----
+
+/// Nothing in the test folder has this name.
+const UNKNOWN_WORDS: &str = "g qzx qzx";
+
+/// Not its start, because that would leave the program open on the screen.
+#[test]
+fn ctrl_enter_shows_the_file_of_a_program() {
+    let programs = oriel_shell::system_items::programs().unwrap().programs;
+    let found = programs.iter().find_map(|program| {
+        let same_name = programs.iter().filter(|other| other.name == program.name);
+        let file = program.file.as_ref().filter(|file| file.is_file())?;
+        (same_name.count() == 1).then_some((&program.name, file))
+    });
+    let (name, file) = found.expect("no program");
+
+    let mut program = Program::start();
+    program.open();
+    program.wait_for_list("programs");
+    program.type_text(name);
+    program.tap_with(VK_CONTROL, VK_RETURN);
+    program.wait_until_closed();
+    program.wait_until_selected(&file.file_name().unwrap().to_string_lossy());
+}
+
+/// Does not open it, because that would leave another window on the screen.
+#[test]
+fn a_page_of_windows_settings_is_found() {
+    let settings = oriel_shell::system_items::windows_settings().unwrap();
+    let name = &settings.first().expect("no settings").name;
+    let program = Program::start();
+    program.open();
+    program.wait_for_list("settings");
+    assert!(program.rows_for(name) > 0);
+}
+
+/// Does not open it: a browser would appear.
+#[test]
+fn a_keyword_offers_a_website_until_that_is_switched_off() {
+    let mut program = Program::start();
+    program.open();
+    assert_eq!(program.rows_for(UNKNOWN_WORDS), 1);
+    assert_eq!(program.rows_for("qzx qzx"), 0);
+
+    program.open_settings();
+    let changes = count(&program.run.events(), "settings_changed");
+    program.run.hook("settings:click:tools.searchWindowWeb");
+    program.run.wait(|e| count(e, "settings_changed") > changes);
+    program.open();
+    assert_eq!(program.rows_for(UNKNOWN_WORDS), 0);
+}
+
+#[test]
+fn the_user_can_add_a_website() {
+    const NEW: i32 = 13;
+    const NUMBER_OF_FIRST_BOX: i32 = 400;
+    let mut program = Program::start();
+    program.open_settings();
+    let line = format!("tools.searchWindowWebLine.{NEW}");
+    assert_eq!(program.control(&line)["visible"], false);
+    program.run.hook("settings:click:tools.searchWindowWebEdit");
+    program.wait_until_visible(&line, true);
+
+    let changes = count(&program.run.events(), "settings_changed");
+    let address = "qzx https://example.com/?q={query}";
+    program.write_into_box(NUMBER_OF_FIRST_BOX + NEW, address);
+    program.run.wait(|e| count(e, "settings_changed") > changes);
+    program.open();
+    assert_eq!(program.rows_for("qzx qzx"), 1);
 }
 
 // ---- The preview ----
@@ -670,8 +847,7 @@ fn nothing_happens_while_the_switch_is_off() {
         "not even a hidden window"
     );
 
-    program.run.hook("settings:open:tools");
-    program.run.wait(|e| count(e, "settings_page") > 0);
+    program.open_settings();
     for is_on in [true, false] {
         let changes = count(&program.run.events(), "settings_changed");
         program.run.hook("settings:click:tools.searchWindowEnabled");
@@ -707,8 +883,7 @@ fn the_user_is_told_that_another_program_has_the_combination() {
         .unwrap()
         .contains(COMBINATION));
 
-    program.run.hook("settings:open:tools");
-    program.run.wait(|e| count(e, "settings_page") > 0);
+    program.open_settings();
     let warning = "tools.searchWindowShortcutWarning";
     assert_eq!(program.control(warning)["visible"], true);
 
@@ -717,10 +892,7 @@ fn the_user_is_told_that_another_program_has_the_combination() {
     program
         .run
         .hook("settings:click:tools.searchWindowShortcutReset");
-    let started = Instant::now();
-    while program.control(warning)["visible"] == true {
-        assert!(started.elapsed() < TIMEOUT, "the warning stays");
-    }
+    program.wait_until_visible(warning, false);
 }
 
 // ---- The end of the program, and how long everything takes ----

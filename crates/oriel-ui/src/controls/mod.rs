@@ -916,6 +916,8 @@ pub struct TextBox {
     pub text: String,
     pub committed: String,
     pub placeholder: String,
+    /// For a long text. The name of the control has only a small part of the row then.
+    pub is_wide: bool,
 }
 impl TextBox {
     pub fn new(text: &str) -> Self {
@@ -923,6 +925,7 @@ impl TextBox {
             text: text.into(),
             committed: text.into(),
             placeholder: String::new(),
+            is_wide: false,
         }
     }
     pub fn commit(&mut self) -> bool {

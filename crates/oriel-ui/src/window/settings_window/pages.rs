@@ -551,6 +551,7 @@ fn tools(settings: &Settings) -> Vec<Control> {
         header.row_label = Some(language::strings().t(TextKey::Settings_Index).into());
     }
     c.extend(search_window_card::build());
+    c.extend(web_search_rows::build(settings));
     c
 }
 pub(super) fn env_roots_active() -> bool {

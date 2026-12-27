@@ -6,7 +6,7 @@
 //! reports [`Outcome::Busy`]. The UI thread only submits plain data and drains
 //! [`Event`]s after the posted wake; no COM object or HWND crosses the boundary
 //! (the owner HWNDs are kept as integers only to post them a close request).
-use crate::lock;
+use crate::{lock, system_items::ItemId};
 use std::{
     ffi::OsStr,
     os::windows::ffi::OsStrExt,
@@ -172,6 +172,11 @@ pub enum Action {
         dir: Option<PathBuf>,
         /// Only when this folder exists (terminal: local existing folders only).
         require_dir: bool,
+    },
+    /// Something that Windows knows without a path, such as a program from the Store.
+    OpenItem {
+        item: ItemId,
+        as_admin: bool,
     },
     /// Disconnects a mapped network drive (`WNetCancelConnection2W`).
     Disconnect(String),
@@ -847,6 +852,26 @@ mod native {
         idlist: bool,
     ) -> windows::core::Result<()> {
         let mut info = SHELLEXECUTEINFOW {
+            lpFile: PCWSTR(file.as_ptr()),
+            lpParameters: params.map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr())),
+            lpDirectory: dir.map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+            ..execution(verb, idlist)
+        };
+        // SAFETY: every string is terminated and lives through the synchronous call.
+        unsafe { ShellExecuteExW(&mut info) }
+    }
+    fn execute_item(item: &ItemId, verb: Option<&[u16]>) -> windows::core::Result<()> {
+        let mut info = SHELLEXECUTEINFOW {
+            lpIDList: item.as_ptr().cast_mut().cast(),
+            ..execution(verb, true)
+        };
+        // SAFETY: the ID list and the terminated verb live through the synchronous call,
+        // which does not write to the list.
+        unsafe { ShellExecuteExW(&mut info) }
+    }
+    /// What all calls have in common. `idlist` asks the item itself to run the verb.
+    fn execution(verb: Option<&[u16]>, idlist: bool) -> SHELLEXECUTEINFOW {
+        SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOASYNC
                 | SEE_MASK_FLAG_NO_UI
@@ -856,14 +881,9 @@ mod native {
                     SEE_MASK_DEFAULT
                 },
             lpVerb: verb.map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
-            lpFile: PCWSTR(file.as_ptr()),
-            lpParameters: params.map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr())),
-            lpDirectory: dir.map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
-        };
-        // SAFETY: every string is terminated and lives through the synchronous call.
-        unsafe { ShellExecuteExW(&mut info) }
+        }
     }
     fn text(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(Some(0)).collect()
@@ -927,6 +947,10 @@ mod native {
                     dir_text.as_deref(),
                     false,
                 )
+            }
+            Action::OpenItem { item, as_admin } => {
+                let runas = as_admin.then(|| text("runas"));
+                execute_item(item, runas.as_deref())
             }
             Action::Format(letter) => {
                 let drive = (letter.to_ascii_uppercase() as u32).wrapping_sub('A' as u32);

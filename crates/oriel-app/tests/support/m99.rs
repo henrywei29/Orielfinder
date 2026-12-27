@@ -19,6 +19,19 @@ use windows::Win32::{
 };
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// Programs with different scopes know nothing of each other.
+pub fn new_scope() -> String {
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+    // At most 29 ASCII characters, even for u32::MAX PID / u64::MAX serial.
+    let scope = format!("m99-{:x}-{serial:x}", std::process::id());
+    assert!(
+        oriel_core::identity::valid_scope(&scope),
+        "invalid M9.9 test instance scope: {scope}"
+    );
+    scope
+}
+
 pub struct Fixture {
     _guard: oriel_core::test_root::TestDir,
     pub root: PathBuf,
@@ -44,26 +57,30 @@ impl Fixture {
         }
     }
     pub fn start(&self, ops: &str, no_git: bool) -> Run {
-        self.start_options(ops, no_git, true)
+        self.start_options(&new_scope(), ops, no_git, true)
+    }
+    /// For a test that has to talk to this one program without a window.
+    pub fn start_in_scope(&self, scope: &str, ops: &str) -> Run {
+        self.start_options(scope, ops, false, true)
     }
     /// M9.11: fresh profiles must exercise the real first-run trigger.
     pub fn start_onboarding(&self, ops: &str) -> Run {
-        self.start_options(ops, false, false)
+        self.start_options(&new_scope(), ops, false, false)
     }
-    fn start_options(&self, ops: &str, no_git: bool, suppress_onboarding: bool) -> Run {
+    fn start_options(
+        &self,
+        scope: &str,
+        ops: &str,
+        no_git: bool,
+        suppress_onboarding: bool,
+    ) -> Run {
         let serial = NEXT.fetch_add(1, Ordering::Relaxed);
-        // At most 29 ASCII characters, even for u32::MAX PID / u64::MAX serial.
-        let scope = format!("m99-{:x}-{serial:x}", std::process::id());
-        assert!(
-            oriel_core::identity::valid_scope(&scope),
-            "invalid M9.9 test instance scope: {scope}"
-        );
         let output = self.root.join(format!("events-{serial}.jsonl"));
         let mut command = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"));
         command
             .env("LOCALAPPDATA", &self.root)
             .env("USERPROFILE", &self.root)
-            .env("ORIEL_INSTANCE_SCOPE", &scope)
+            .env("ORIEL_INSTANCE_SCOPE", scope)
             .env("ORIEL_INDEX_ROOTS", &self.folder)
             .arg(&self.folder)
             .arg("--out")

@@ -28,6 +28,8 @@ pub enum Cmd {
     Delete,
     Rename,
     CopyPath,
+    /// Of a website.
+    CopyAddress,
     CompressToZip,
     ExtractHere,
     ExtractToFolder,
@@ -227,7 +229,8 @@ pub struct ItemInfo {
 }
 /// `.exe/.msi/.bat/.cmd` show "以管理员身份运行" (10 §8.1).
 pub fn runs_as_admin(ext: &str) -> bool {
-    matches!(ext, "exe" | "msi" | "bat" | "cmd")
+    let programs = ["exe", "msi", "bat", "cmd"];
+    programs.iter().any(|known| ext.eq_ignore_ascii_case(known))
 }
 
 pub fn provider_menu(labels: &dyn Labels, blank: bool) -> Vec<Node> {
@@ -259,9 +262,17 @@ pub fn remote_menu(labels: &dyn Labels, blank: bool) -> Vec<Node> {
 }
 /// What a result of the search window is, as far as its menu is concerned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SearchResultInfo<'a> {
+pub enum SearchResultInfo<'a> {
+    File(FoundFileInfo<'a>),
+    /// The extension of the file that it starts. Programs from the Store have no file.
+    Program(Option<&'a str>),
+    Setting,
+    Website,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FoundFileInfo<'a> {
     pub dir: bool,
-    /// Lower-case extension without the dot.
+    /// Without the dot.
     pub ext: &'a str,
     /// A drive is in no folder.
     pub in_folder: bool,
@@ -270,8 +281,37 @@ pub struct SearchResultInfo<'a> {
 }
 /// The search window finds things. What changes them stays in the main window.
 pub fn search_result_menu(labels: &dyn Labels, info: SearchResultInfo<'_>) -> Vec<Node> {
+    match info {
+        SearchResultInfo::File(file) => found_file_menu(labels, file),
+        SearchResultInfo::Program(extension) => found_program_menu(labels, extension),
+        SearchResultInfo::Setting => vec![open_item(labels)],
+        SearchResultInfo::Website => vec![
+            open_item(labels),
+            Node::Separator,
+            item(labels, Cmd::CopyAddress, Some('H'), Some(glyph::LINK)),
+        ],
+    }
+}
+fn open_item(labels: &dyn Labels) -> Node {
+    item(labels, Cmd::Open, Some('O'), Some(glyph::OPEN))
+}
+fn found_program_menu(labels: &dyn Labels, extension: Option<&str>) -> Vec<Node> {
     use glyph::*;
-    let mut nodes = vec![item(labels, Cmd::Open, Some('O'), Some(OPEN))];
+    let mut nodes = vec![open_item(labels)];
+    let Some(extension) = extension else {
+        return nodes;
+    };
+    if runs_as_admin(extension) {
+        nodes.push(item(labels, Cmd::RunAsAdmin, None, Some(ADMIN)));
+    }
+    nodes.push(item(labels, Cmd::OpenContainingFolder, None, Some(0xED53)));
+    nodes.push(Node::Separator);
+    nodes.push(item(labels, Cmd::CopyPath, Some('H'), Some(LINK)));
+    nodes
+}
+fn found_file_menu(labels: &dyn Labels, info: FoundFileInfo<'_>) -> Vec<Node> {
+    use glyph::*;
+    let mut nodes = vec![open_item(labels)];
     if !info.dir {
         nodes.push(item(labels, Cmd::OpenWith, Some('A'), Some(OPEN_WITH)));
         if runs_as_admin(info.ext) {

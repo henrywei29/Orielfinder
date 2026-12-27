@@ -6,13 +6,14 @@ use super::{
     rows::Row,
 };
 use crate::{
+    strings::Strings,
     theme::{PaintColor, Palette},
     views::scroll::Bar,
 };
 use oriel_core::view_mode::Metrics;
 use oriel_fs::Entry;
 use oriel_render::{Frame, TextEffects, TextEngine, TextLayout, TextStyle};
-use std::{collections::HashMap, ops::Range, path::PathBuf};
+use std::{collections::HashMap, ops::Range};
 
 const CORNER_RADIUS: f32 = 6.0;
 const GLASS: &str = "\u{e721}";
@@ -32,6 +33,7 @@ pub(super) struct Scene<'a> {
     /// Shown instead of the rows.
     pub message: Option<&'a str>,
     pub metrics: Metrics,
+    pub strings: &'static Strings,
     pub show_extensions: bool,
     /// Windows 10 has no outline of its own around the window.
     pub outline: bool,
@@ -44,10 +46,11 @@ struct RowText {
     shape: RowShape,
     name: TextLayout,
     /// With its width. A drive is in no folder.
-    folder: Option<(TextLayout, f32)>,
+    place: Option<(TextLayout, f32)>,
+    glyph: Option<TextLayout>,
 }
 
-/// Whatever changes the layouts of a row, apart from its path.
+/// Whatever changes the layouts of a row, apart from its address.
 #[derive(Clone, Debug, PartialEq)]
 struct RowShape {
     width: f32,
@@ -59,7 +62,7 @@ struct RowShape {
 /// Belongs to one font, text size and window size. Start a new one when they change.
 #[derive(Default)]
 pub(super) struct Cache {
-    rows: HashMap<PathBuf, RowText>,
+    rows: HashMap<String, RowText>,
     glass: Option<TextLayout>,
     message: Option<(String, TextLayout)>,
 }
@@ -176,7 +179,7 @@ impl Scene<'_> {
         }
     }
 
-    /// Background and icon.
+    /// Background and icon. A glyph is a text and comes with the others.
     fn paint_row(&self, frame: &Frame<'_>, palette: Palette, index: usize) {
         let boxes = self.layout.row(index, self.scroll);
         if index == self.selected {
@@ -184,7 +187,9 @@ impl Scene<'_> {
         } else if self.hover == Some(index) {
             frame.rounded_fill(boxes.highlight, CORNER_RADIUS, palette.bg_hover);
         }
-        (self.draw_icon)(frame, index, boxes.icon, self.ink(palette, index).rgb);
+        if self.rows[index].glyph().is_none() {
+            (self.draw_icon)(frame, index, boxes.icon, self.ink(palette, index).rgb);
+        }
     }
 
     fn ink(&self, palette: Palette, index: usize) -> PaintColor {
@@ -199,8 +204,12 @@ impl Scene<'_> {
         text: &RowText,
         match_brushes: Option<&TextEffects<2>>,
     ) {
-        let [left, top, right, bottom] = self.layout.row(index, self.scroll).text;
+        let boxes = self.layout.row(index, self.scroll);
+        let [left, top, right, bottom] = boxes.text;
         let ink = self.ink(palette, index);
+        if let Some(glyph) = &text.glyph {
+            frame.text_layout(glyph, boxes.icon, ink, 1.0);
+        }
         if let Some(brushes) = match_brushes {
             let brush = usize::from(index == self.selected);
             let shown = shown_length(&self.rows[index], self.show_extensions);
@@ -210,13 +219,13 @@ impl Scene<'_> {
         } else {
             frame.text_layout(&text.name, [left, top, right, bottom], ink, 1.0);
         }
-        if let Some((folder, width)) = &text.folder {
-            let folder_ink = if palette.is_high_contrast {
+        if let Some((place, width)) = &text.place {
+            let place_ink = if palette.is_high_contrast {
                 ink
             } else {
                 palette.text_secondary
             };
-            frame.text_layout(folder, [right - width, top, right, bottom], folder_ink, 1.0);
+            frame.text_layout(place, [right - width, top, right, bottom], place_ink, 1.0);
         }
     }
 
@@ -227,6 +236,7 @@ impl Scene<'_> {
         row: &Row,
         matches_are_bold: bool,
     ) -> Option<&'c RowText> {
+        let address = row.address();
         let [left, _, right, _] = self.layout.row(0, 0.0).text;
         let bold = if matches_are_bold {
             shown_ranges(&row.matched_utf16, shown_length(row, self.show_extensions))
@@ -240,27 +250,26 @@ impl Scene<'_> {
         };
         let is_current = cache
             .rows
-            .get(&row.path)
+            .get(&*address)
             .is_some_and(|text| text.shape == shape);
         if !is_current {
-            let text = RowText::new(engine, row, shape, self.layout.sizes.row, self.metrics)?;
-            cache.rows.insert(row.path.clone(), text);
+            let text = self.shape_row(engine, row, shape)?;
+            cache.rows.insert(address.to_string(), text);
         }
-        cache.rows.get(&row.path)
+        cache.rows.get(&*address)
     }
-}
 
-impl RowText {
-    fn new(
-        engine: &TextEngine,
-        row: &Row,
-        shape: RowShape,
-        height: f32,
-        metrics: Metrics,
-    ) -> Option<Self> {
-        let place = [0.0, 0.0, shape.width, height];
+    fn shape_row(&self, engine: &TextEngine, row: &Row, shape: RowShape) -> Option<RowText> {
+        let (height, metrics) = (self.layout.sizes.row, self.metrics);
+        let whole_row = [0.0, 0.0, shape.width, height];
         let shown = shown_name(row, shape.show_extensions);
-        let mut name = text(engine, &shown, place, TextStyle::Name, metrics.item_font)?;
+        let mut name = text(
+            engine,
+            &shown,
+            whole_row,
+            TextStyle::Name,
+            metrics.item_font,
+        )?;
         for range in &shape.bold {
             let _ = name.style_span(range.clone(), true, false, false, false, false);
         }
@@ -268,23 +277,27 @@ impl RowText {
         let _ = name.reflow(shape.width, height);
 
         let size = metrics.secondary_font;
-        let folder = text(
-            engine,
-            &row.folder_display,
-            place,
-            TextStyle::Secondary,
-            size,
-        )?;
-        let (name_width, folder_width) =
-            share_row(shape.width, name.width().ceil(), folder.width().ceil());
+        let place = row.place(self.strings);
+        let place = text(engine, place, whole_row, TextStyle::Secondary, size)?;
+        let (name_width, place_width) =
+            share_row(shape.width, name.width().ceil(), place.width().ceil());
         let _ = name.set_box(name_width, height);
-        let _ = folder.set_box(folder_width, height);
-        let _ = engine.trim_as_path(&folder);
-        Some(Self {
+        let _ = place.set_box(place_width, height);
+        let _ = engine.trim_as_path(&place);
+        Some(RowText {
             shape,
             name,
-            folder: (folder_width > 0.0).then_some((folder, folder_width)),
+            place: (place_width > 0.0).then_some((place, place_width)),
+            glyph: row
+                .glyph()
+                .and_then(|glyph| self.shape_glyph(engine, glyph)),
         })
+    }
+
+    fn shape_glyph(&self, engine: &TextEngine, glyph: char) -> Option<TextLayout> {
+        let place = self.layout.row(0, 0.0).icon;
+        let size = self.metrics.chrome_font(16.0);
+        text(engine, &glyph.to_string(), place, TextStyle::Icon, size)
     }
 }
 
@@ -303,8 +316,11 @@ fn text(
 
 /// The name as the file list shows it: the setting can hide the extension.
 fn shown_name(row: &Row, show_extensions: bool) -> String {
+    let Some(file) = row.file() else {
+        return row.name.clone();
+    };
     let units: Vec<u16> = row.name.encode_utf16().collect();
-    let entry = Entry::unkeyed(&units, row.attributes, 0, 0);
+    let entry = Entry::unkeyed(&units, file.attributes, 0, 0);
     String::from_utf16_lossy(entry.display_name(show_extensions))
 }
 

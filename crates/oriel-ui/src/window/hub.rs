@@ -8,6 +8,7 @@
 //! on the network, in arrival order) and dispatched to the most recently
 //! activated main window by `PostMessage` with an owned payload in that
 //! window's inbox — never `SendMessage` across threads.
+use super::file_dialog_picker::FoundItem;
 use super::registry::{CloseToTray, Kind, OpenTool, Registry, ToolKind, WindowNo};
 use super::search_window::trigger;
 use super::*;
@@ -873,22 +874,60 @@ pub(crate) fn register(no: WindowNo, hwnd: HWND, primary: bool, kind: Kind) -> b
 
 // A standalone picker has no Hub, but asynchronous font/icon workers still
 // need a target. These observers own no inbox, acknowledgement or exit vote.
-static PICKERS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+static PICKERS: Mutex<Vec<RegisteredPicker>> = Mutex::new(Vec::new());
+struct RegisteredPicker {
+    hwnd: isize,
+    /// Only an open or save dialog has it, not every window that uses this list.
+    take_found: Option<TakeFound>,
+}
+type TakeFound = Box<dyn Fn(FoundItem) + Send>;
 pub(super) struct PickerRegistration(isize);
 
 pub(super) fn register_picker(hwnd: HWND) -> PickerRegistration {
     let id = hwnd.0 as isize;
-    lock(&PICKERS).push(id);
+    lock(&PICKERS).push(RegisteredPicker {
+        hwnd: id,
+        take_found: None,
+    });
     PickerRegistration(id)
+}
+impl PickerRegistration {
+    /// From now on the search window can give this dialog a file or folder. `take` runs on
+    /// the thread of the search window, so it only passes the item on.
+    pub(super) fn takes_found_items(&self, take: impl Fn(FoundItem) + Send + 'static) {
+        let mut pickers = lock(&PICKERS);
+        if let Some(picker) = pickers.iter_mut().find(|picker| picker.hwnd == self.0) {
+            picker.take_found = Some(Box::new(take));
+        }
+    }
 }
 impl Drop for PickerRegistration {
     fn drop(&mut self) {
-        lock(&PICKERS).retain(|&id| id != self.0);
+        lock(&PICKERS).retain(|picker| picker.hwnd != self.0);
     }
 }
 pub(super) fn notify_pickers(message: u32) {
-    for &id in lock(&PICKERS).iter() {
-        let _ = platform::post(HWND(id as _), message);
+    for picker in lock(&PICKERS).iter() {
+        let _ = platform::post(HWND(picker.hwnd as _), message);
+    }
+}
+
+pub(super) fn is_file_dialog(hwnd: HWND) -> bool {
+    let pickers = lock(&PICKERS);
+    let mut dialogs = pickers.iter().filter(|picker| picker.take_found.is_some());
+    dialogs.any(|picker| picker.hwnd == hwnd.0 as isize)
+}
+
+/// False if this is no open or save dialog, or if it is gone.
+pub(super) fn give_to_file_dialog(hwnd: HWND, item: FoundItem) -> bool {
+    let pickers = lock(&PICKERS);
+    let picker = pickers.iter().find(|picker| picker.hwnd == hwnd.0 as isize);
+    match picker.and_then(|picker| picker.take_found.as_ref()) {
+        Some(take_found) => {
+            take_found(item);
+            true
+        }
+        None => false,
     }
 }
 

@@ -2,21 +2,25 @@
 
 use super::{
     boosts::BoostTrie,
-    catalog::{Catalog, CatalogKey},
+    catalog::{Catalog, CatalogKey, FoundFiles},
     engine::{
         EngineConfig, Inbox, LifecycleEvent, LoadedSnapshot, PickRecord, QueryRequest, Shared,
-        MAX_QUEUED_PICKS,
+        Wanted, MAX_QUEUED_PICKS,
     },
+    found::{merged, settle_first_row, Found},
     recent::{is_blank_query, local_recent_rows, rows_from_recent_items},
     rows::{IndexStatus, Results, Row},
+    system_items::{LoadList, SystemItems, SystemList},
+    website::Websites,
     PUBLISH_INTERVAL,
 };
+use crate::strings::Strings;
 use crate::window::{index::StatusLine, search::worker::now as current_local_time};
 use oriel_core::settings::{
     decode_search_picks, RecentItem, SettingsStore, SEARCH_WINDOW_PICKS_JSON,
 };
 use oriel_fs::index::IndexSnapshot;
-use oriel_search::{Picks, SearchResult};
+use oriel_search::{LocalDateTime, Picks};
 use oriel_shell::home::HomeService;
 use std::{
     collections::VecDeque,
@@ -33,6 +37,7 @@ pub(super) struct Worker {
     wake_tx: mpsc::SyncSender<()>,
     home_service: Option<HomeService>,
     is_open: bool,
+    wanted: Wanted,
     closed_at: Option<Instant>,
     snapshot_loading: bool,
     snapshot_reload_queued: bool,
@@ -49,7 +54,9 @@ pub(super) struct Worker {
     /// When the catalog being built last answered a query; `None` until it first does.
     published_at: Option<Instant>,
     pinned_query: String,
-    pinned_first: Option<SearchResult>,
+    pinned_first: Option<Found>,
+    system: SystemItems,
+    websites: Option<Websites>,
 }
 
 impl Worker {
@@ -60,12 +67,14 @@ impl Worker {
         wake_tx: mpsc::SyncSender<()>,
     ) -> Self {
         Self {
+            system: SystemItems::new(config.system_source.clone()),
             shared,
             store,
             config,
             wake_tx,
             home_service: None,
             is_open: false,
+            wanted: Wanted::default(),
             closed_at: None,
             snapshot_loading: false,
             snapshot_reload_queued: false,
@@ -85,6 +94,7 @@ impl Worker {
             published_at: None,
             pinned_query: String::new(),
             pinned_first: None,
+            websites: None,
         }
     }
 
@@ -101,6 +111,7 @@ impl Worker {
 
     pub(super) fn process_inbox(&mut self) {
         self.release_large_catalog_if_due();
+        self.give_up_late_system_lists();
         let inbox = self.take_inbox();
 
         if !inbox.picks.is_empty() {
@@ -112,13 +123,17 @@ impl Worker {
 
         for event in inbox.lifecycle {
             match event {
-                LifecycleEvent::Opened => self.handle_opened(),
+                LifecycleEvent::Opened { strings, wanted } => self.handle_opened(strings, wanted),
                 LifecycleEvent::Closed(closed_at) => self.handle_closed(closed_at),
             }
         }
 
         if let Some(loaded) = inbox.loaded_snapshot {
             self.handle_loaded_snapshot(loaded);
+        }
+
+        for list in inbox.system_lists {
+            self.handle_system_list(list);
         }
 
         if inbox.index_changed {
@@ -157,7 +172,7 @@ impl Worker {
     }
 
     fn sleep_until_woken(&self, rx: &mpsc::Receiver<()>) -> bool {
-        match self.release_deadline() {
+        match self.next_deadline() {
             Some(deadline) => {
                 let wait = deadline.saturating_duration_since((self.config.clock)());
                 !matches!(
@@ -167,6 +182,11 @@ impl Worker {
             }
             None => rx.recv().is_ok(),
         }
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        let deadlines = [self.release_deadline(), self.system.waits_until()];
+        deadlines.into_iter().flatten().min()
     }
 
     fn shutdown(&mut self) {
@@ -197,7 +217,7 @@ impl Worker {
             self.reload_picks_from_store();
         }
         for record in &picks {
-            self.picks.record(&record.query, record.path.clone());
+            self.picks.record(&record.query, record.address.clone());
         }
         self.pending_pick_saves.extend(picks);
         self.reanswer_query();
@@ -218,12 +238,13 @@ impl Worker {
         while let Some(record) = self.pending_pick_saves.pop_front() {
             let _ = self
                 .store
-                .save_search_window_pick(&record.query, &record.path);
+                .save_search_window_pick(&record.query, &record.address);
         }
     }
 
-    fn handle_opened(&mut self) {
+    fn handle_opened(&mut self, strings: &'static Strings, wanted: Wanted) {
         self.is_open = true;
+        self.wanted = wanted;
         self.closed_at = None;
         self.forget_query();
 
@@ -231,6 +252,11 @@ impl Worker {
         let boost_trie = BoostTrie::from_store(&self.store);
         self.recent_rows = local_recent_rows(&self.store);
         self.request_merged_recent();
+        self.websites = None;
+        if wanted == Wanted::Everything {
+            self.load_system_lists();
+            self.websites = Websites::from_settings(&self.store.snapshot(), strings);
+        }
 
         if let Some(active) = self.active_catalog.as_mut() {
             active.recompute_boosts(boost_trie);
@@ -397,7 +423,6 @@ impl Worker {
         self.active_catalog = Some(Catalog::new(snapshot, show_hidden, boost_trie, started_at));
         self.replacement_catalog = None;
         self.published_at = None;
-        self.pinned_first = None;
     }
 
     fn request_merged_recent(&mut self) {
@@ -433,6 +458,47 @@ impl Worker {
         self.recent_rows = merged_rows;
         if self.shows_recent_items() {
             self.reanswer_query();
+        }
+    }
+
+    /// Has to happen before the first answer: until the lists are asked for, nobody knows
+    /// that they are missing.
+    fn load_system_lists(&mut self) {
+        for load in self.system.lists_to_load((self.config.clock)()) {
+            self.load_in_background(load);
+        }
+    }
+
+    /// If no thread can be started, the results stop waiting for the list after a while.
+    fn load_in_background(&self, load: LoadList) {
+        let (shared, wake) = (self.shared.clone(), self.wake_tx.clone());
+        let perf_sink = self.config.perf_sink.clone();
+        let _ = std::thread::Builder::new()
+            .name("oriel-search-system".into())
+            .spawn(move || {
+                let started = Instant::now();
+                let list = load();
+                let (kind, entries) = (list.kind(), list.entry_count().to_string());
+                let ms = format!("{:.3}", started.elapsed().as_secs_f64() * 1000.0);
+                let mut inbox = shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
+                inbox.system_lists.push(list);
+                drop(inbox);
+                let _ = wake.try_send(());
+                perf_sink(
+                    "search_window_list",
+                    &[("list", kind), ("entries", &entries), ("ms", &ms)],
+                );
+            });
+    }
+
+    fn handle_system_list(&mut self, list: SystemList) {
+        self.system.accept(list);
+        self.reanswer_text_query();
+    }
+
+    fn give_up_late_system_lists(&mut self) {
+        if self.system.give_up_late_lists((self.config.clock)()) {
+            self.reanswer_text_query();
         }
     }
 
@@ -500,21 +566,14 @@ impl Worker {
         if is_blank_query(&request.text) {
             return true;
         }
-        match &self.active_catalog {
-            // The snapshot on its way may bring one: wait instead of flashing "unavailable".
-            None => !self.snapshot_loading,
-            Some(catalog) if catalog.is_complete() => true,
-            Some(catalog) => {
-                if catalog.entry_count() == 0 {
-                    return false;
-                }
-                let now = (self.config.clock)();
-                let interval_due = self
-                    .published_at
-                    .is_none_or(|last| now.saturating_duration_since(last) >= PUBLISH_INTERVAL);
-                self.query_is_keystroke || interval_due
-            }
+        if !self.active_catalog_is_building() {
+            return true;
         }
+        let now = (self.config.clock)();
+        let interval_due = self
+            .published_at
+            .is_none_or(|last| now.saturating_duration_since(last) >= PUBLISH_INTERVAL);
+        self.query_is_keystroke || interval_due
     }
 
     fn answer_current_query(&mut self) {
@@ -526,10 +585,8 @@ impl Worker {
         };
         if is_blank_query(&request.text) {
             self.answer_with_recent_items(request);
-        } else if self.active_catalog.is_some() {
-            self.answer_from_catalog(request);
         } else {
-            self.answer_unavailable(request);
+            self.answer_with_matches(request);
         }
     }
 
@@ -545,47 +602,84 @@ impl Worker {
         self.publish(results, 0, "recent");
     }
 
-    fn answer_unavailable(&mut self, request: QueryRequest) {
+    /// Leaves the query unanswered when newer input arrives while it is being evaluated.
+    fn answer_with_matches(&mut self, request: QueryRequest) {
+        let now = current_local_time();
+        let Some(files) = self.find_files(&request.text, now) else {
+            return;
+        };
+        let total_files = files.total_matches;
+        let mut all = self.find_everything(&request.text, now, files);
+        let complete = self.has_everything_arrived();
+        let first = settle_first_row(&mut all, complete, self.pinned_first.take());
+        let websites = self.websites.as_ref();
+        let website = websites.and_then(|websites| websites.row_for(&request.text));
+
         self.mark_query_answered();
-        self.last_status = (self.config.status_source)();
-        let results = Results::unavailable(
-            request.generation,
-            request.text,
-            self.current_status(),
-            self.elapsed_ms_since(request.started),
-        );
-        self.publish(results, 0, "unavailable");
+        self.pinned_first = first.kept;
+        let entries = self.searched_entries();
+        if website.is_none() && all.is_empty() && entries == 0 && !complete {
+            // Saying that there is nothing would be wrong, so the old results stay.
+            return;
+        }
+        self.published_at = Some((self.config.clock)());
+        let results = Results {
+            generation: request.generation,
+            text: request.text,
+            total_matches: total_files,
+            first_is_settled: website.is_some() || first.is_settled,
+            rows: website
+                .into_iter()
+                .chain(all.into_iter().map(|found| found.row))
+                .collect(),
+            status: self.current_status(),
+            complete,
+            elapsed_ms: self.elapsed_ms_since(request.started),
+        };
+        let source = match self.active_catalog {
+            Some(_) => "index",
+            None => "unavailable",
+        };
+        self.publish(results, entries, source);
     }
 
-    /// Leaves the query unanswered when newer input arrives while it is being evaluated.
-    fn answer_from_catalog(&mut self, request: QueryRequest) {
+    fn find_files(&mut self, text: &str, now: LocalDateTime) -> Option<FoundFiles> {
         let Some(catalog) = self.active_catalog.as_mut() else {
-            return;
+            self.last_status = (self.config.status_source)();
+            return Some(FoundFiles::default());
         };
-        let Some(evaluation) = catalog.evaluate(
-            &request.text,
-            current_local_time(),
-            &self.picks,
-            self.pinned_first,
-            || inbox_has_newer_query(&self.shared),
-        ) else {
-            return;
-        };
-        let entries = catalog.entry_count();
-        let complete = catalog.is_complete();
+        let has_newer_query = || inbox_has_newer_query(&self.shared);
+        catalog.evaluate(text, now, &self.picks, has_newer_query)
+    }
 
-        self.mark_query_answered();
-        self.pinned_first = evaluation.pinned;
-        self.published_at = Some((self.config.clock)());
-        let elapsed_ms = self.elapsed_ms_since(request.started);
-        let results = Results::indexed(
-            request.generation,
-            request.text,
-            evaluation,
-            complete,
-            elapsed_ms,
-        );
-        self.publish(results, entries, "index");
+    /// Among equally good matches programs come first, then settings, then files.
+    fn find_everything(
+        &mut self,
+        text: &str,
+        now: LocalDateTime,
+        mut found: FoundFiles,
+    ) -> Vec<Found> {
+        if self.wanted == Wanted::Files {
+            return merged([found.files]);
+        }
+        let system = self.system.find(text, now, &self.picks);
+        self.system
+            .remove_repeats(&mut found.files, &system.programs);
+        merged([system.programs, system.settings, found.files])
+    }
+
+    /// Nothing more will come for the current text.
+    fn has_everything_arrived(&self) -> bool {
+        let is_file_list_ready = match &self.active_catalog {
+            Some(catalog) => catalog.is_complete(),
+            None => !self.snapshot_loading,
+        };
+        let is_waiting = self.wanted == Wanted::Everything && self.system.is_waiting();
+        is_file_list_ready && !is_waiting
+    }
+
+    fn searched_entries(&self) -> usize {
+        self.active_catalog.as_ref().map_or(0, Catalog::entry_count)
     }
 
     fn current_status(&self) -> IndexStatus {
@@ -622,6 +716,7 @@ impl Worker {
 
     fn release_catalogs(&mut self) {
         self.replacement_catalog = None;
+        self.pinned_first = None;
         if let Some(catalog) = self.active_catalog.take() {
             let entries = catalog.entry_count();
             let bytes = catalog.corpus_heap_bytes();

@@ -1105,7 +1105,15 @@ Settings_SearchWindowDoubleCtrl	Ctrl zweimal drücken
 Settings_SearchWindowFullScreen	Bei Vollbild-Apps nicht reagieren
 Settings_SearchWindowTaken	Wird von einer anderen App verwendet
 Settings_SearchWindowNeedsModifier	{0} — Ctrl oder Alt hinzufügen oder eine Funktionstaste verwenden
+Settings_WebSearch	Websuche
+Settings_WebSearchExample	Zum Beispiel: g wetter
+Settings_WebSearchAdd	Hinzufügen
+Settings_WebSearchFormat	Schreiben Sie „Stichwort Adresse“. Die Adresse beginnt mit https:// und enthält {0} an der Stelle des Suchtexts.
 SearchWindow_ShortcutTaken	„{0}“ wird von einer anderen App verwendet und öffnet das Suchfenster daher nicht.
+SearchWindow_App	App
+SearchWindow_ControlPanel	Systemsteuerung
+SearchWindow_SearchWeb	{0} nach „{1}“ durchsuchen
+SearchWindow_CopyAddress	Webadresse kopieren
 Settings_IndexBuilding	Index: wird erstellt ({0} Einträge)
 Settings_IndexReady	Index: bereit ({0} Einträge)
 Settings_IndexDisabled	Index: deaktiviert

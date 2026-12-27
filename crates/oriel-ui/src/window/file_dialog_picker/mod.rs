@@ -2,6 +2,7 @@
 //! No references to it cross DispatchMessage, modal menus, prompts or teardown.
 use super::*;
 use crate::views::scroll;
+pub(in crate::window) use found::FoundItem;
 pub(super) use layout::frame_geometry;
 use layout::{BoxDip, Layout};
 use live::Preferences;
@@ -18,6 +19,7 @@ use std::{
 use worker::{Jobs, Update};
 
 mod folders;
+mod found;
 mod input;
 pub(super) mod ipc;
 mod layout;
@@ -104,6 +106,8 @@ fn run_initialized(req: PickerRequest) -> io::Result<PickerResponse> {
             return Err(io::Error::other(e));
         }
     };
+    let send = picker.jobs.sender();
+    registration.takes_found_items(move |item| send(Update::Found(item)));
     let response = picker.run(store, paths);
     drop(registration);
     picker.icons.detach(hwnd);
@@ -166,6 +170,8 @@ struct Picker {
     notice: Option<String>,
     dirty: bool,
     pending: Option<(PathBuf, bool)>,
+    /// The file to select as soon as the pending folder is there.
+    found_name: Option<String>,
     confirming: Option<u64>,
     response: Option<PickerResponse>,
 }
@@ -230,6 +236,7 @@ impl Picker {
             notice: None,
             dirty: true,
             pending: None,
+            found_name: None,
             confirming: None,
             response: None,
         })

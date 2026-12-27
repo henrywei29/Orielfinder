@@ -49,6 +49,10 @@ impl Model {
     pub fn entry(&self, row: usize) -> Option<&Entry> {
         self.entries.get(*self.rows.get(row)?)
     }
+    pub fn row_named(&self, name: &str) -> Option<usize> {
+        let is_it = |row: &usize| self.entry(*row).is_some_and(|e| e.name_string() == name);
+        (0..self.rows.len()).find(is_it)
+    }
     pub fn filters(&self) -> bool {
         self.req.mode != PickerMode::PickFolders && !self.req.file_types.is_empty()
     }

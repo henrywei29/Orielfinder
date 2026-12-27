@@ -1075,7 +1075,15 @@ Settings_SearchWindowDoubleCtrl	Ctrl 두 번 누르기
 Settings_SearchWindowFullScreen	전체 화면일 때 반응하지 않음
 Settings_SearchWindowTaken	다른 앱에서 사용 중
 Settings_SearchWindowNeedsModifier	{0} — Ctrl 또는 Alt를 추가하거나 기능 키를 사용하세요
+Settings_WebSearch	웹 검색
+Settings_WebSearchExample	예: g 날씨
+Settings_WebSearchAdd	추가
+Settings_WebSearchFormat	“키워드 주소” 형식으로 입력하세요. 주소는 https://로 시작하고 검색어 자리에 {0}을 넣습니다.
 SearchWindow_ShortcutTaken	“{0}”은(는) 다른 앱에서 사용 중이어서 검색 창이 열리지 않습니다.
+SearchWindow_App	앱
+SearchWindow_ControlPanel	제어판
+SearchWindow_SearchWeb	{0}에서 “{1}” 검색
+SearchWindow_CopyAddress	웹 주소 복사
 Settings_IndexBuilding	인덱스: 빌드 중(항목 {0}개)
 Settings_IndexReady	인덱스: 준비됨(항목 {0}개)
 Settings_IndexDisabled	인덱스: 비활성화됨

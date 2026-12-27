@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     geometry::Rect,
-    window::{appearance, appearance_assets, language},
+    window::{appearance, appearance_assets, language, platform::strings},
 };
 use oriel_core::{settings::Settings, view_mode::Metrics};
 use oriel_render::{spawn_gpu_init, DrawError, Frame, Gfx, GpuReceiver, TextEngine};
@@ -182,6 +182,7 @@ impl Surface {
             scrollbar: list.scrollbar(&self.layout),
             message,
             metrics: self.metrics,
+            strings: strings(),
             show_extensions: self.show_extensions,
             outline: self.outline,
             draw_icon: &draw_icon,

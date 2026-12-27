@@ -60,10 +60,11 @@ pub(super) fn card(controls: &[Control]) -> Option<Card> {
     } else {
         vec![shortcut]
     };
-    let card = Card::new(index(SWITCH)?)
+    let mut card = Card::new(index(SWITCH)?)
         .row(CardRow::new(buttons))
         .row(CardRow::new(vec![index(WARNING)?]))
         .row(CardRow::new(vec![index(FULL_SCREEN)?]));
+    card.rows.extend(web_search_rows::rows(controls));
     Some(card)
 }
 

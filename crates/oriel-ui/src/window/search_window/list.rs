@@ -2,15 +2,14 @@
 
 use super::{input::Movement, layout::Layout, rows::Row};
 use crate::views::scroll::{self, Axis};
-use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub(super) struct List {
     pub selected: usize,
     count: usize,
-    /// The selected result, once the user has moved to it. It stays selected when
+    /// The address of the selected result, once the user has moved to it. It stays selected when
     /// more results for the same text arrive.
-    chosen: Option<PathBuf>,
+    chosen: Option<String>,
     axis: Axis,
 }
 
@@ -37,7 +36,7 @@ impl List {
         let kept = self
             .chosen
             .as_deref()
-            .and_then(|path| position_of(rows, path));
+            .and_then(|address| rows.iter().position(|row| row.address() == address));
         if kept.is_none() {
             self.chosen = None;
         }
@@ -64,7 +63,7 @@ impl List {
             return;
         };
         self.selected = index;
-        self.chosen = Some(row.path.clone());
+        self.chosen = Some(row.address().into_owned());
         self.show_selected(layout);
     }
 
@@ -123,10 +122,6 @@ impl List {
             )
         })
     }
-}
-
-fn position_of(rows: &[Row], path: &Path) -> Option<usize> {
-    rows.iter().position(|row| row.path == path)
 }
 
 #[cfg(test)]

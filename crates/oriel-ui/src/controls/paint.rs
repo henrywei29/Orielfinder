@@ -191,6 +191,9 @@ pub fn edit_box_rect(card: [f32; 4]) -> [f32; 4] {
     let cy = (card[1] + card[3]) * 0.5;
     [card[2] - 250., cy - 17., card[2] - 16., cy + 17.]
 }
+/// The name in front of a wide text box ends a little before this distance from the card.
+const WIDE_BOX_LEFT: f32 = 180.;
+
 pub fn edit_content_rect(outer: [f32; 4], line_height: f32) -> [f32; 4] {
     let height = line_height.min((outer[3] - outer[1] - 4.).max(1.));
     let y = (outer[1] + outer[3] - height) * 0.5;
@@ -219,6 +222,9 @@ pub fn control_box_rect(control: &Control, card: [f32; 4]) -> [f32; 4] {
         r[0] = (card[2] - 346.).max(card[0] + 16.);
         r[1] = cy - 26.;
         r[3] = cy + 26.;
+    }
+    if matches!(&control.kind, Kind::TextBox(text) if text.is_wide) {
+        r[0] = r[0].min(card[0] + WIDE_BOX_LEFT);
     }
     r
 }
@@ -330,6 +336,8 @@ impl ControlText {
             reserved = 32. + control.glyph_indent();
         } else if control.glyph.is_some() {
             reserved = width - box_rect[0] + 16. + control.glyph_indent() + 12.;
+        } else if matches!(&control.kind, Kind::TextBox(text) if text.is_wide) {
+            reserved = width - box_rect[0] + 16. + 12.;
         }
         let value_width = if let Kind::Combo(combo) = &control.kind {
             let r = combo_text_rect(combo, box_rect, true);

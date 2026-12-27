@@ -45,6 +45,36 @@ fn empty_and_each_individual_filter() {
 }
 
 #[test]
+fn a_plain_name_has_words_and_nothing_else() {
+    for text in [
+        "report",
+        "quarterly report",
+        "\"final report\"",
+        "报告",
+        "size:abc",
+    ] {
+        assert!(parse(text).is_plain_name(), "{text}");
+    }
+    for text in [
+        "",
+        "  ",
+        "kind:image",
+        "report kind:image",
+        "report size:>1mb",
+        "report date:today",
+        "report ext:pdf",
+        "report file:",
+        "content:budget",
+        "report content:budget",
+        r"work\ report",
+        "rep*",
+        "rep?rt",
+    ] {
+        assert!(!parse(text).is_plain_name(), "{text}");
+    }
+}
+
+#[test]
 fn content_filters_preserve_literal_tokens() {
     for text in [
         r#"content:"multi word""#,

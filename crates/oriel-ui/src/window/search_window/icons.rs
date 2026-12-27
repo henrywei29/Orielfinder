@@ -1,19 +1,19 @@
 //! The icon of each row. The pictures come from the same places as in the file list.
 
-use super::{layout::BoxDip, rows::Row};
+use super::{
+    layout::BoxDip,
+    rows::{FileTarget, Row},
+};
 use crate::{
-    pane::icons::IconStore,
+    pane::icons::{IconStore, FILE_KEY},
     views::image::{draw_best_icon, Fit, IconChoices},
 };
 use oriel_fs::Entry;
 use oriel_render::Frame;
-use oriel_shell::{GenericKind, IconBitmap, IconService, IconSize};
-use std::{
-    collections::HashMap,
-    ops::Range,
-    path::{Path, PathBuf},
-    rc::Rc,
+use oriel_shell::{
+    GenericKind, IconBitmap, IconRequest, IconService, IconSize, IconSource, ItemId,
 };
+use std::{collections::HashMap, ops::Range, path::PathBuf, rc::Rc};
 
 /// Windows gives folders with this attribute an icon of their own.
 const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
@@ -45,10 +45,18 @@ struct KnownIcons {
 }
 
 struct IconRow {
+    address: String,
+    /// `None` if a glyph stands in front of the row.
+    icon: Option<RowIcon>,
+}
+
+struct RowIcon {
     path: PathBuf,
     /// Empty for a drive, whose "name" is its whole path.
     folder: PathBuf,
     entry: Entry,
+    /// Windows gets the icon with this and not with the path.
+    item: Option<ItemId>,
 }
 
 impl RowIcons {
@@ -96,10 +104,11 @@ impl RowIcons {
     }
 
     pub fn draw(&self, frame: &Frame<'_>, index: usize, place: BoxDip, ink: u32) {
-        let Some(row) = self.known.rows.get(index) else {
+        let row = self.known.rows.get(index);
+        let Some(icon) = row.and_then(|row| row.icon.as_ref()) else {
             return;
         };
-        let (store, entry, id) = (&self.known.store, &row.entry, index as u32);
+        let (store, entry, id) = (&self.known.store, &icon.entry, index as u32);
         let choices = IconChoices {
             extension: entry.extension(),
             is_dir: entry.is_dir(),
@@ -114,7 +123,7 @@ impl RowIcons {
             place,
             Fit::Fit,
             &choices,
-            || Some(row.path.clone()),
+            || Some(icon.path.clone()),
             style,
         );
     }
@@ -123,10 +132,11 @@ impl RowIcons {
 impl KnownIcons {
     /// Rows that were there before keep their icons, at whatever position they are now.
     fn show(&mut self, rows: &[Row], source: RowSource) {
-        let same_rows = rows
-            .iter()
-            .map(|row| &row.path)
-            .eq(self.rows.iter().map(|row| &row.path));
+        let same_rows = rows.len() == self.rows.len()
+            && rows
+                .iter()
+                .zip(&self.rows)
+                .all(|(new, old)| new.address() == old.address);
         if same_rows && source == self.source {
             return;
         }
@@ -140,18 +150,18 @@ impl KnownIcons {
     }
 
     fn move_icons(&mut self, rows: &[Row]) {
-        let new_numbers: HashMap<&Path, u32> = (0..)
+        let new_numbers: HashMap<_, u32> = (0..)
             .zip(rows)
-            .map(|(number, row)| (row.path.as_path(), number))
+            .map(|(number, row)| (row.address(), number))
             .collect();
         let old_rows = &self.rows;
         self.store.remap_by(&|old| {
             let row = old_rows.get(old as usize)?;
-            new_numbers.get(row.path.as_path()).copied()
+            new_numbers.get(row.address.as_str()).copied()
         });
     }
 
-    fn missing(&mut self, visible: Range<usize>) -> Option<Vec<oriel_shell::IconRequest>> {
+    fn missing(&mut self, visible: Range<usize>) -> Option<Vec<IconRequest>> {
         let Self {
             store,
             source,
@@ -161,64 +171,92 @@ impl KnownIcons {
         match source {
             RowSource::Index => {
                 let row = |number: u32| {
-                    let row = rows.get(number as usize)?;
-                    Some((&row.entry, row.folder.as_path()))
+                    let icon = rows.get(number as usize)?.icon.as_ref()?;
+                    Some((&icon.entry, icon.folder.as_path()))
                 };
-                store.plan_resolved(&row, numbers, visible)
+                let mut batch = store.plan_resolved(&row, numbers, visible)?;
+                for request in &mut batch {
+                    ask_for_item(request, rows);
+                }
+                Some(batch)
             }
             RowSource::Recent => {
-                let files = rows.iter().filter(|row| !row.entry.is_dir());
-                store.plan_types(files.map(|row| row.path.as_path()))
+                let icons = rows.iter().filter_map(|row| row.icon.as_ref());
+                let files = icons.filter(|icon| !icon.entry.is_dir());
+                store.plan_types(files.map(|icon| icon.path.as_path()))
             }
         }
     }
 }
 
+/// The icon store knows only files. Where a row is something else, Windows is asked for
+/// the icon of that instead.
+fn ask_for_item(request: &mut IconRequest, rows: &[IconRow]) {
+    if request.key & FILE_KEY == 0 {
+        return;
+    }
+    let row = rows.get((request.key & !FILE_KEY) as usize);
+    if let Some(item) = row.and_then(|row| row.icon.as_ref()?.item.clone()) {
+        request.source = IconSource::Item(item);
+    }
+}
+
 impl IconRow {
     fn new(row: &Row) -> Self {
-        let units = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
-        let path = row.path.clone();
+        let icon = match (row.file(), row.item()) {
+            (Some(file), _) => Some(RowIcon::of_file(&row.name, file)),
+            (None, Some(item)) => Some(RowIcon::of_item(item)),
+            (None, None) => None,
+        };
+        Self {
+            address: row.address().into_owned(),
+            icon,
+        }
+    }
+}
+
+impl RowIcon {
+    fn of_file(name: &str, file: &FileTarget) -> Self {
+        let path = file.path.clone();
         let (folder, entry) = match path.parent() {
-            Some(folder) => (
-                folder.to_owned(),
-                Entry::unkeyed(&units(&row.name), row.attributes, 0, 0),
-            ),
+            Some(folder) => (folder.to_owned(), entry(name, file.attributes)),
             None => {
-                let attributes = row.attributes | FILE_ATTRIBUTE_SYSTEM;
-                let name = units(&path.to_string_lossy());
-                (PathBuf::new(), Entry::unkeyed(&name, attributes, 0, 0))
+                let attributes = file.attributes | FILE_ATTRIBUTE_SYSTEM;
+                (PathBuf::new(), entry(&path.to_string_lossy(), attributes))
             }
         };
         Self {
             path,
             folder,
             entry,
+            item: None,
         }
     }
+
+    /// Until its own icon is there, the row has the one of all programs.
+    fn of_item(item: &ItemId) -> Self {
+        Self {
+            path: PathBuf::new(),
+            folder: PathBuf::new(),
+            entry: entry("program.exe", 0),
+            item: Some(item.clone()),
+        }
+    }
+}
+
+fn entry(name: &str, attributes: u32) -> Entry {
+    let name: Vec<u16> = name.encode_utf16().collect();
+    Entry::unkeyed(&name, attributes, 0, 0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oriel_shell::IconSource;
+    use std::path::Path;
 
     const FILE: u32 = 0x20;
     const FOLDER: u32 = 0x10;
     const READ_ONLY_FOLDER: u32 = 0x11;
-
-    fn row(path: &str, attributes: u32) -> Row {
-        let path = PathBuf::from(path);
-        let name = path.file_name().unwrap_or(path.as_os_str());
-        Row {
-            name: name.to_string_lossy().into_owned(),
-            folder_display: String::new(),
-            is_dir: attributes & FOLDER != 0,
-            extension: String::new(),
-            attributes,
-            matched_utf16: Vec::new(),
-            path,
-        }
-    }
 
     /// The files that the icon service would read.
     fn files_to_read(rows: &[Row], source: RowSource) -> Vec<PathBuf> {
@@ -227,8 +265,8 @@ mod tests {
         paths_in(known.missing(0..rows.len()))
     }
 
-    fn paths_in(batch: Option<Vec<oriel_shell::IconRequest>>) -> Vec<PathBuf> {
-        let path = |request: oriel_shell::IconRequest| match request.source {
+    fn paths_in(batch: Option<Vec<IconRequest>>) -> Vec<PathBuf> {
+        let path = |request: IconRequest| match request.source {
             IconSource::Path { path, .. } => Some(path),
             _ => None,
         };
@@ -238,10 +276,10 @@ mod tests {
     #[test]
     fn programs_and_marked_folders_of_the_index_have_their_own_icons() {
         let rows = [
-            row(r"C:\Tools\setup.exe", FILE),
-            row(r"C:\Tools\notes.txt", FILE),
-            row(r"C:\Tools", FOLDER),
-            row(r"C:\Music", READ_ONLY_FOLDER),
+            Row::at(r"C:\Tools\setup.exe", FILE),
+            Row::at(r"C:\Tools\notes.txt", FILE),
+            Row::at(r"C:\Tools", FOLDER),
+            Row::at(r"C:\Music", READ_ONLY_FOLDER),
         ];
         assert_eq!(
             files_to_read(&rows, RowSource::Index),
@@ -251,16 +289,16 @@ mod tests {
 
     #[test]
     fn a_drive_has_its_own_icon() {
-        let rows = [row(r"D:\", FOLDER)];
+        let rows = [Row::at(r"D:\", FOLDER)];
         assert_eq!(files_to_read(&rows, RowSource::Index), [Path::new(r"D:\")]);
     }
 
     #[test]
     fn recent_files_are_never_read() {
         let rows = [
-            row(r"\\server\share\setup.exe", FILE),
-            row(r"\\server\share\link.lnk", FILE),
-            row(r"\\server\share\Music", READ_ONLY_FOLDER),
+            Row::at(r"\\server\share\setup.exe", FILE),
+            Row::at(r"\\server\share\link.lnk", FILE),
+            Row::at(r"\\server\share\Music", READ_ONLY_FOLDER),
         ];
         assert!(files_to_read(&rows, RowSource::Recent).is_empty());
         assert_eq!(files_to_read(&rows, RowSource::Index).len(), 3);
@@ -269,7 +307,7 @@ mod tests {
     #[test]
     fn a_row_keeps_its_icon_when_it_moves() {
         let mut known = KnownIcons::default();
-        let [first, second] = [row(r"C:\a.exe", FILE), row(r"C:\b.exe", FILE)];
+        let [first, second] = [Row::at(r"C:\a.exe", FILE), Row::at(r"C:\b.exe", FILE)];
         known.show(&[first.clone(), second.clone()], RowSource::Index);
         assert_eq!(paths_in(known.missing(0..2)).len(), 2);
 
@@ -279,12 +317,12 @@ mod tests {
             stride: 4,
             pixels: vec![255; 4].into(),
         };
-        let key = crate::pane::icons::FILE_KEY | 1;
+        let key = FILE_KEY | 1;
         assert!(known.store.accept(known.store.generation, key, Ok(icon)));
 
         known.show(&[second.clone(), first.clone()], RowSource::Index);
         assert!(known.store.per_file_icon(0).is_some());
-        assert_eq!(paths_in(known.missing(0..2)), [first.path]);
+        assert_eq!(paths_in(known.missing(0..2)), [Path::new(r"C:\a.exe")]);
 
         known.show(&[second], RowSource::Recent);
         assert!(known.store.per_file_icon(0).is_none());

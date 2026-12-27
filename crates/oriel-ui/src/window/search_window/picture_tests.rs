@@ -7,15 +7,21 @@ use super::{
     list::List,
     native,
     paint::{Cache, Scene},
-    rows::Row,
+    rows::{Row, Setting, Target},
 };
 use crate::{
     geometry::Rect,
     theme::{self, Palette, SysColors},
+    window::platform::strings,
 };
 use oriel_core::view_mode::Metrics;
 use oriel_render::{Frame, Gfx, TextEngine, TextStyle};
-use std::path::PathBuf;
+use oriel_search::SearchQuery;
+use oriel_shell::{
+    system_items::{ControlPanelItem, Program, WindowsSetting},
+    ItemId,
+};
+use std::{path::PathBuf, sync::Arc};
 use windows::Win32::Foundation::HWND;
 
 const FILE: u32 = 0x20;
@@ -70,6 +76,7 @@ impl Picture {
             scrollbar: list.scrollbar(&layout),
             message: shown.message,
             metrics,
+            strings: strings(),
             show_extensions: true,
             outline: true,
             draw_icon: &draw_placeholder_icon,
@@ -178,10 +185,12 @@ impl Picture {
     }
 }
 
+const PLACEHOLDER: u32 = 0x808080;
+
 fn draw_placeholder_icon(frame: &Frame<'_>, _: usize, place: BoxDip, _: u32) {
     let [left, top, right, bottom] = place;
     let inner = [left + 2.0, top + 2.0, right - 2.0, bottom - 2.0];
-    frame.rounded_fill(inner, 2.0, theme::PaintColor::opaque(0x808080));
+    frame.rounded_fill(inner, 2.0, theme::PaintColor::opaque(PLACEHOLDER));
 }
 
 /// The text box is a native window and not in the picture. Its text shows where it is.
@@ -208,17 +217,12 @@ fn draw_query(
 }
 
 fn row(folder: &str, name: &str, attributes: u32, matched: &[(usize, usize)]) -> Row {
-    let path = PathBuf::from(folder).join(name);
-    let extension = path.extension().unwrap_or_default();
-    Row {
-        name: name.into(),
-        folder_display: folder.into(),
-        is_dir: attributes == FOLDER,
-        extension: extension.to_string_lossy().into_owned(),
-        attributes,
-        matched_utf16: matched.iter().map(|&(start, end)| start..end).collect(),
-        path,
+    let mut row = Row::at(&format!(r"{folder}\{name}"), attributes);
+    row.matched_utf16 = matched.iter().map(|&(start, end)| start..end).collect();
+    if let Target::File(file) = &mut row.target {
+        file.folder_display = folder.into();
     }
+    row
 }
 
 fn results() -> Shown {
@@ -249,6 +253,49 @@ fn results() -> Shown {
             row(r"D:\Work", "report (1).docx", FILE, &[(0, 6)]),
         ],
         hover: Some(2),
+        ..Shown::default()
+    }
+}
+
+fn windows_setting(name: &str, glyph: Option<char>) -> Setting {
+    Setting::Windows(WindowsSetting {
+        name: name.into(),
+        keywords: Vec::new(),
+        link: "ms-settings:display".into(),
+        glyph,
+        is_page: true,
+    })
+}
+
+/// A program, three settings, a file and a website.
+fn system_items() -> Shown {
+    let text = "disp";
+    let query = SearchQuery::parse(text, crate::window::search::worker::now());
+    let program = Program {
+        name: "DisplayFusion".into(),
+        app_id: "DisplayFusion".into(),
+        file: None,
+        item: ItemId::desktop_for_test(),
+    };
+    let task = Setting::ControlPanel(ControlPanelItem {
+        name: "Make text display larger or smaller".into(),
+        address: "::{control panel}".into(),
+        item: ItemId::desktop_for_test(),
+    });
+    let setting = |setting| Row::setting(Arc::new(setting), &query);
+    Shown {
+        query: text,
+        rows: vec![
+            Row::program(Arc::new(program), &query),
+            setting(windows_setting("Display", Some('\u{E7F4}'))),
+            setting(windows_setting("Display resolution", None)),
+            setting(task),
+            row(r"D:\Work", "display.docx", FILE, &[(0, 4)]),
+            Row::website(
+                "Search Google for “disp”".into(),
+                "https://a.com/disp".into(),
+            ),
+        ],
         ..Shown::default()
     }
 }
@@ -335,6 +382,30 @@ fn high_contrast_uses_no_colors_of_its_own() {
         let letters = picture.layout.row(index, 0.0).text;
         let tint = picture.tint_of_letters(letters, picture.background_of(index));
         assert!(tint < 0.05, "row {index}: {tint}");
+    }
+}
+
+#[test]
+fn settings_of_windows_and_websites_have_a_sign_and_the_others_an_icon() {
+    for (name, palette) in palettes() {
+        let picture =
+            Picture::new(&system_items(), palette, 96).save(&format!("system-items-{name}"));
+        let has_icon = |index: usize| {
+            let icon = picture.colors_in(picture.layout.row(index, 0.0).icon);
+            icon.contains(&PLACEHOLDER.to_be_bytes()[1..].try_into().unwrap())
+        };
+        assert_eq!(
+            [0, 1, 2, 3, 4, 5].map(has_icon),
+            [true, false, false, true, true, false]
+        );
+        let [display, gear, globe] =
+            [1, 2, 5].map(|index| picture.colors_in(picture.layout.row(index, 0.0).icon));
+        let background = picture.background_of(1);
+        for sign in [&display, &gear, &globe] {
+            assert!(sign.iter().any(|&color| color != background), "{name}");
+        }
+        assert_ne!(display, gear, "{name}");
+        assert_ne!(gear, globe, "{name}");
     }
 }
 

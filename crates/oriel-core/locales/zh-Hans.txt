@@ -996,7 +996,15 @@ Settings_SearchWindowDoubleCtrl	双击 Ctrl
 Settings_SearchWindowFullScreen	全屏时不响应
 Settings_SearchWindowTaken	已被其他程序占用
 Settings_SearchWindowNeedsModifier	{0} — 请加上 Ctrl 或 Alt，或者用功能键
+Settings_WebSearch	网页搜索
+Settings_WebSearchExample	例如：g 天气
+Settings_WebSearchAdd	添加
+Settings_WebSearchFormat	请写成“关键词 网址”。网址以 https:// 开头，要搜的文字写成 {0}。
 SearchWindow_ShortcutTaken	“{0}”已被其他程序占用，按下后不会打开搜索窗。
+SearchWindow_App	应用
+SearchWindow_ControlPanel	控制面板
+SearchWindow_SearchWeb	用 {0} 搜索“{1}”
+SearchWindow_CopyAddress	复制网址
 Settings_IndexBuilding	索引：正在建立（{0} 项）
 Settings_IndexReady	索引：就绪（{0} 项）
 Settings_IndexDisabled	索引：已禁用

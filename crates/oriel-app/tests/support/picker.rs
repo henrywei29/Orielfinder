@@ -1,11 +1,13 @@
 //! Opens OrielFolder's own open dialog the way it does for other programs.
+// Each test program needs only one of the two ways.
+#![allow(dead_code)]
 use crate::support::Fixture;
 use oriel_core::{
     file_dialog::{PickerMode, PickerRequest, PickerResponse, PICKER_READY},
-    identity::CURRENT,
+    identity::{scoped, CURRENT},
 };
 use std::{
-    fs::File,
+    fs::{File, OpenOptions},
     io::{Read, Write},
     os::windows::io::{AsRawHandle, FromRawHandle},
     path::Path,
@@ -26,15 +28,17 @@ use windows::{
 };
 
 pub struct Picker {
-    process: Child,
+    /// Only if the dialog has a process of its own.
+    process: Option<Child>,
     pipe: File,
     pub hwnd: HWND,
 }
 
 impl Picker {
+    /// In a process of its own, as if the program was not running yet.
     pub fn open(fixture: &Fixture, folder: &Path) -> Self {
-        let name = format!(r"\\.\pipe\oriel-test-picker-{}", std::process::id());
-        let mut pipe = listen(&name);
+        let name = pipe_name();
+        let pipe = listen(&name);
         let process = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
             .env("LOCALAPPDATA", &fixture.root)
             .env("USERPROFILE", &fixture.root)
@@ -43,16 +47,24 @@ impl Picker {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        // SAFETY: a live pipe without overlapped calls. An error only means
-        // that the dialog was faster and is connected already.
-        let _ = unsafe { ConnectNamedPipe(HANDLE(pipe.as_raw_handle()), None) };
-        let mut ready = [0];
-        pipe.read_exact(&mut ready).unwrap();
-        assert_eq!(ready, [PICKER_READY]);
-        send_frame(&mut pipe, &open_file_in(folder).to_json_string());
-        let hwnd = wait_for_window(process.id());
+        let hwnd = answer(&pipe, folder, process.id());
         Self {
-            process,
+            process: Some(process),
+            pipe,
+            hwnd,
+        }
+    }
+
+    /// In the program that is already running with this scope.
+    pub fn open_in(scope: &str, process: u32, folder: &Path) -> Self {
+        let name = pipe_name();
+        let pipe = listen(&name);
+        let hub = scoped(CURRENT.filedlg_pipe_name, Some(scope));
+        let hub = format!(r"\\.\pipe\{hub}.hub");
+        send_frame(&OpenOptions::new().write(true).open(hub).unwrap(), &name);
+        let hwnd = answer(&pipe, folder, process);
+        Self {
+            process: None,
             pipe,
             hwnd,
         }
@@ -61,18 +73,38 @@ impl Picker {
     pub fn cancel(mut self) {
         // SAFETY: an integer-only message to this test's own dialog.
         unsafe { PostMessageW(self.hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
-        let answer = PickerResponse::from_json_str(&read_frame(&mut self.pipe)).unwrap();
+        let answer = PickerResponse::from_json_str(&read_frame(&self.pipe)).unwrap();
         assert_eq!(answer, PickerResponse::Cancelled);
-        assert!(self.process.wait().unwrap().success());
+        if let Some(process) = &mut self.process {
+            assert!(process.wait().unwrap().success());
+        }
     }
 }
 
 impl Drop for Picker {
     fn drop(&mut self) {
         // Still running only if the test failed. This is its own child process.
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        if let Some(process) = &mut self.process {
+            let _ = process.kill();
+            let _ = process.wait();
+        }
     }
+}
+
+fn pipe_name() -> String {
+    format!(r"\\.\pipe\oriel-test-picker-{}", std::process::id())
+}
+
+/// Tells the program at the other end what the dialog is for, and waits for the dialog.
+fn answer(mut pipe: &File, folder: &Path, process: u32) -> HWND {
+    // SAFETY: a live pipe without overlapped calls. An error only means
+    // that the dialog was faster and is connected already.
+    let _ = unsafe { ConnectNamedPipe(HANDLE(pipe.as_raw_handle()), None) };
+    let mut ready = [0];
+    pipe.read_exact(&mut ready).unwrap();
+    assert_eq!(ready, [PICKER_READY]);
+    send_frame(pipe, &open_file_in(folder).to_json_string());
+    wait_for_window(process)
 }
 
 fn listen(name: &str) -> File {
@@ -111,12 +143,12 @@ fn open_file_in(folder: &Path) -> PickerRequest {
     }
 }
 
-fn send_frame(pipe: &mut File, text: &str) {
+fn send_frame(mut pipe: &File, text: &str) {
     pipe.write_all(&(text.len() as u32).to_le_bytes()).unwrap();
     pipe.write_all(text.as_bytes()).unwrap();
 }
 
-fn read_frame(pipe: &mut File) -> String {
+fn read_frame(mut pipe: &File) -> String {
     let mut length = [0; 4];
     pipe.read_exact(&mut length).unwrap();
     let mut text = vec![0; u32::from_le_bytes(length) as usize];

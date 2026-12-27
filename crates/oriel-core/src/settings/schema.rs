@@ -254,6 +254,10 @@ fn sidebar_layout(value: &Value) -> bool {
 fn roots(value: &Value) -> bool {
     value.is_null() || paths(value)
 }
+/// An empty text stands for the usual searches.
+fn web_searches(value: &Value) -> bool {
+    value.as_str() == Some("") || array(value)
+}
 fn bindings(value: &Value) -> bool {
     value.as_str().is_some_and(|s| {
         s.is_empty()
@@ -665,6 +669,8 @@ pub static SETTINGS: &[SettingSpec] = &[
     b!("SearchWindowEnabled", false, Instant, true),
     t!("SearchWindowShortcut", "DoubleCtrl", [], Instant, true),
     b!("SearchWindowIgnoreFullscreen", true, Instant, true),
+    b!("SearchWindowWebEnabled", true, NextUse, true),
+    j!("SearchWindowWebJson", "", web_searches, NextUse, true),
     s!(
         "RecentItemsJson",
         [],

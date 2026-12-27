@@ -285,27 +285,27 @@ mod tests {
         assert!(!can_show(Path::new("sftp://host/b.txt")));
     }
 
+    /// Far away from every screen.
+    fn window(role: WINDOW_EX_STYLE, style: WINDOW_STYLE) -> HWND {
+        const AWAY: i32 = -32_000;
+        const SIZE: i32 = 8;
+        let (class, title) = (w!("STATIC"), w!(""));
+        // SAFETY: a class of Windows, and no pointers but the two texts.
+        unsafe {
+            CreateWindowExW(
+                role, class, title, style, AWAY, AWAY, SIZE, SIZE, None, None, None, None,
+            )
+        }
+        .unwrap()
+    }
+
     #[test]
     fn the_window_changes_its_role_and_back() {
         const TOP: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0 | WS_EX_TOPMOST.0);
-        // SAFETY: a window of a class of Windows that is never shown.
-        let hwnd = unsafe {
-            CreateWindowExW(
-                WS_EX_APPWINDOW,
-                w!("STATIC"),
-                w!(""),
-                WS_POPUP,
-                0,
-                0,
-                10,
-                10,
-                None,
-                None,
-                None,
-                None,
-            )
-        }
-        .unwrap();
+        // From now on Windows ignores HWND_TOPMOST the first time, as in the real program,
+        // where the main window is there before the preview.
+        let main_window = window(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, WS_POPUP | WS_VISIBLE);
+        let hwnd = window(WS_EX_APPWINDOW, WS_POPUP);
         let role = || {
             // SAFETY: a query about the window from above.
             let style = WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32);
@@ -317,7 +317,9 @@ mod tests {
             set_tool_window(hwnd, true).unwrap();
             assert_eq!(role(), TOP);
         }
-        // SAFETY: created above on this thread.
-        unsafe { DestroyWindow(hwnd) }.unwrap();
+        for window in [hwnd, main_window] {
+            // SAFETY: created above on this thread.
+            unsafe { DestroyWindow(window) }.unwrap();
+        }
     }
 }

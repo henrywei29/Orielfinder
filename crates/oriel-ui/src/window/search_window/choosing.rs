@@ -5,18 +5,22 @@ use super::{
     native,
     opening::Closing,
     pending::RowAction,
-    rows::Row,
+    rows::{Row, Target},
     thread::{rows_in, shown, SearchWindow},
 };
 use crate::{
     pane::{
-        context_menu::{search_result_menu, Cmd, SearchResultInfo},
+        context_menu::{search_result_menu, Cmd, FoundFileInfo, SearchResultInfo},
         menus::{Origin, Popup},
     },
-    window::{platform::strings, popup},
+    window::{file_dialog_picker::FoundItem, hub, platform::strings, popup},
 };
 use oriel_core::{launch::select_parent, location::VirtualLocation};
-use std::time::Instant;
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 use windows::Win32::UI::{
     Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT},
     WindowsAndMessaging::MSG,
@@ -80,14 +84,34 @@ impl SearchWindow {
         let Some(row) = self.rows().get(index).cloned() else {
             return;
         };
-        let was_chosen = matches!(command, Cmd::Open | Cmd::OpenContainingFolder);
+        let was_chosen = matches!(command, Cmd::Open | Cmd::OpenContainingFolder)
+            && !matches!(row.target, Target::Website(_));
         if let (true, Some(results)) = (was_chosen, &self.results) {
-            self.engine.record_pick(&results.text, &row.path);
+            self.engine.record_pick(&results.text, &row.address());
+        }
+        if *command == Cmd::Open && self.give_to_dialog(&row) {
+            self.close(Closing::Dismissed);
+            return;
         }
         native::let_others_come_to_front();
         match self.actions.run(command, &row) {
             Ok(()) => self.close(closing_after(command)),
             Err(text) => self.show_failure(text),
+        }
+    }
+
+    /// If the user has come from one of the program's own open and save dialogs, the
+    /// result is for that dialog. False if not, or if the dialog cannot show it.
+    pub fn give_to_dialog(&self, row: &Row) -> bool {
+        match &row.target {
+            Target::File(file) if VirtualLocation::from_path(&file.path).is_none() => {
+                let item = FoundItem {
+                    path: file.path.clone(),
+                    is_dir: file.is_dir,
+                };
+                hub::give_to_file_dialog(self.front_before, item)
+            }
+            _ => false,
         }
     }
 
@@ -102,12 +126,13 @@ impl SearchWindow {
         let menu = Popup {
             nodes: search_result_menu(strings(), menu_info(&row)),
             point,
+            // `run_command` knows the row, so nobody asks this.
             origin: Origin::Folder {
                 blank: false,
-                items: vec![row.path.clone()],
-                only_folders: row.is_dir,
+                items: Vec::new(),
+                only_folders: false,
                 clicked: None,
-                folder: row.path.parent().unwrap_or(&row.path).to_owned(),
+                folder: PathBuf::new(),
             },
             kind: "search_window",
             keyboard: opened_with == OpenedWith::Keyboard,
@@ -138,18 +163,30 @@ fn is_repeated(message: &MSG) -> bool {
 /// Copying opens nothing, so the user goes on where they were before.
 fn closing_after(command: &Cmd) -> Closing {
     match command {
-        Cmd::Copy | Cmd::CopyPath => Closing::Dismissed,
+        Cmd::Copy | Cmd::CopyPath | Cmd::CopyAddress => Closing::Dismissed,
         _ => Closing::ResultOpened,
     }
 }
 
 fn menu_info(row: &Row) -> SearchResultInfo<'_> {
-    SearchResultInfo {
-        dir: row.is_dir,
-        ext: &row.extension,
-        in_folder: select_parent(&row.path).is_some(),
-        local: VirtualLocation::from_path(&row.path).is_none(),
+    match &row.target {
+        Target::File(file) => SearchResultInfo::File(FoundFileInfo {
+            dir: file.is_dir,
+            ext: &file.extension,
+            in_folder: select_parent(&file.path).is_some(),
+            local: VirtualLocation::from_path(&file.path).is_none(),
+        }),
+        Target::Program(program) => {
+            SearchResultInfo::Program(program.file.as_deref().map(extension_of))
+        }
+        Target::Setting(_) => SearchResultInfo::Setting,
+        Target::Website(_) => SearchResultInfo::Website,
     }
+}
+
+fn extension_of(file: &Path) -> &str {
+    let extension = file.extension().and_then(OsStr::to_str);
+    extension.unwrap_or_default()
 }
 
 fn modifiers() -> Modifiers {
@@ -165,20 +202,12 @@ fn modifiers() -> Modifiers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn info(path: &str) -> (bool, bool) {
-        let row = Row {
-            name: String::new(),
-            path: PathBuf::from(path),
-            folder_display: String::new(),
-            is_dir: false,
-            extension: "txt".into(),
-            attributes: 0,
-            matched_utf16: Vec::new(),
-        };
-        let info = menu_info(&row);
-        (info.in_folder, info.local)
+        match menu_info(&Row::at(path, 0)) {
+            SearchResultInfo::File(info) => (info.in_folder, info.local),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

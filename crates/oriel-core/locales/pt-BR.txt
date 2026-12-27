@@ -1103,7 +1103,15 @@ Settings_SearchWindowDoubleCtrl	Pressionar Ctrl duas vezes
 Settings_SearchWindowFullScreen	Não responder quando um aplicativo estiver em tela cheia
 Settings_SearchWindowTaken	Em uso por outro aplicativo
 Settings_SearchWindowNeedsModifier	{0} — Adicione Ctrl ou Alt, ou use uma tecla de função
+Settings_WebSearch	Pesquisa na web
+Settings_WebSearchExample	Por exemplo: g clima
+Settings_WebSearchAdd	Adicionar
+Settings_WebSearchFormat	Escreva “palavra-chave endereço”. O endereço começa com https:// e tem {0} no lugar do texto pesquisado.
 SearchWindow_ShortcutTaken	“{0}” está em uso por outro aplicativo e, por isso, não abre a janela de pesquisa.
+SearchWindow_App	Aplicativo
+SearchWindow_ControlPanel	Painel de Controle
+SearchWindow_SearchWeb	Pesquisar “{1}” no {0}
+SearchWindow_CopyAddress	Copiar endereço da web
 Settings_IndexBuilding	Índice: em construção ({0} entradas)
 Settings_IndexReady	Índice: pronto ({0} entradas)
 Settings_IndexDisabled	Índice: desabilitado

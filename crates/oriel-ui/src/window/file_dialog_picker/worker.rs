@@ -12,6 +12,7 @@ pub(super) enum Update {
     Listing(u64, PathBuf, Option<Vec<Entry>>, bool),
     Confirm(u64, model::Action),
     Created(u64, PathBuf, io::Result<()>),
+    Found(FoundItem),
 }
 
 pub(super) struct Jobs {
@@ -39,7 +40,7 @@ impl Jobs {
         }
     }
     // Only the owned channel carries data. The HWND receives a pointer-free wake.
-    fn sender(&self) -> impl Fn(Update) + Send + 'static {
+    pub fn sender(&self) -> impl Fn(Update) + Send + 'static {
         let tx = self.tx.clone();
         let slot = self.slot.clone();
         move |update| {

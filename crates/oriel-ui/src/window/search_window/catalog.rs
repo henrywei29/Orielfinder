@@ -1,15 +1,15 @@
-//! Progressive `IndexSnapshot -> Corpus` builder, query evaluator, and first-row stabilizer.
+//! Progressive `IndexSnapshot -> Corpus` builder and query evaluator.
 
 use super::{
     boosts::{BoostTable, BoostTrie},
-    rows::{row_from_corpus, Row},
+    found::Found,
+    rows::row_from_corpus,
     SEARCH_RESULT_LIMIT,
 };
 use crate::window::search::worker::entry_flags;
 use oriel_fs::index::{IndexSnapshot, Subtree};
 use oriel_search::{
-    tokenize, AppendEntry, Corpus, EntryId, LocalDateTime, MatchClass, Picks, SearchHooks,
-    SearchQuery, SearchResult, Session,
+    tokenize, AppendEntry, Corpus, EntryId, LocalDateTime, Picks, SearchHooks, SearchQuery, Session,
 };
 use std::{
     sync::Arc,
@@ -20,93 +20,6 @@ use std::{
 pub(super) struct CatalogKey {
     pub content_version: u64,
     pub show_hidden: bool,
-}
-
-/// Stability tier of an already-published first row while the corpus is still streaming.
-/// Ordered from weakest to strongest so `new_tier > old_tier` means strictly stronger.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum SteadyTier {
-    Prefix,
-    Exact,
-    Picked,
-}
-
-impl SteadyTier {
-    pub(super) fn of(result: SearchResult, picked_entry: Option<EntryId>) -> Option<Self> {
-        if picked_entry == Some(result.entry) {
-            Some(Self::Picked)
-        } else {
-            match result.class {
-                MatchClass::Exact => Some(Self::Exact),
-                MatchClass::Prefix => Some(Self::Prefix),
-                _ => None,
-            }
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Stabilization {
-    pub pinned: Option<SearchResult>,
-    pub first_is_settled: bool,
-}
-
-/// Pure streaming first-row stabilizer:
-/// - Once `complete` is true, canonical ranking order is kept untouched and `first_is_settled` is true.
-/// - While incomplete, an already-published steady first row (`Picked`, `Exact`, or `Prefix`) stays
-///   at index 0 unless replaced by a strictly stronger tier (`Picked` > `Exact` > `Prefix`).
-///   Better-ranked entries of the same tier sit immediately behind the pinned first row.
-pub(super) fn stabilize_first_row(
-    ranked: &mut Vec<SearchResult>,
-    limit: usize,
-    complete: bool,
-    previous_pinned: Option<SearchResult>,
-    picked_entry: Option<EntryId>,
-) -> Stabilization {
-    if complete {
-        return Stabilization {
-            pinned: None,
-            first_is_settled: true,
-        };
-    }
-    let Some(&candidate) = ranked.first() else {
-        return Stabilization {
-            pinned: None,
-            first_is_settled: false,
-        };
-    };
-    let candidate_tier = SteadyTier::of(candidate, picked_entry);
-    let candidate_decision = Stabilization {
-        pinned: candidate_tier.map(|_| candidate),
-        first_is_settled: candidate_tier.is_some(),
-    };
-
-    let Some(prev) = previous_pinned else {
-        return candidate_decision;
-    };
-    let Some(prev_tier) = SteadyTier::of(prev, picked_entry) else {
-        return candidate_decision;
-    };
-    if candidate_tier.is_some_and(|new_tier| new_tier > prev_tier) {
-        return candidate_decision;
-    }
-
-    keep_at_front(ranked, prev, limit);
-    Stabilization {
-        pinned: Some(prev),
-        first_is_settled: true,
-    }
-}
-
-fn keep_at_front(ranked: &mut Vec<SearchResult>, pinned: SearchResult, limit: usize) {
-    if let Some(pos) = ranked.iter().position(|r| r.entry == pinned.entry) {
-        if pos > 0 {
-            ranked[..=pos].rotate_right(1);
-        }
-    } else if limit > 0 {
-        ranked.insert(0, pinned);
-        ranked.truncate(limit);
-    }
 }
 
 /// Pane search answers `content:...` through Windows Search. The search window only knows names,
@@ -120,11 +33,11 @@ pub(super) fn is_content_query(text: &str, parsed: &SearchQuery) -> bool {
         })
 }
 
-pub(super) struct QueryEvaluation {
-    pub rows: Vec<Row>,
+#[derive(Default)]
+pub(super) struct FoundFiles {
+    /// The best ones, in order.
+    pub files: Vec<Found>,
     pub total_matches: usize,
-    pub pinned: Option<SearchResult>,
-    pub first_is_settled: bool,
 }
 
 struct ActiveBuild {
@@ -240,17 +153,11 @@ impl Catalog {
         text: &str,
         now: LocalDateTime,
         picks: &Picks,
-        previous_pinned: Option<SearchResult>,
         superseded: impl Fn() -> bool,
-    ) -> Option<QueryEvaluation> {
+    ) -> Option<FoundFiles> {
         let parsed = SearchQuery::parse(text, now);
         if is_content_query(text, &parsed) {
-            return Some(QueryEvaluation {
-                rows: Vec::new(),
-                total_matches: 0,
-                pinned: None,
-                first_is_settled: true,
-            });
+            return Some(FoundFiles::default());
         }
 
         let boosts = &self.boosts;
@@ -267,19 +174,11 @@ impl Catalog {
         }
 
         let (total_matches, _) = self.session.match_counts();
-        let mut ranked = self.session.results().to_vec();
         let picked_entry = picks
             .lookup(text)
             .and_then(|picked_path| self.corpus.find_relative(picked_path));
-        let stabilization = stabilize_first_row(
-            &mut ranked,
-            SEARCH_RESULT_LIMIT,
-            self.is_complete(),
-            previous_pinned,
-            picked_entry,
-        );
-
-        let mut rows = Vec::with_capacity(ranked.len());
+        let ranked = self.session.results();
+        let mut files = Vec::with_capacity(ranked.len());
         for result in ranked {
             let attrs = self
                 .attributes
@@ -287,18 +186,16 @@ impl Catalog {
                 .copied()
                 .unwrap_or(0);
             if let Some(row) = row_from_corpus(&self.corpus, result.entry, attrs, &parsed) {
-                rows.push(row);
+                files.push(Found {
+                    row,
+                    class: result.class,
+                    is_picked: picked_entry == Some(result.entry),
+                });
             }
         }
-        if superseded() {
-            return None;
-        }
-
-        Some(QueryEvaluation {
-            rows,
+        (!superseded()).then_some(FoundFiles {
+            files,
             total_matches,
-            pinned: stabilization.pinned,
-            first_is_settled: stabilization.first_is_settled,
         })
     }
 }

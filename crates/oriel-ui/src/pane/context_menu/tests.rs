@@ -713,24 +713,25 @@ fn moving_an_entry_home_is_the_last_row_or_the_only_one() {
 }
 
 /// Separators are empty texts.
+fn commands_for(info: SearchResultInfo<'_>) -> Vec<String> {
+    let command = |node: &Node| match node {
+        Node::Item { cmd, enabled, .. } => {
+            assert!(enabled);
+            format!("{cmd:?}")
+        }
+        Node::Separator => String::new(),
+        other => panic!("unexpected {other:?}"),
+    };
+    search_result_menu(&EN, info).iter().map(command).collect()
+}
+
 fn search_result_commands(dir: bool, ext: &str, in_folder: bool, local: bool) -> Vec<String> {
-    let info = SearchResultInfo {
+    commands_for(SearchResultInfo::File(FoundFileInfo {
         dir,
         ext,
         in_folder,
         local,
-    };
-    search_result_menu(&EN, info)
-        .iter()
-        .map(|node| match node {
-            Node::Item { cmd, enabled, .. } => {
-                assert!(enabled);
-                format!("{cmd:?}")
-            }
-            Node::Separator => String::new(),
-            other => panic!("unexpected {other:?}"),
-        })
-        .collect()
+    }))
 }
 
 #[test]
@@ -744,14 +745,16 @@ fn a_search_result_can_be_opened_and_copied_but_not_changed() {
         ]
         .concat()
     );
-    assert_eq!(
-        search_result_commands(false, "exe", true, true),
-        [
-            &["Open", "OpenWith", "RunAsAdmin", "OpenContainingFolder"][..],
-            &after_opening
-        ]
-        .concat()
-    );
+    for program in ["exe", "EXE"] {
+        assert_eq!(
+            search_result_commands(false, program, true, true),
+            [
+                &["Open", "OpenWith", "RunAsAdmin", "OpenContainingFolder"][..],
+                &after_opening
+            ]
+            .concat()
+        );
+    }
     assert_eq!(
         search_result_commands(true, "", true, true),
         [&["Open", "OpenContainingFolder"][..], &after_opening].concat()
@@ -775,18 +778,49 @@ fn what_is_not_on_this_computer_can_only_be_opened() {
 }
 
 #[test]
+fn the_menu_of_a_program_depends_on_the_file_that_it_starts() {
+    let of_program = |extension| commands_for(SearchResultInfo::Program(extension));
+    assert_eq!(
+        of_program(Some("exe")),
+        ["Open", "RunAsAdmin", "OpenContainingFolder", "", "CopyPath"]
+    );
+    // The start menu also has web pages and help files.
+    assert_eq!(
+        of_program(Some("chm")),
+        ["Open", "OpenContainingFolder", "", "CopyPath"]
+    );
+    assert_eq!(of_program(None), ["Open"]);
+}
+
+#[test]
+fn a_setting_can_only_be_opened() {
+    assert_eq!(commands_for(SearchResultInfo::Setting), ["Open"]);
+}
+
+#[test]
+fn the_address_of_a_website_can_be_copied() {
+    assert_eq!(
+        commands_for(SearchResultInfo::Website),
+        ["Open", "", "CopyAddress"]
+    );
+}
+
+#[test]
 fn every_command_of_a_search_result_has_its_own_access_key() {
+    let file = SearchResultInfo::File(FoundFileInfo {
+        dir: false,
+        ext: "exe",
+        in_folder: true,
+        local: true,
+    });
+    let program = SearchResultInfo::Program(Some("exe"));
     for labels in [&EN, &ZH] {
-        let info = SearchResultInfo {
-            dir: false,
-            ext: "exe",
-            in_folder: true,
-            local: true,
-        };
-        let nodes = search_result_menu(labels, info);
-        let keys: Vec<char> = menu_keys(&nodes).into_iter().flatten().collect();
-        let different: std::collections::BTreeSet<char> = keys.iter().copied().collect();
-        assert_eq!(keys.len(), 7);
-        assert_eq!(different.len(), keys.len());
+        for (info, commands) in [(file, 7), (program, 4), (SearchResultInfo::Website, 2)] {
+            let nodes = search_result_menu(labels, info);
+            let keys: Vec<char> = menu_keys(&nodes).into_iter().flatten().collect();
+            let different: std::collections::BTreeSet<char> = keys.iter().copied().collect();
+            assert_eq!(keys.len(), commands);
+            assert_eq!(different.len(), keys.len());
+        }
     }
 }

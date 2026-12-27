@@ -1,9 +1,12 @@
 //! UI-thread `Engine` handle, configuration, and shared inbox/outbox state.
 
 use super::{
-    rows::Results, worker::Worker, INGEST_SLICE, LARGE_CORPUS_IDLE_RELEASE,
-    RETAINED_CORPUS_MAX_BYTES, WM_SEARCH_WINDOW_RESULTS,
+    rows::Results,
+    system_items::{SystemList, SystemSource},
+    worker::Worker,
+    INGEST_SLICE, LARGE_CORPUS_IDLE_RELEASE, RETAINED_CORPUS_MAX_BYTES, WM_SEARCH_WINDOW_RESULTS,
 };
+use crate::strings::Strings;
 use crate::window::{
     hub::hub_event,
     index::{self, StatusLine},
@@ -14,7 +17,6 @@ use oriel_fs::index::IndexSnapshot;
 use std::{
     collections::VecDeque,
     io,
-    path::Path,
     sync::{
         atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering},
         mpsc, Arc, Mutex,
@@ -43,6 +45,8 @@ pub(super) struct EngineConfig {
     pub idle_release_after: Duration,
     pub batch_budget: Duration,
     pub recent_fetcher: Option<RecentFetcher>,
+    /// Programs and settings. Without it the search finds only files.
+    pub system_source: Option<SystemSource>,
     pub notify: NotifyFn,
     pub perf_sink: PerfSink,
 }
@@ -57,6 +61,7 @@ impl Default for EngineConfig {
             idle_release_after: LARGE_CORPUS_IDLE_RELEASE,
             batch_budget: INGEST_SLICE,
             recent_fetcher: None,
+            system_source: None,
             notify: Arc::new(|| false),
             perf_sink: Arc::new(hub_event),
         }
@@ -70,6 +75,7 @@ impl EngineConfig {
                 let raw = window.load(Ordering::Acquire);
                 raw != 0 && platform::post(HWND(raw as *mut _), WM_SEARCH_WINDOW_RESULTS).is_ok()
             }),
+            system_source: Some(SystemSource::of_this_computer()),
             ..Self::default()
         }
     }
@@ -78,7 +84,8 @@ impl EngineConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PickRecord {
     pub query: String,
-    pub path: String,
+    /// The address of the row that the user chose.
+    pub address: String,
 }
 
 #[derive(Clone)]
@@ -88,8 +95,21 @@ pub(super) struct QueryRequest {
     pub started: Instant,
 }
 
+/// What the user can do something with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Wanted {
+    #[default]
+    Everything,
+    /// An open or save dialog has no use for programs, settings and websites.
+    Files,
+}
+
 pub(super) enum LifecycleEvent {
-    Opened,
+    Opened {
+        /// In the language of the window, which only its own thread knows.
+        strings: &'static Strings,
+        wanted: Wanted,
+    },
     Closed(Instant),
 }
 
@@ -106,6 +126,7 @@ pub(super) struct Inbox {
     pub picks: VecDeque<PickRecord>,
     pub merged_recent: Option<(u64, Vec<RecentItem>)>,
     pub loaded_snapshot: Option<LoadedSnapshot>,
+    pub system_lists: Vec<SystemList>,
 }
 
 #[derive(Default)]
@@ -144,7 +165,7 @@ impl Engine {
 
     /// The window is shown: refreshes recent items/boosts and submits an empty-text search,
     /// returning the generation that the initial `Results` will carry.
-    pub fn opened(&mut self, started: Instant) -> io::Result<u64> {
+    pub fn opened_for(&mut self, wanted: Wanted, started: Instant) -> io::Result<u64> {
         if self.wake.is_none() {
             let (tx, rx) = mpsc::sync_channel(1);
             let worker = Worker::new(
@@ -160,7 +181,10 @@ impl Engine {
         }
         let generation = self.allocate_generation();
         let mut inbox = self.shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
-        inbox.lifecycle.push_back(LifecycleEvent::Opened);
+        inbox.lifecycle.push_back(LifecycleEvent::Opened {
+            strings: platform::strings(),
+            wanted,
+        });
         inbox.query = Some(QueryRequest {
             generation,
             text: String::new(),
@@ -197,17 +221,18 @@ impl Engine {
         generation
     }
 
-    pub fn record_pick(&self, query: &str, path: &Path) {
+    /// `address` is the one of the row that the user chose.
+    pub fn record_pick(&self, query: &str, address: &str) {
         let query = normalize_pick_query(query);
-        let path = normalize_pick_path(path);
-        if query.is_empty() || path.is_empty() {
+        let address = pick_key(address);
+        if query.is_empty() || address.is_empty() {
             return;
         }
         let mut inbox = self.shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
         if inbox.picks.len() == MAX_QUEUED_PICKS {
             inbox.picks.pop_front();
         }
-        inbox.picks.push_back(PickRecord { query, path });
+        inbox.picks.push_back(PickRecord { query, address });
         drop(inbox);
         self.wake();
     }
@@ -261,15 +286,17 @@ fn normalize_pick_query(query: &str) -> String {
         .join(" ")
 }
 
-fn normalize_pick_path(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace('/', "\\")
-        .trim_end_matches('\\')
-        .to_owned()
+/// The form in which the address of a chosen row is remembered.
+pub(super) fn pick_key(address: &str) -> String {
+    address.replace('/', "\\").trim_end_matches('\\').to_owned()
 }
 
 #[cfg(test)]
 impl Engine {
+    pub(super) fn opened(&mut self, started: Instant) -> io::Result<u64> {
+        self.opened_for(Wanted::Everything, started)
+    }
+
     /// Pair an `Engine` and `Worker` without spawning the worker thread so tests can advance
     /// one turn at a time on the test thread.
     pub(super) fn manual(

@@ -148,10 +148,12 @@ impl Shown {
     }
 }
 
+/// Programs and settings have nothing to look into.
 fn item(row: &Row) -> Option<Item> {
-    can_show(&row.path).then(|| Item {
-        path: row.path.clone(),
-        is_dir: row.is_dir,
+    let file = row.file().filter(|file| can_show(&file.path))?;
+    Some(Item {
+        path: file.path.clone(),
+        is_dir: file.is_dir,
     })
 }
 
@@ -393,16 +395,7 @@ mod tests {
 
     #[test]
     fn files_that_would_have_to_be_downloaded_have_no_preview() {
-        let row = |path: &str| Row {
-            name: String::new(),
-            path: path.into(),
-            folder_display: String::new(),
-            is_dir: false,
-            extension: String::new(),
-            attributes: 0,
-            matched_utf16: Vec::new(),
-        };
-        assert_eq!(item(&row(r"D:\a")), Some(file("a")));
-        assert_eq!(item(&row("sftp://host/a")), None);
+        assert_eq!(item(&Row::at(r"D:\a", 0)), Some(file("a")));
+        assert_eq!(item(&Row::at("sftp://host/a", 0)), None);
     }
 }

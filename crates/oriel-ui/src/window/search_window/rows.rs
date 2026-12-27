@@ -1,14 +1,25 @@
 //! Result rows and status returned to the search window UI thread.
 
-use crate::window::index::StatusLine;
-use oriel_core::settings::RecentItem;
+use crate::{strings::Strings, window::index::StatusLine};
+use oriel_core::{catalogue::Key, settings::RecentItem};
 use oriel_search::{matched_ranges, Corpus, EntryId, SearchQuery};
+use oriel_shell::{
+    system_items::{ControlPanelItem, Program, WindowsSetting},
+    ItemId,
+};
 use std::{
+    borrow::Cow,
     ops::Range,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+
+/// The gear that Windows itself uses for its settings.
+const SETTINGS_GLYPH: char = '\u{E713}';
+
+const GLOBE_GLYPH: char = '\u{E774}';
 
 /// Index availability state, mirroring `window::index::StatusLine` without separate copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,13 +51,140 @@ impl IndexStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Row {
     pub name: String,
+    /// Matched character spans in `name`, converted to UTF-16 code-unit offsets for DirectWrite.
+    pub matched_utf16: Vec<Range<usize>>,
+    pub target: Target,
+}
+
+/// What the row stands for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    /// Also a folder or a drive.
+    File(FileTarget),
+    Program(Arc<Program>),
+    Setting(Arc<Setting>),
+    /// Its address.
+    Website(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct FileTarget {
     pub path: PathBuf,
     pub folder_display: String,
     pub is_dir: bool,
     pub extension: String,
     pub attributes: u32,
-    /// Matched character spans in `name`, converted to UTF-16 code-unit offsets for DirectWrite.
-    pub matched_utf16: Vec<Range<usize>>,
+}
+
+/// Windows has two programs for settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Setting {
+    Windows(WindowsSetting),
+    ControlPanel(ControlPanelItem),
+}
+
+impl Setting {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Windows(setting) => &setting.name,
+            Self::ControlPanel(item) => &item.name,
+        }
+    }
+
+    /// Many settings are on the same page and have the same link.
+    fn address(&self) -> Cow<'_, str> {
+        match self {
+            Self::Windows(setting) => format!("{}#{}", setting.link, setting.name).into(),
+            Self::ControlPanel(item) => item.address.as_str().into(),
+        }
+    }
+}
+
+impl Row {
+    pub fn program(program: Arc<Program>, query: &SearchQuery) -> Self {
+        Self {
+            name: program.name.clone(),
+            matched_utf16: matched_in(&program.name, query),
+            target: Target::Program(program),
+        }
+    }
+
+    pub fn setting(setting: Arc<Setting>, query: &SearchQuery) -> Self {
+        Self {
+            name: setting.name().to_owned(),
+            matched_utf16: matched_in(setting.name(), query),
+            target: Target::Setting(setting),
+        }
+    }
+
+    pub fn website(name: String, address: String) -> Self {
+        Self {
+            name,
+            matched_utf16: Vec::new(),
+            target: Target::Website(address),
+        }
+    }
+
+    /// Tells the rows of a list apart. What the user chose is remembered with it, too.
+    pub fn address(&self) -> Cow<'_, str> {
+        match &self.target {
+            Target::File(file) => file.path.to_string_lossy(),
+            Target::Program(program) => format!(r"shell:AppsFolder\{}", program.app_id).into(),
+            Target::Setting(setting) => setting.address(),
+            Target::Website(address) => address.into(),
+        }
+    }
+
+    /// What stands on the right of the row: where a file is, or what else it is.
+    pub fn place(&self, strings: &Strings) -> &str {
+        match &self.target {
+            Target::File(file) => &file.folder_display,
+            Target::Program(_) => strings.t(Key::SearchWindow_App),
+            Target::Setting(setting) => match **setting {
+                Setting::Windows(_) => strings.t(Key::Settings_Title),
+                Setting::ControlPanel(_) => strings.t(Key::SearchWindow_ControlPanel),
+            },
+            Target::Website(_) => "",
+        }
+    }
+
+    /// The sign in front of rows that have no icon.
+    pub fn glyph(&self) -> Option<char> {
+        match &self.target {
+            Target::Setting(setting) => match &**setting {
+                Setting::Windows(setting) => Some(setting.glyph.unwrap_or(SETTINGS_GLYPH)),
+                Setting::ControlPanel(_) => None,
+            },
+            Target::Website(_) => Some(GLOBE_GLYPH),
+            _ => None,
+        }
+    }
+
+    pub fn file(&self) -> Option<&FileTarget> {
+        match &self.target {
+            Target::File(file) => Some(file),
+            _ => None,
+        }
+    }
+
+    /// What has no path but an icon and can be opened.
+    pub fn item(&self) -> Option<&ItemId> {
+        match &self.target {
+            Target::File(_) | Target::Website(_) => None,
+            Target::Program(program) => Some(&program.item),
+            Target::Setting(setting) => match &**setting {
+                Setting::Windows(_) => None,
+                Setting::ControlPanel(item) => Some(&item.item),
+            },
+        }
+    }
+
+    pub fn as_program(&self) -> Option<&Program> {
+        match &self.target {
+            Target::Program(program) => Some(program),
+            _ => None,
+        }
+    }
 }
 
 /// Snapshot published by the background engine for the UI thread to `take()`.
@@ -82,43 +220,6 @@ impl Results {
             elapsed_ms,
         }
     }
-
-    pub(super) fn indexed(
-        generation: u64,
-        text: String,
-        eval: super::catalog::QueryEvaluation,
-        complete: bool,
-        elapsed_ms: f64,
-    ) -> Self {
-        Self {
-            generation,
-            text,
-            rows: eval.rows,
-            total_matches: eval.total_matches,
-            status: IndexStatus::Ready,
-            complete,
-            first_is_settled: eval.first_is_settled,
-            elapsed_ms,
-        }
-    }
-
-    pub(super) fn unavailable(
-        generation: u64,
-        text: String,
-        status: IndexStatus,
-        elapsed_ms: f64,
-    ) -> Self {
-        Self {
-            generation,
-            text,
-            rows: Vec::new(),
-            total_matches: 0,
-            status,
-            complete: true,
-            first_is_settled: true,
-            elapsed_ms,
-        }
-    }
 }
 
 pub(super) fn row_from_corpus(
@@ -132,17 +233,21 @@ pub(super) fn row_from_corpus(
     let raw_path = corpus.entry_path(id, '\\');
     let (path, folder_display) = split_corpus_path(&raw_path);
     let is_dir = entry.flags.is_dir();
-    let byte_ranges = matched_ranges(query, name);
-    let matched_utf16 = utf8_ranges_to_utf16(name, &byte_ranges);
     Some(Row {
         name: name.to_owned(),
-        path,
-        folder_display,
-        is_dir,
-        extension: file_extension(name, is_dir),
-        attributes,
-        matched_utf16,
+        matched_utf16: matched_in(name, query),
+        target: Target::File(FileTarget {
+            path,
+            folder_display,
+            is_dir,
+            extension: file_extension(name, is_dir),
+            attributes,
+        }),
     })
+}
+
+fn matched_in(name: &str, query: &SearchQuery) -> Vec<Range<usize>> {
+    utf8_ranges_to_utf16(name, &matched_ranges(query, name))
 }
 
 /// Convert a `RecentItem` lexically without touching the disk (may point to an offline share).
@@ -155,14 +260,17 @@ pub(super) fn row_from_recent(item: &RecentItem) -> Row {
         .map(|parent| parent.to_string_lossy().into_owned())
         .unwrap_or_default();
     let is_dir = item.is_dir;
-    Row {
-        extension: file_extension(&name, is_dir),
-        name,
+    let target = FileTarget {
         path: item.path.clone(),
         folder_display,
         is_dir,
+        extension: file_extension(&name, is_dir),
         attributes: if is_dir { FILE_ATTRIBUTE_DIRECTORY } else { 0 },
+    };
+    Row {
+        name,
         matched_utf16: Vec::new(),
+        target: Target::File(target),
     }
 }
 
@@ -247,5 +355,27 @@ fn file_extension(name: &str, is_dir: bool) -> String {
     match name.rfind('.') {
         Some(dot) if dot > 0 && dot + 1 < name.len() => name[dot + 1..].to_owned(),
         _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+impl Row {
+    /// A file or folder. It does not have to exist.
+    pub fn at(path: &str, attributes: u32) -> Self {
+        let path = PathBuf::from(path);
+        let is_dir = attributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+        let name = recent_display_name(&path);
+        let target = FileTarget {
+            folder_display: String::new(),
+            is_dir,
+            extension: file_extension(&name, is_dir),
+            attributes,
+            path,
+        };
+        Self {
+            name,
+            matched_utf16: Vec::new(),
+            target: Target::File(target),
+        }
     }
 }

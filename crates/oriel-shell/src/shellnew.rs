@@ -180,13 +180,7 @@ impl RegistryView for NativeRegistry {
         }
     }
     fn indirect(&self, text: &str) -> Option<String> {
-        use windows::Win32::UI::Shell::SHLoadIndirectString;
-        let source = wide(OsStr::new(text));
-        let mut out = vec![0u16; 512];
-        // SAFETY: terminated source and a live output buffer of the given length.
-        unsafe { SHLoadIndirectString(PCWSTR(source.as_ptr()), &mut out, None) }.ok()?;
-        let len = out.iter().position(|&c| c == 0).unwrap_or(out.len());
-        Some(String::from_utf16_lossy(&out[..len]))
+        crate::native::indirect_text(text)
     }
     fn subkeys(&self, key: &str) -> Vec<String> {
         let Some(k) = Self::open(key) else {

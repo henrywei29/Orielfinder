@@ -4,6 +4,10 @@ mod import;
 mod pages;
 mod recovery;
 pub mod schema;
+use crate::{
+    language::Lang,
+    web_search::{searches_from_json, usual_searches, WebSearch},
+};
 pub use changes::ChangeRecord;
 pub use import::ImportOutcome;
 use serde_json::{Map, Value};
@@ -37,6 +41,8 @@ pub const KEY_INDEX_EXCLUDED_PATHS_JSON: &str = "IndexExcludedPathsJson";
 pub const KEY_SEARCH_WINDOW_ENABLED: &str = "SearchWindowEnabled";
 pub const KEY_SEARCH_WINDOW_SHORTCUT: &str = "SearchWindowShortcut";
 pub const KEY_SEARCH_WINDOW_IGNORE_FULLSCREEN: &str = "SearchWindowIgnoreFullscreen";
+pub const KEY_SEARCH_WINDOW_WEB_ENABLED: &str = "SearchWindowWebEnabled";
+pub const KEY_SEARCH_WINDOW_WEB_JSON: &str = "SearchWindowWebJson";
 
 impl Settings {
     pub fn zip_legacy_code_page(&self) -> u32 {
@@ -60,6 +66,16 @@ impl Settings {
     pub fn search_window_ignore_fullscreen(&self) -> bool {
         self.bool_value(KEY_SEARCH_WINDOW_IGNORE_FULLSCREEN)
             .unwrap_or(true)
+    }
+    pub fn search_window_web_enabled(&self) -> bool {
+        self.bool_value(KEY_SEARCH_WINDOW_WEB_ENABLED)
+            .unwrap_or(true)
+    }
+    /// All of them, no matter whether they are switched on.
+    pub fn web_searches(&self, language: Lang) -> Vec<WebSearch> {
+        self.string_value(KEY_SEARCH_WINDOW_WEB_JSON)
+            .and_then(searches_from_json)
+            .unwrap_or_else(|| usual_searches(language))
     }
     fn index_paths(&self, key: &str) -> Option<Vec<PathBuf>> {
         let parsed;
@@ -1691,6 +1707,24 @@ mod search_window_settings_tests {
         let picks = schema::find(SEARCH_WINDOW_PICKS_JSON).unwrap();
         assert!(!picks.backup);
         assert_eq!(picks.effect, schema::Effect::NextUse);
+    }
+
+    #[test]
+    fn web_searches_are_on_and_the_usual_ones_until_the_user_changes_them() {
+        let mut settings = Settings::default();
+        assert!(settings.search_window_web_enabled());
+        assert_eq!(settings.web_searches(Lang::En), usual_searches(Lang::En));
+
+        let usual = usual_searches(Lang::En).len();
+        let own = r#"["d https://duckduckgo.com/?q={query}"]"#;
+        for (saved, expected) in [(own, 1), ("[]", 0), ("", usual)] {
+            let spec = schema::find(KEY_SEARCH_WINDOW_WEB_JSON).unwrap();
+            assert_eq!(spec.normalize(saved.into()), saved);
+            settings.set_string(KEY_SEARCH_WINDOW_WEB_JSON, saved);
+            assert_eq!(settings.web_searches(Lang::En).len(), expected);
+        }
+        settings.set_bool(KEY_SEARCH_WINDOW_WEB_ENABLED, false);
+        assert!(!settings.search_window_web_enabled());
     }
 
     #[test]

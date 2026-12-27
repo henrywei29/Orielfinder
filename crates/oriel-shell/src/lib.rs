@@ -33,6 +33,7 @@ pub mod pdf;
 pub mod recycle;
 pub mod rotate;
 pub mod shellnew;
+pub mod system_items;
 pub use home::{
     DriveInfo, DriveKind, FavoritesSource, HomeData, HomeEvent, HomeService, QuickFolder,
 };
@@ -40,6 +41,7 @@ pub use recycle::{
     BinBackend, BinError, BinEvent, BinItem, BinItemId, BinTotals, ItemResult, NativeBin,
     RecycleService,
 };
+pub use system_items::ItemId;
 pub mod thumbs;
 pub use thumbs::{
     default_cache_dir, supports_thumbnail, ThumbBitmap, ThumbConfig, ThumbOutcome, ThumbPriority,
@@ -106,6 +108,8 @@ pub enum IconSource {
         path: PathBuf,
         attributes: u32,
     },
+    /// Something that Windows knows without a path, such as a program from the Store.
+    Item(ItemId),
 }
 
 impl IconSource {
@@ -189,6 +193,7 @@ enum Job {
 
 type Cell<T> = Arc<OnceLock<Result<T>>>;
 type BitmapLru = Lru<(i32, IconSize), Cell<IconBitmap>>;
+type ItemLru = Lru<(ItemId, IconSize), Cell<IconBitmap>>;
 
 #[derive(Default)]
 struct Caches {
@@ -196,6 +201,7 @@ struct Caches {
     // Only USEFILEATTRIBUTES type indices enter this shared map.
     bitmaps: Mutex<HashMap<(i32, IconSize), Cell<IconBitmap>>>,
     file_bitmaps: Mutex<Option<BitmapLru>>,
+    item_bitmaps: Mutex<Option<ItemLru>>,
     names: Mutex<HashMap<Option<String>, Cell<String>>>,
     generic: Mutex<HashMap<(GenericKind, IconSize), IconBitmap>>,
     files: Mutex<Option<Lru<Vec<u16>, Cell<i32>>>>,
@@ -289,6 +295,19 @@ impl Caches {
             .get_or_init(|| native.render(index, size.pixels()))
             .clone()
     }
+    fn item_bitmap(
+        &self,
+        native: &native::Native,
+        item: ItemId,
+        size: IconSize,
+    ) -> Result<IconBitmap> {
+        let entry = lock(&self.item_bitmaps)
+            .get_or_insert_with(|| Lru::new(256))
+            .get_or_insert_with((item.clone(), size), Cell::default);
+        entry
+            .get_or_init(|| native.render_item(&item, size.pixels()))
+            .clone()
+    }
     fn icon(
         &self,
         native: &mut native::Native,
@@ -296,6 +315,7 @@ impl Caches {
         size: IconSize,
     ) -> Result<IconBitmap> {
         let (index, per_file) = match source {
+            IconSource::Item(item) => return self.item_bitmap(native, item, size),
             IconSource::Extension(ext) => (self.index(Some(extension(&ext)))?, false),
             IconSource::Folder => (self.index(None)?, false),
             IconSource::Path { path, attributes } => {

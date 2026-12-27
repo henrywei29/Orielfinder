@@ -1103,7 +1103,15 @@ Settings_SearchWindowDoubleCtrl	Naciśnij dwukrotnie Ctrl
 Settings_SearchWindowFullScreen	Nie reaguj, gdy aplikacja jest na pełnym ekranie
 Settings_SearchWindowTaken	Używany przez inną aplikację
 Settings_SearchWindowNeedsModifier	{0} — Dodaj Ctrl lub Alt albo użyj klawisza funkcyjnego
+Settings_WebSearch	Wyszukiwanie w sieci
+Settings_WebSearchExample	Na przykład: g pogoda
+Settings_WebSearchAdd	Dodaj
+Settings_WebSearchFormat	Wpisz „słowo kluczowe adres”. Adres zaczyna się od https:// i ma {0} w miejscu szukanego tekstu.
 SearchWindow_ShortcutTaken	„{0}” jest używany przez inną aplikację, więc nie otwiera okna wyszukiwania.
+SearchWindow_App	Aplikacja
+SearchWindow_ControlPanel	Panel sterowania
+SearchWindow_SearchWeb	Szukaj „{1}” w {0}
+SearchWindow_CopyAddress	Kopiuj adres strony
 Settings_IndexBuilding	Indeks: tworzenie ({0} wpisów)
 Settings_IndexReady	Indeks: gotowy ({0} wpisów)
 Settings_IndexDisabled	Indeks: wyłączony

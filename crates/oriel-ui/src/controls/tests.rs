@@ -315,6 +315,31 @@ fn single_line_labels_and_inset_edit_share_the_card_centre_line() {
 }
 
 #[test]
+fn a_wide_text_box_leaves_only_a_small_part_of_the_row_to_the_name() {
+    let engine = oriel_render::TextEngine::new().unwrap();
+    let mut control = Control::new(
+        "path",
+        "A name that is much too long for this small part of the row",
+        Kind::TextBox(TextBox::new("")),
+    );
+    for is_wide in [false, true] {
+        let Kind::TextBox(text) = &mut control.kind else {
+            unreachable!()
+        };
+        text.is_wide = is_wide;
+        let usual = edit_box_rect([0., 0., 700., 66.]);
+        let box_r = control_box_rect(&control, [0., 0., 700., 66.]);
+        assert_eq!(box_r[0] < usual[0], is_wide);
+        assert_eq!(box_r[1..], usual[1..]);
+        let text = ControlText::new(&engine, &control, 700., 4.).unwrap();
+        assert!(16. + text.name.max_width() < box_r[0]);
+    }
+    // In a narrow card it is not smaller than any other.
+    let narrow = [0., 0., 400., 66.];
+    assert_eq!(control_box_rect(&control, narrow), edit_box_rect(narrow));
+}
+
+#[test]
 fn navigation_text_and_icon_bounds_share_the_row_centre_at_every_scale() {
     for level in 0..=5 {
         let row = [10., 100., 200., 132. + level as f32];

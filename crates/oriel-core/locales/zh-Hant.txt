@@ -1076,7 +1076,15 @@ Settings_SearchWindowDoubleCtrl	按兩下 Ctrl
 Settings_SearchWindowFullScreen	全螢幕時不回應
 Settings_SearchWindowTaken	已被其他程式佔用
 Settings_SearchWindowNeedsModifier	{0} — 請加上 Ctrl 或 Alt，或使用功能鍵
+Settings_WebSearch	網頁搜尋
+Settings_WebSearchExample	例如：g 天氣
+Settings_WebSearchAdd	新增
+Settings_WebSearchFormat	請寫成「關鍵字 網址」。網址以 https:// 開頭，要搜尋的文字寫成 {0}。
 SearchWindow_ShortcutTaken	「{0}」已被其他程式佔用，按下後不會開啟搜尋視窗。
+SearchWindow_App	應用程式
+SearchWindow_ControlPanel	控制台
+SearchWindow_SearchWeb	用 {0} 搜尋「{1}」
+SearchWindow_CopyAddress	複製網址
 Settings_IndexBuilding	索引：正在建立（{0} 個項目）
 Settings_IndexReady	索引：已就緒（{0} 個項目）
 Settings_IndexDisabled	索引：已停用

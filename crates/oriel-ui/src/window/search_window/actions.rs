@@ -1,7 +1,7 @@
 //! What happens to a chosen result. The rules are those of the file list in a main
 //! window. Files, programs and dialogs start on background threads.
 
-use super::rows::Row;
+use super::rows::{FileTarget, Row, Setting, Target};
 use crate::{
     pane::{
         context_menu::Cmd,
@@ -21,7 +21,9 @@ use oriel_fs::route::WriteRefusal;
 use oriel_shell::{
     clipboard,
     context_menu::{Action as ShellAction, Event, ShellMenus},
-    fileops, IconService,
+    fileops,
+    system_items::Program,
+    IconService,
 };
 use std::{
     collections::HashMap,
@@ -73,19 +75,65 @@ impl Actions {
     }
 
     pub fn run(&mut self, command: &Cmd, row: &Row) -> Started {
-        let path = &row.path;
+        match &row.target {
+            Target::File(file) => self.run_on_file(command, &row.name, file),
+            Target::Program(program) => self.run_on_program(command, program),
+            Target::Setting(setting) => {
+                self.open_setting(setting);
+                Ok(())
+            }
+            Target::Website(address) if *command == Cmd::CopyAddress => {
+                copied(clipboard::set_text(0, address))
+            }
+            Target::Website(address) => {
+                self.start_dialog(&row.name, launch(address));
+                Ok(())
+            }
+        }
+    }
+
+    fn run_on_program(&mut self, command: &Cmd, program: &Program) -> Started {
+        match (command, &program.file) {
+            (Cmd::OpenContainingFolder, Some(file)) => show_in_folder(file),
+            (Cmd::CopyPath, Some(file)) => {
+                return copied(clipboard::set_text(0, &text_of_path(file)))
+            }
+            _ => {
+                let action = ShellAction::OpenItem {
+                    item: program.item.clone(),
+                    as_admin: *command == Cmd::RunAsAdmin,
+                };
+                self.start_dialog(&program.name, action);
+            }
+        }
+        Ok(())
+    }
+
+    fn open_setting(&mut self, setting: &Setting) {
+        let action = match setting {
+            Setting::Windows(setting) => launch(&setting.link),
+            Setting::ControlPanel(item) => ShellAction::OpenItem {
+                item: item.item.clone(),
+                as_admin: false,
+            },
+        };
+        self.start_dialog(setting.name(), action);
+    }
+
+    fn run_on_file(&mut self, command: &Cmd, name: &str, file: &FileTarget) -> Started {
+        let path = &file.path;
         match command {
-            Cmd::Open if row.is_dir => hub::open_in_main(path.clone()),
-            Cmd::Open => return self.open_file(&row.name, path),
+            Cmd::Open if file.is_dir => hub::open_in_main(path.clone()),
+            Cmd::Open => return self.open_file(name, path),
             Cmd::OpenContainingFolder => show_in_folder(path),
-            Cmd::OpenWith => self.start_dialog(&row.name, ShellAction::OpenWith(path.clone())),
-            Cmd::RunAsAdmin => self.start_dialog(&row.name, ShellAction::RunAsAdmin(path.clone())),
+            Cmd::OpenWith => self.start_dialog(name, ShellAction::OpenWith(path.clone())),
+            Cmd::RunAsAdmin => self.start_dialog(name, ShellAction::RunAsAdmin(path.clone())),
             Cmd::Copy => return copied(clipboard::set_files(std::slice::from_ref(path), false)),
             Cmd::CopyPath => return copied(clipboard::set_text(0, &text_of_path(path))),
             // Without an owner the dialog does not disappear together with this window.
             Cmd::Properties => {
                 return fileops::properties(0, std::slice::from_ref(path))
-                    .map_err(|error| strings().open_failed(&row.name, &error_text(&error)))
+                    .map_err(|error| strings().open_failed(name, &error_text(&error)))
             }
             _ => {}
         }
@@ -209,6 +257,16 @@ pub(in crate::window) fn show_in_folder(path: &Path) {
         foreground: None,
         received: Instant::now(),
     });
+}
+
+/// Windows opens the link with the program that is responsible for this kind.
+fn launch(link: &str) -> ShellAction {
+    ShellAction::Launch {
+        file: link.to_owned(),
+        params: String::new(),
+        dir: None,
+        require_dir: false,
+    }
 }
 
 fn copied(result: windows::core::Result<u32>) -> Started {

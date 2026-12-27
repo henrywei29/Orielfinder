@@ -75,6 +75,10 @@ pub(crate) fn next(enumerator: &IEnumShellItems) -> windows::core::Result<Option
     Ok(item[0].take())
 }
 pub(crate) fn item_id(item: &IShellItem) -> windows::core::Result<BinItemId> {
+    id_bytes(item).map(BinItemId)
+}
+/// The ID list of the item, with the terminator.
+pub(crate) fn id_bytes(item: &IShellItem) -> windows::core::Result<Arc<[u8]>> {
     // SAFETY: Shell returns an owned absolute, terminated PIDL. ILGetSize includes
     // the terminator; copy its exact bytes before freeing with the COM allocator.
     unsafe {
@@ -86,7 +90,7 @@ pub(crate) fn item_id(item: &IShellItem) -> windows::core::Result<BinItemId> {
             Some(Arc::from(std::slice::from_raw_parts(raw.cast::<u8>(), len)))
         };
         CoTaskMemFree(Some(raw.cast()));
-        bytes.map(BinItemId).ok_or_else(|| E_FAIL.into())
+        bytes.ok_or_else(|| E_FAIL.into())
     }
 }
 fn filetime(time: FILETIME) -> u64 {

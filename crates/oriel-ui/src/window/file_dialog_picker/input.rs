@@ -28,7 +28,7 @@ impl Picker {
     pub(super) fn failure(&mut self) {
         self.response = Some(self.model.fallback(edit::text(self.name.hwnd)));
     }
-    fn set_name(&mut self, text: &str) {
+    pub(super) fn set_name(&mut self, text: &str) {
         self.jobs.changed();
         // SAFETY: synchronous update of our native child, HSTRING is terminated.
         let _ = unsafe { SetWindowTextW(self.name.hwnd, &HSTRING::from(text)) };
@@ -37,6 +37,7 @@ impl Picker {
     }
     pub(super) fn load(&mut self, folder: PathBuf, back: bool) {
         self.notice = None;
+        self.found_name = None;
         self.pending = Some((folder.clone(), back));
         self.dirty = true;
         if self.jobs.load(folder, back, self.prefs.hidden).is_err() {
@@ -96,6 +97,7 @@ impl Picker {
                 }
                 Update::Listing(id, folder, entries, back) if id == self.jobs.generation => {
                     self.pending = None;
+                    let found_name = self.found_name.take();
                     if let Some(entries) = entries {
                         if back {
                             self.history.pop();
@@ -111,6 +113,9 @@ impl Picker {
                         self.model.folder = folder;
                         self.model.replace(entries);
                         self.list_axis = Default::default();
+                        if let Some(name) = found_name {
+                            self.choose_found(&name);
+                        }
                     } else {
                         self.notice(
                             self.labels
@@ -160,6 +165,7 @@ impl Picker {
                     Ok(()) => self.load(path, false),
                     Err(e) => self.notice(e.to_string()),
                 },
+                Update::Found(item) => self.go_to_found(item),
                 _ => {}
             }
             if self.response.is_some() {
@@ -167,7 +173,7 @@ impl Picker {
             }
         }
     }
-    fn address(&mut self, mode: Address) {
+    pub(super) fn address(&mut self, mode: Address) {
         self.mode = mode;
         self.dirty = true;
         // SAFETY: the address EDIT is private to this STA, shown only for inline input.
@@ -254,12 +260,19 @@ impl Picker {
         }
         self.model.entry_path(row)
     }
-    fn select(&mut self, row: usize, ctrl: bool, shift: bool) {
+    pub(super) fn select(&mut self, row: usize, ctrl: bool, shift: bool) {
         self.jobs.changed();
         if let Some(name) = self.model.select(row, ctrl, shift) {
             self.set_name(&name)
         }
         self.dirty = true;
+    }
+    /// Not further than needed.
+    pub(super) fn scroll_to_row(&mut self, row: usize) {
+        let (page, count) = (self.page(false), self.model.rows.len());
+        let offset = scroll::keep_visible(self.list_axis.position, page, self.geo.row, row, count);
+        self.list_axis
+            .jump(offset, (count as f32 * self.geo.row - page).max(0.));
     }
     fn filter_menu(&mut self) {
         let req = &self.model.req;
@@ -513,10 +526,7 @@ impl Picker {
             }
             .min(count - 1);
             self.select(next, false, shift);
-            let offset =
-                scroll::keep_visible(self.list_axis.position, page, self.geo.row, next, count);
-            self.list_axis
-                .jump(offset, (count as f32 * self.geo.row - page).max(0.));
+            self.scroll_to_row(next);
         } else {
             return false;
         }

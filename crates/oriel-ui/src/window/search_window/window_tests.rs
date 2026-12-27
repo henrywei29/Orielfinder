@@ -3,17 +3,24 @@
 
 use super::{
     control::{self, Request},
+    input::Action,
     native,
     opening::Phase,
+    pending::RowAction,
     preview::{CHANGE_PREVIEW, CHECK_FRONT},
+    rows::{IndexStatus, Results, Row},
     thread::{run_with_ole, Outdated, SearchWindow, SHOW_AT_LAST},
 };
-use crate::window::{frame_pump, preview::quicklook::Item};
+use crate::window::{frame_pump, hub, preview::quicklook::Item};
 use oriel_core::{
     settings::{Settings, SettingsStore},
     test_root::TestDir,
 };
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 use windows::{
     core::HSTRING,
     Win32::{
@@ -220,6 +227,53 @@ fn without_a_main_window_there_is_no_preview() {
         let mut window = window(store(&folder));
         window.toggle_preview();
         assert!(!window.preview.is_on());
+        window.destroy();
+    });
+}
+
+fn show_only(window: &mut SearchWindow, row: Row) {
+    let results = Results::recent(1, String::new(), vec![row], IndexStatus::Ready, 0.0);
+    window.results = Some(results);
+}
+
+/// The dialog is another window that is never shown.
+#[test]
+fn a_result_goes_to_the_dialog_that_the_user_has_come_from() {
+    on_ole_thread(|| {
+        let folder = TestDir::new("search-window", "dialog");
+        let store = store(&folder);
+        let mut window = window(store.clone());
+        let dialog = SearchWindow::new(store).unwrap();
+        window.front_before = dialog.hwnd;
+        let file = || Row::at(r"D:\Work\notes.txt", 0);
+        assert!(!window.give_to_dialog(&file()), "not a dialog yet");
+
+        let (sender, given) = mpsc::channel();
+        let registration = hub::register_picker(dialog.hwnd);
+        registration.takes_found_items(move |item| sender.send(item).unwrap());
+        let in_archive = Row::at(r"archive://D:\Work\old.zip\notes.txt", 0);
+        assert!(!window.give_to_dialog(&in_archive));
+        let website = Row::website("Google".into(), "https://www.google.com".into());
+        assert!(!window.give_to_dialog(&website));
+
+        let mut choose = |action| {
+            window.phase = Phase::Visible;
+            window.front_before = dialog.hwnd;
+            show_only(&mut window, file());
+            window.act(RowAction { action, row: 0 });
+            given.try_recv()
+        };
+        let revealed = choose(Action::Reveal);
+        assert!(revealed.is_err(), "this one is for a main window");
+        let item = choose(Action::Open).unwrap();
+        assert_eq!(item.path, Path::new(r"D:\Work\notes.txt"));
+        assert!(!item.is_dir);
+        assert_eq!(window.phase, Phase::Hidden);
+
+        window.front_before = dialog.hwnd;
+        drop(registration);
+        assert!(!window.give_to_dialog(&file()), "the dialog is gone");
+        dialog.destroy();
         window.destroy();
     });
 }

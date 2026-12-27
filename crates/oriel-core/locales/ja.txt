@@ -1077,7 +1077,15 @@ Settings_SearchWindowDoubleCtrl	Ctrl を 2 回押す
 Settings_SearchWindowFullScreen	全画面表示中は反応しない
 Settings_SearchWindowTaken	ほかのアプリで使用中
 Settings_SearchWindowNeedsModifier	{0} — Ctrl か Alt を加えるか、ファンクション キーを使用してください
+Settings_WebSearch	Web 検索
+Settings_WebSearchExample	例: g 天気
+Settings_WebSearchAdd	追加
+Settings_WebSearchFormat	「キーワード アドレス」の形で入力してください。アドレスは https:// で始め、検索する文字の場所に {0} を入れます。
 SearchWindow_ShortcutTaken	「{0}」はほかのアプリで使用されているため、検索ウィンドウは開きません。
+SearchWindow_App	アプリ
+SearchWindow_ControlPanel	コントロール パネル
+SearchWindow_SearchWeb	{0} で「{1}」を検索
+SearchWindow_CopyAddress	Web アドレスをコピー
 Settings_IndexBuilding	インデックス：構築中（{0} 項目）
 Settings_IndexReady	インデックス：準備完了（{0} 項目）
 Settings_IndexDisabled	インデックス：無効

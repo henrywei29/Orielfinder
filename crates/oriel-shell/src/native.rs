@@ -1,5 +1,5 @@
 //! Thread-confined Shell/WIC boundary, ported from rust-fastlist's icon path.
-use crate::IconBitmap;
+use crate::{system_items::ItemId, IconBitmap};
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::marker::PhantomData;
@@ -19,9 +19,9 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 use windows::Win32::UI::Shell::{
-    SHGetFileInfoW, SHGetImageList, ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
-    SHELLEXECUTEINFOW, SHFILEINFOW, SHGFI_FLAGS, SHGFI_SYSICONINDEX, SHGFI_TYPENAME,
-    SHGFI_USEFILEATTRIBUTES, SHIL_EXTRALARGE, SHIL_JUMBO, SHIL_LARGE, SHIL_SMALL,
+    SHGetFileInfoW, SHGetImageList, SHLoadIndirectString, ShellExecuteExW, SEE_MASK_FLAG_NO_UI,
+    SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHFILEINFOW, SHGFI_FLAGS, SHGFI_SYSICONINDEX,
+    SHGFI_TYPENAME, SHGFI_USEFILEATTRIBUTES, SHIL_EXTRALARGE, SHIL_JUMBO, SHIL_LARGE, SHIL_SMALL,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON, SW_SHOWNORMAL};
 
@@ -127,6 +127,17 @@ fn wide(text: &OsStr) -> Result<Vec<u16>> {
     }
     value.push(0);
     Ok(value)
+}
+
+/// The text that a reference such as `@shell32.dll,-12345` or `@{windows?ms-resource://…}`
+/// stands for, in the language of the calling thread.
+pub(crate) fn indirect_text(reference: &str) -> Option<String> {
+    let reference = wide(OsStr::new(reference)).ok()?;
+    let mut text = [0u16; 4096];
+    // SAFETY: a terminated reference and a live buffer whose length Windows gets.
+    unsafe { SHLoadIndirectString(PCWSTR(reference.as_ptr()), &mut text, None) }.ok()?;
+    let length = text.iter().position(|&unit| unit == 0)?;
+    Some(String::from_utf16_lossy(&text[..length]))
 }
 
 pub(crate) fn path_key(path: &Path) -> Vec<u16> {
@@ -292,6 +303,10 @@ impl Native {
             .map_err(|e| Error::new(e.code(), "SHGetImageList failed"))?;
         self.lists.insert(size, list.clone());
         Ok(list)
+    }
+
+    pub(crate) fn render_item(&self, item: &ItemId, px: u32) -> Result<IconBitmap> {
+        item.icon(&self.wic, px)
     }
 
     pub(crate) fn render(&mut self, index: i32, px: u32) -> Result<IconBitmap> {

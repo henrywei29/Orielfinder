@@ -1,21 +1,25 @@
 use super::{
     boosts::{collect_recent_boost_pairs, BoostTable, BoostTrie},
-    catalog::stabilize_first_row,
-    engine::{ClockFn, Engine, EngineConfig, PerfSink},
-    rows::{IndexStatus, Results},
+    engine::{ClockFn, Engine, EngineConfig, PerfSink, Wanted},
+    rows::{IndexStatus, Results, Setting},
+    system_items::SystemSource,
     worker::Worker,
     RECENT_RESULT_LIMIT,
 };
 use crate::window::{index::StatusLine, search::worker::boost_for};
 use oriel_core::{
     settings::{
-        decode_search_picks, RecentItem, Settings, SettingsStore, SEARCH_PICKS_JSON,
-        SEARCH_WINDOW_PICKS_JSON,
+        decode_search_picks, RecentItem, Settings, SettingsStore, KEY_SEARCH_WINDOW_WEB_ENABLED,
+        KEY_SEARCH_WINDOW_WEB_JSON, SEARCH_PICKS_JSON, SEARCH_WINDOW_PICKS_JSON,
     },
     test_root::TestDir,
 };
 use oriel_fs::index::{IndexConfig, IndexEvent, IndexService, IndexSnapshot, SyntheticRow};
-use oriel_search::{EntryId, MatchClass, SearchResult};
+use oriel_search::EntryId;
+use oriel_shell::{
+    system_items::{Program, Programs, WindowsSetting},
+    ItemId,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -201,6 +205,15 @@ impl Harness {
         self.worker.advance_one_step();
     }
 
+    /// Takes a step as soon as what `deliver` sends has arrived.
+    fn step_after(&mut self, deliver: impl FnOnce()) {
+        // An older wake-up would look like the arrival.
+        while self.wake_rx.try_recv().is_ok() {}
+        deliver();
+        self.wake_rx.recv_timeout(TIMEOUT).unwrap();
+        self.step();
+    }
+
     /// Wait for the short-lived snapshot-loader helper thread to deliver into `Inbox`
     /// without advancing catalog batches yet.
     fn await_snapshot_delivery(&mut self) {
@@ -232,10 +245,20 @@ impl Harness {
     }
 }
 
-fn hit(id: u32, class: MatchClass) -> SearchResult {
-    SearchResult {
-        entry: EntryId(id),
-        class,
+impl Harness {
+    /// Goes on until nothing more can come for the current text.
+    fn wait_for_everything(&mut self) -> Results {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            self.step();
+            if let Some(results) = self.engine.take().filter(|results| results.complete) {
+                return results;
+            }
+            assert!(Instant::now() < deadline, "the results never got complete");
+            if !self.worker.has_background_work() {
+                let _ = self.wake_rx.recv_timeout(Duration::from_millis(100));
+            }
+        }
     }
 }
 
@@ -302,7 +325,8 @@ fn two_indexed_roots_return_existing_paths_and_drive_root_has_backslash() {
         assert_eq!(res.status, IndexStatus::Ready);
         assert!(!res.rows.is_empty(), "missing hit for {query}");
         for row in &res.rows {
-            assert!(row.path.exists(), "missing on disk: {}", row.path.display());
+            let path = &row.file().unwrap().path;
+            assert!(path.exists(), "missing on disk: {}", path.display());
         }
     }
 
@@ -320,10 +344,11 @@ fn two_indexed_roots_return_existing_paths_and_drive_root_has_backslash() {
         .iter()
         .find(|r| r.name.eq_ignore_ascii_case(&drive_prefix))
         .expect("drive root row must be searchable");
-    assert_eq!(drive_row.path, PathBuf::from(format!("{drive_prefix}\\")));
-    assert!(oriel_fs::is_drive_root(&drive_row.path));
-    assert!(drive_row.path.exists());
-    assert_eq!(drive_row.folder_display, "");
+    let drive = drive_row.file().unwrap();
+    assert_eq!(drive.path, PathBuf::from(format!("{drive_prefix}\\")));
+    assert!(oriel_fs::is_drive_root(&drive.path));
+    assert!(drive.path.exists());
+    assert_eq!(drive.folder_display, "");
     service.release();
 }
 
@@ -589,94 +614,7 @@ fn rapid_typing_skips_unstarted_queries() {
     assert_eq!(answer.rows[0].name, "alpha_target.txt");
 }
 
-// First-row stability: one pure test per rule + one streaming integration test
-
-#[test]
-fn stabilize_unsteady_first_row_is_not_settled() {
-    let mut empty = Vec::new();
-    let s = stabilize_first_row(&mut empty, 200, false, None, None);
-    assert!(!s.first_is_settled && s.pinned.is_none());
-
-    for class in [
-        MatchClass::WordStart,
-        MatchClass::Substring,
-        MatchClass::Tolerant,
-    ] {
-        let mut ranked = vec![hit(1, class)];
-        let s = stabilize_first_row(&mut ranked, 200, false, None, None);
-        assert!(!s.first_is_settled && s.pinned.is_none());
-    }
-}
-
-#[test]
-fn stabilize_prefix_stays_ahead_of_better_prefix() {
-    let pinned_hit = hit(20, MatchClass::Prefix);
-    let mut batch1 = vec![pinned_hit, hit(10, MatchClass::Substring)];
-    let s1 = stabilize_first_row(&mut batch1, 200, false, None, None);
-    assert!(s1.first_is_settled);
-    assert_eq!(s1.pinned, Some(pinned_hit));
-
-    let mut batch2 = vec![
-        hit(21, MatchClass::Prefix),
-        hit(22, MatchClass::Prefix),
-        pinned_hit,
-    ];
-    let s2 = stabilize_first_row(&mut batch2, 200, false, s1.pinned, None);
-    assert!(s2.first_is_settled);
-    assert_eq!(
-        batch2,
-        vec![
-            pinned_hit,
-            hit(21, MatchClass::Prefix),
-            hit(22, MatchClass::Prefix)
-        ]
-    );
-
-    // Even when newer same-tier hits fill `limit`, the pinned row stays at index 0.
-    let mut truncated = vec![hit(30, MatchClass::Prefix), hit(31, MatchClass::Prefix)];
-    let s3 = stabilize_first_row(&mut truncated, 2, false, s2.pinned, None);
-    assert!(s3.first_is_settled);
-    assert_eq!(truncated, vec![pinned_hit, hit(30, MatchClass::Prefix)]);
-}
-
-#[test]
-fn stabilize_exact_replaces_prefix_and_resists_other_exact() {
-    let old_prefix = hit(20, MatchClass::Prefix);
-    let first_exact = hit(40, MatchClass::Exact);
-    let mut batch = vec![first_exact, old_prefix];
-    let s1 = stabilize_first_row(&mut batch, 200, false, Some(old_prefix), None);
-    assert!(s1.first_is_settled);
-    assert_eq!(batch[0], first_exact);
-    assert_eq!(s1.pinned, Some(first_exact));
-
-    let better_exact = hit(41, MatchClass::Exact);
-    let mut next_batch = vec![better_exact, first_exact];
-    let s2 = stabilize_first_row(&mut next_batch, 200, false, s1.pinned, None);
-    assert!(s2.first_is_settled);
-    assert_eq!(next_batch, vec![first_exact, better_exact]);
-}
-
-#[test]
-fn stabilize_picked_replaces_exact() {
-    let exact = hit(40, MatchClass::Exact);
-    let picked = hit(99, MatchClass::Substring);
-    let mut batch = vec![picked, exact];
-    let s = stabilize_first_row(&mut batch, 200, false, Some(exact), Some(EntryId(99)));
-    assert!(s.first_is_settled);
-    assert_eq!(batch[0], picked);
-    assert_eq!(s.pinned, Some(picked));
-}
-
-#[test]
-fn stabilize_completion_restores_canonical_order() {
-    let first_exact = hit(40, MatchClass::Exact);
-    let better_exact = hit(41, MatchClass::Exact);
-    let mut final_batch = vec![better_exact, first_exact];
-    let s = stabilize_first_row(&mut final_batch, 200, true, Some(first_exact), None);
-    assert!(s.first_is_settled);
-    assert!(s.pinned.is_none());
-    assert_eq!(final_batch, vec![better_exact, first_exact]);
-}
+// The first row stays while results arrive (the rules have their tests in `found`)
 
 #[test]
 fn streaming_search_keeps_settled_first_row_until_query_changes_or_build_completes() {
@@ -742,12 +680,12 @@ fn recorded_pick_ranks_first_immediately() {
     let before = h.engine.take().unwrap();
     assert_eq!(before.rows[0].name, "report_a.pdf");
 
-    let chosen = Path::new(r"D:\Docs\report_z_chosen.pdf");
+    let chosen = r"D:\Docs\report_z_chosen.pdf";
     h.engine.record_pick("  RePoRt ", chosen);
     let _ = h.engine.search("report", Instant::now());
     h.step();
     let after = h.engine.take().unwrap();
-    assert_eq!(after.rows[0].path, chosen);
+    assert_eq!(after.rows[0].address(), chosen);
 }
 
 #[test]
@@ -763,7 +701,7 @@ fn recorded_pick_persists_across_reopen_without_touching_pane_picks() {
         &[file("report_a.pdf"), file("report_z_chosen.pdf")],
         1,
     );
-    let chosen = Path::new(r"D:\Docs\report_z_chosen.pdf");
+    let chosen = r"D:\Docs\report_z_chosen.pdf";
     {
         let mut h = Harness::new(store, ready_config(snap.clone()));
         let _ = h.engine.opened(Instant::now()).unwrap();
@@ -790,7 +728,7 @@ fn recorded_pick_persists_across_reopen_without_touching_pane_picks() {
     let _ = h2.engine.take();
     let _ = h2.engine.search("report", Instant::now());
     h2.step();
-    assert_eq!(h2.engine.take().unwrap().rows[0].path, chosen);
+    assert_eq!(h2.engine.take().unwrap().rows[0].address(), chosen);
 }
 
 #[test]
@@ -887,8 +825,8 @@ fn reopen_refreshes_recent_folder_boosts() {
     let _ = h.engine.search("same.txt", Instant::now());
     h.step();
     assert_eq!(
-        h.engine.take().unwrap().rows[0].path,
-        Path::new(r"D:\Alpha\same.txt")
+        h.engine.take().unwrap().rows[0].address(),
+        r"D:\Alpha\same.txt"
     );
 
     h.engine.closed();
@@ -900,8 +838,8 @@ fn reopen_refreshes_recent_folder_boosts() {
     let _ = h.engine.search("same.txt", Instant::now());
     h.step();
     assert_eq!(
-        h.engine.take().unwrap().rows[0].path,
-        Path::new(r"D:\Beta\same.txt")
+        h.engine.take().unwrap().rows[0].address(),
+        r"D:\Beta\same.txt"
     );
 }
 
@@ -1503,4 +1441,374 @@ fn perf_events_exclude_queries_filenames_and_paths() {
             }
         }
     }
+}
+
+// Programs and settings
+
+fn program(name: &str) -> Program {
+    Program {
+        name: name.into(),
+        app_id: name.into(),
+        file: None,
+        item: ItemId::desktop_for_test(),
+    }
+}
+
+fn programs(names: &[&str]) -> Programs {
+    Programs {
+        programs: names.iter().map(|name| program(name)).collect(),
+        ..Programs::default()
+    }
+}
+
+fn setting(name: &str) -> Setting {
+    Setting::Windows(WindowsSetting {
+        name: name.into(),
+        keywords: Vec::new(),
+        link: format!("ms-settings:{name}"),
+        glyph: None,
+        is_page: true,
+    })
+}
+
+/// Lists that are there at once.
+fn fast_lists(program_names: &'static [&'static str]) -> SystemSource {
+    SystemSource {
+        programs: Arc::new(|| programs(program_names)),
+        settings: Arc::new(|| vec![setting("Display")]),
+    }
+}
+
+/// Lists that arrive when the test sends them.
+struct SlowLists {
+    programs: mpsc::Sender<Programs>,
+    settings: mpsc::Sender<Vec<Setting>>,
+}
+
+fn slow_lists() -> (SlowLists, SystemSource) {
+    fn sent_later<T: Send + 'static>() -> (mpsc::Sender<T>, Arc<dyn Fn() -> T + Send + Sync>) {
+        let (sender, receiver) = mpsc::channel();
+        let receiver = Mutex::new(receiver);
+        let receive = move || receiver.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+        (sender, Arc::new(receive))
+    }
+    let (send_programs, programs) = sent_later();
+    let (send_settings, settings) = sent_later();
+    let lists = SlowLists {
+        programs: send_programs,
+        settings: send_settings,
+    };
+    (lists, SystemSource { programs, settings })
+}
+
+fn names(results: &Results) -> Vec<&str> {
+    results.rows.iter().map(|row| row.name.as_str()).collect()
+}
+
+fn without_index() -> EngineConfig {
+    EngineConfig {
+        snapshot_source: Arc::new(|| None),
+        status_source: Arc::new(|| StatusLine {
+            state: "disabled",
+            entries: 0,
+        }),
+        ..EngineConfig::default()
+    }
+}
+
+#[test]
+fn programs_and_settings_are_found_without_an_index() {
+    let dir = TestDir::new("imp019-lists-only", "search-window");
+    let (_, store) = make_store(dir.path());
+    let config = EngineConfig {
+        system_source: Some(fast_lists(&["Disk Cleanup"])),
+        ..without_index()
+    };
+    let mut h = Harness::new(store, config);
+    h.engine.opened(Instant::now()).unwrap();
+    h.engine.search("dis", Instant::now());
+    let results = h.wait_for_everything();
+    assert_eq!(names(&results), ["Disk Cleanup", "Display"]);
+    assert_eq!(results.status, IndexStatus::Disabled);
+}
+
+#[test]
+fn files_are_shown_before_the_programs_have_arrived() {
+    let dir = TestDir::new("imp019-late-programs", "search-window");
+    let (_, store) = make_store(dir.path());
+    let (lists, source) = slow_lists();
+    let snapshot = snapshot_of(r"D:\Docs", &[file("calc.txt"), file("calc_old.txt")], 1);
+    let config = EngineConfig {
+        system_source: Some(source),
+        ..ready_config(snapshot)
+    };
+    let mut h = Harness::new(store, config);
+    h.engine.opened(Instant::now()).unwrap();
+    h.engine.search("calc", Instant::now());
+    h.run_until_idle();
+    let files = h.engine.take().unwrap();
+    assert_eq!(names(&files), ["calc.txt", "calc_old.txt"]);
+    assert!(!files.complete);
+
+    // Enter may be on its way to the first row, so it stays until everything is there.
+    h.step_after(|| lists.programs.send(programs(&["Calculator"])).unwrap());
+    let with_programs = h.engine.take().unwrap();
+    assert_eq!(
+        names(&with_programs),
+        ["calc.txt", "Calculator", "calc_old.txt"]
+    );
+    assert!(with_programs.first_is_settled && !with_programs.complete);
+
+    lists.settings.send(vec![setting("Calculation")]).unwrap();
+    assert_eq!(
+        names(&h.wait_for_everything()),
+        ["Calculator", "calc.txt", "Calculation", "calc_old.txt"]
+    );
+}
+
+#[test]
+fn how_long_a_list_took_is_logged_without_what_is_in_it() {
+    let dir = TestDir::new("imp019-list-log", "search-window");
+    let (_, store) = make_store(dir.path());
+    let (lists, source) = slow_lists();
+    let perf = PerfLog::default();
+    let config = EngineConfig {
+        system_source: Some(source),
+        perf_sink: perf.sink(),
+        ..without_index()
+    };
+    let mut h = Harness::new(store, config);
+    h.engine.opened(Instant::now()).unwrap();
+    h.run_until_idle();
+    lists.programs.send(programs(&["Calculator"])).unwrap();
+    lists.settings.send(vec![setting("Mouse")]).unwrap();
+
+    let started = Instant::now();
+    let logged = || {
+        let events = perf.events.lock().unwrap();
+        let lists = events.iter().filter(|e| e.0 == "search_window_list");
+        lists.map(|e| e.1.clone()).collect::<Vec<_>>()
+    };
+    while logged().len() < 2 {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    for fields in logged() {
+        let keys: Vec<_> = fields.iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(keys, ["list", "entries", "ms"]);
+        assert!(["programs", "settings"].contains(&fields[0].1.as_str()));
+        assert_eq!(fields[1].1, "1");
+        assert!(fields[2].1.parse::<f64>().is_ok());
+    }
+}
+
+/// The window before was opened for everything, so the lists may be there or on their way.
+#[test]
+fn a_dialog_gets_only_files_and_does_not_wait_for_programs() {
+    let dir = TestDir::new("imp019-for-dialog", "search-window");
+    let (_, store) = make_store(dir.path());
+    let (lists, source) = slow_lists();
+    let snapshot = snapshot_of(r"D:\Docs", &[file("calc.txt")], 1);
+    let config = EngineConfig {
+        system_source: Some(source),
+        ..ready_config(snapshot)
+    };
+    let mut h = Harness::new(store, config);
+    let mut answer = |wanted, text| {
+        h.engine.opened_for(wanted, Instant::now()).unwrap();
+        h.engine.search(text, Instant::now());
+        h.run_until_idle();
+        h.engine.take().unwrap()
+    };
+    assert!(!answer(Wanted::Everything, "calc").complete);
+    let files = answer(Wanted::Files, "calc");
+    assert_eq!(names(&files), ["calc.txt"]);
+    assert!(files.complete);
+
+    lists.programs.send(programs(&["Calculator"])).unwrap();
+    lists.settings.send(vec![setting("Calculation")]).unwrap();
+    assert_eq!(names(&answer(Wanted::Files, "calc")), ["calc.txt"]);
+    assert!(answer(Wanted::Files, "g calc").rows.is_empty());
+    assert_eq!(answer(Wanted::Everything, "g calc").rows.len(), 1);
+}
+
+#[test]
+fn nothing_found_is_only_said_when_the_lists_have_arrived_or_take_too_long() {
+    let dir = TestDir::new("imp019-lists-too-late", "search-window");
+    let (_, store) = make_store(dir.path());
+    let (lists, source) = slow_lists();
+    let start = Instant::now();
+    let passed_ms = Arc::new(AtomicUsize::new(0));
+    let clock_ms = passed_ms.clone();
+    let config = EngineConfig {
+        system_source: Some(source),
+        clock: Arc::new(move || {
+            start + Duration::from_millis(clock_ms.load(Ordering::Acquire) as u64)
+        }),
+        ..without_index()
+    };
+    let mut h = Harness::new(store, config);
+    h.engine.opened(start).unwrap();
+    h.engine.search("calc", start);
+    h.run_until_idle();
+    assert!(h.engine.take().is_none());
+
+    passed_ms.store(2999, Ordering::Release);
+    h.step();
+    assert!(h.engine.take().is_none());
+
+    passed_ms.store(3000, Ordering::Release);
+    h.step();
+    let nothing = h.engine.take().unwrap();
+    assert!(nothing.rows.is_empty() && nothing.complete);
+
+    h.step_after(|| lists.programs.send(programs(&["Calculator"])).unwrap());
+    assert_eq!(names(&h.engine.take().unwrap()), ["Calculator"]);
+    lists.settings.send(Vec::new()).unwrap();
+}
+
+#[test]
+fn recent_items_are_not_sent_again_when_the_lists_arrive() {
+    let dir = TestDir::new("imp019-lists-recent", "search-window");
+    let (_, store) = make_store(dir.path());
+    store.note_recent_file(Path::new(r"D:\Docs\recent.pdf"));
+    let (lists, source) = slow_lists();
+    let config = EngineConfig {
+        system_source: Some(source),
+        ..without_index()
+    };
+    let mut h = Harness::new(store, config);
+    h.engine.opened(Instant::now()).unwrap();
+    h.run_until_idle();
+    assert_eq!(names(&h.engine.take().unwrap()), ["recent.pdf"]);
+
+    h.step_after(|| lists.programs.send(programs(&["Calculator"])).unwrap());
+    assert!(h.engine.take().is_none());
+    lists.settings.send(Vec::new()).unwrap();
+}
+
+#[test]
+fn a_chosen_program_comes_first_the_next_time() {
+    let dir = TestDir::new("imp019-program-pick", "search-window");
+    let (_, store) = make_store(dir.path());
+    let config = EngineConfig {
+        system_source: Some(fast_lists(&["Paint", "Paintbrush"])),
+        ..without_index()
+    };
+    let mut h = Harness::new(store, config);
+    h.engine.opened(Instant::now()).unwrap();
+    h.engine.search("pai", Instant::now());
+    let results = h.wait_for_everything();
+    assert_eq!(names(&results), ["Paint", "Paintbrush"]);
+
+    h.engine.record_pick("pai", &results.rows[1].address());
+    h.engine.closed();
+    h.engine.opened(Instant::now()).unwrap();
+    h.engine.search("pai", Instant::now());
+    assert_eq!(names(&h.wait_for_everything()), ["Paintbrush", "Paint"]);
+}
+
+#[test]
+fn the_lists_are_only_read_while_the_window_is_open() {
+    let dir = TestDir::new("imp019-lists-when-open", "search-window");
+    let (_, store) = make_store(dir.path());
+    let reads = Arc::new(AtomicUsize::new(0));
+    let (counter, hours) = (reads.clone(), Arc::new(AtomicUsize::new(0)));
+    let (start, clock_hours) = (Instant::now(), hours.clone());
+    let config = EngineConfig {
+        system_source: Some(SystemSource {
+            programs: Arc::new(move || {
+                counter.fetch_add(1, Ordering::AcqRel);
+                programs(&["Paint"])
+            }),
+            settings: Arc::new(Vec::new),
+        }),
+        clock: Arc::new(move || {
+            start + Duration::from_secs(3600 * clock_hours.load(Ordering::Acquire) as u64)
+        }),
+        ..without_index()
+    };
+    let mut h = Harness::new(store, config);
+    let open_and_search = |h: &mut Harness| {
+        h.engine.opened(Instant::now()).unwrap();
+        h.engine.search("paint", Instant::now());
+        assert_eq!(names(&h.wait_for_everything()), ["Paint"]);
+    };
+    h.step();
+    assert_eq!(reads.load(Ordering::Acquire), 0);
+    open_and_search(&mut h);
+    h.engine.closed();
+    hours.store(1, Ordering::Release);
+    h.step();
+    assert_eq!(reads.load(Ordering::Acquire), 1);
+
+    open_and_search(&mut h);
+    let deadline = Instant::now() + TIMEOUT;
+    while reads.load(Ordering::Acquire) < 2 {
+        assert!(Instant::now() < deadline, "the old list was not renewed");
+        std::thread::yield_now();
+    }
+}
+
+// Websites
+
+fn first_row(results: &Results) -> (&str, String) {
+    let row = &results.rows[0];
+    (&row.name, row.address().into_owned())
+}
+
+#[test]
+fn a_search_on_the_web_is_there_at_once_and_stays_first() {
+    let dir = TestDir::new("imp019-web", "search-window");
+    let (_, store) = make_store(dir.path());
+    let (lists, source) = slow_lists();
+    let snapshot = snapshot_of(r"D:\Docs", &[file("g report.txt")], 1);
+    let config = EngineConfig {
+        system_source: Some(source),
+        ..ready_config(snapshot)
+    };
+    let mut h = Harness::new(store, config);
+    h.engine.opened(Instant::now()).unwrap();
+    h.engine.search("g report", Instant::now());
+    h.step();
+    let expected = (
+        "Search Google for “report”",
+        "https://www.google.com/search?q=report".to_owned(),
+    );
+    let at_once = h.engine.take().unwrap();
+    assert_eq!(first_row(&at_once), expected);
+    assert!(at_once.first_is_settled && !at_once.complete);
+
+    lists.programs.send(programs(&["G Report"])).unwrap();
+    lists.settings.send(Vec::new()).unwrap();
+    let everything = h.wait_for_everything();
+    assert_eq!(first_row(&everything), expected);
+    assert_eq!(names(&everything)[1..], ["G Report", "g report.txt"]);
+}
+
+#[test]
+fn the_user_decides_about_searches_on_the_web() {
+    let dir = TestDir::new("imp019-web-settings", "search-window");
+    let (_, store) = make_store(dir.path());
+    let own = r#"["d https://duckduckgo.com/?q={query}"]"#;
+    store.set(KEY_SEARCH_WINDOW_WEB_JSON, own.into()).unwrap();
+    let mut h = Harness::new(store.clone(), without_index());
+    let mut rows_for = |text: &str| {
+        h.engine.closed();
+        h.engine.opened(Instant::now()).unwrap();
+        h.engine.search(text, Instant::now());
+        h.wait_for_everything().rows
+    };
+    assert_eq!(
+        rows_for("d cats")[0].address(),
+        "https://duckduckgo.com/?q=cats"
+    );
+    assert!(rows_for("g cats").is_empty());
+    assert_eq!(rows_for("www.example.com").len(), 1);
+
+    store
+        .set(KEY_SEARCH_WINDOW_WEB_ENABLED, false.into())
+        .unwrap();
+    assert!(rows_for("d cats").is_empty());
+    assert!(rows_for("www.example.com").is_empty());
 }

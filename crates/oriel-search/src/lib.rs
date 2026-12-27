@@ -199,14 +199,23 @@ impl SearchQuery {
 
     /// Whether no effective name or metadata filters are present.
     pub fn is_empty(&self) -> bool {
-        self.name.as_ref().is_none_or(|s| s.is_empty())
-            && self.content.is_none()
-            && self.directory.is_none()
-            && self.kind.is_none()
-            && self.size.is_none()
-            && self.date.is_none()
-            && self.extensions.is_none()
-            && self.path_terms.is_empty()
+        self.name.as_ref().is_none_or(|s| s.is_empty()) && !self.has_filters()
+    }
+
+    /// Only words of a name: no filter, no folder and no wildcard. Such a query can also
+    /// be answered with things that are not files.
+    pub fn is_plain_name(&self) -> bool {
+        self.matcher.is_some() && !self.has_filters()
+    }
+
+    fn has_filters(&self) -> bool {
+        self.content.is_some()
+            || self.directory.is_some()
+            || self.kind.is_some()
+            || self.size.is_some()
+            || self.date.is_some()
+            || self.extensions.is_some()
+            || !self.path_terms.is_empty()
     }
 
     pub fn content_filter(&self) -> Option<&str> {

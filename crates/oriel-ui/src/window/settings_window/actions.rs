@@ -173,6 +173,7 @@ impl State {
                 self.search_shortcut.as_ref(),
                 search_window::trigger::is_taken(),
             );
+            web_search_rows::update(&mut page.controls, &self.settings, &self.web_searches);
             page.text.clear();
         }
         self.edit_sync = true;
@@ -277,7 +278,7 @@ impl State {
         if page == Page::Sidebar && self.sidebar_action(&id) {
             return true;
         }
-        if page == Page::Tools && self.search_window_action(&id) {
+        if page == Page::Tools && (self.search_window_action(&id) || self.web_search_action(&id)) {
             return true;
         }
         if page == Page::Appearance {

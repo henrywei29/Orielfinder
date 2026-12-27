@@ -34,6 +34,7 @@ pub mod tags;
 pub mod test_root;
 pub mod third_party;
 pub mod view_mode;
+pub mod web_search;
 
 // Reuse the workspace's existing JSON parser in feature crates without another dependency.
 pub use serde_json as json;

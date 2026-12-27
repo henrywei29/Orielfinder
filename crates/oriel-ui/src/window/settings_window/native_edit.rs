@@ -12,15 +12,24 @@ pub(super) struct Editor {
     text: String,
 }
 
+/// The searches on the web come last, because their list has no limit.
+const WEB_SEARCHES: usize = 400;
+
+/// All other boxes: 300 and their position on the page.
+const OTHERS: std::ops::Range<usize> = 300..350;
+
 /// M9.6 uses 309 in the gallery. M9.7: 310/311 startup paths. M9.8: 312..318
 /// for Red/Orange/Yellow/Green/Blue/Purple/Gray names (Unicode scalar limit on commit).
 pub(super) fn control_id(_page: Page, index: usize, id: &str) -> usize {
+    if let Some(number) = web_search_rows::line_number(id) {
+        return WEB_SEARCHES + number;
+    }
     match id {
         "general.tab1Path" => 310,
         "general.tab2Path" => 311,
         _ => tag_names::color(id)
             .and_then(|color| oriel_core::tags::COLORS.iter().position(|c| *c == color))
-            .map_or(300 + index, |i| 312 + i),
+            .map_or(OTHERS.start + index, |i| 312 + i),
     }
 }
 
@@ -204,7 +213,7 @@ pub(super) fn sync() {
         }
     }
     for (index, outer, text, enabled, visible, native_id, placeholder, name) in &specs {
-        if *index >= 50 {
+        if (OTHERS.end..WEB_SEARCHES).contains(native_id) {
             continue;
         }
         if !editors

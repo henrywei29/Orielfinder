@@ -1,12 +1,18 @@
 //! How the window comes and goes, and which window is in front afterwards.
 
 use super::{
-    control, native,
+    control,
+    engine::Wanted,
+    native,
     pointer::Pointer,
     report_failure,
     thread::{milliseconds_since, SearchWindow, SHOW_AT_LAST},
 };
-use crate::window::{hub::hub_event, platform, startup::cloak};
+use crate::window::{
+    hub::{self, hub_event},
+    platform,
+    startup::cloak,
+};
 use std::time::Instant;
 use windows::{core::Result, Win32::Foundation::HWND};
 
@@ -67,7 +73,13 @@ impl SearchWindow {
     }
 
     fn start_searching(&mut self, asked_at: Instant) -> Result<()> {
-        let generation = self.engine.opened(asked_at)?;
+        self.front_before = native::foreground();
+        let wanted = if hub::is_file_dialog(self.front_before) {
+            Wanted::Files
+        } else {
+            Wanted::Everything
+        };
+        let generation = self.engine.opened_for(wanted, asked_at)?;
         self.query.generation = generation;
         self.query.first_generation = generation;
         self.query.asked_at = None;
@@ -75,7 +87,6 @@ impl SearchWindow {
     }
 
     fn show(&mut self, asked_at: Instant) -> Result<()> {
-        self.front_before = native::foreground();
         let pointer = native::pointer();
         self.pointer = Pointer::resting_at(pointer);
         self.follow_changes(native::screen_with(pointer))?;
