@@ -102,9 +102,14 @@ impl Surface {
     }
 
     /// Moves the window to its place on that screen and divides it.
-    pub fn place(&mut self, screen: HMONITOR, with_preview: bool) -> Result<()> {
+    pub fn place(
+        &mut self,
+        screen: HMONITOR,
+        with_preview: bool,
+        position: Option<[f64; 2]>,
+    ) -> Result<()> {
         let sizes = Sizes::new(self.metrics);
-        self.preview_place = native::place(self.hwnd, screen, sizes, with_preview)?;
+        self.preview_place = native::place(self.hwnd, screen, sizes, with_preview, position)?;
         let size = native::client_size(self.hwnd);
         self.dpi = native::dpi(self.hwnd);
         self.graphics.set_dpi(self.dpi);

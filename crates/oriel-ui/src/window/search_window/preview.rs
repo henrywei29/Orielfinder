@@ -38,6 +38,7 @@ struct On {
 #[derive(Debug)]
 struct Shown {
     ticket: u32,
+    place: Rect,
     item: Item,
     /// The main window that shows it.
     main: WindowNo,
@@ -106,6 +107,7 @@ impl Preview {
             ticket: self.ticket,
             item: item.clone(),
             main,
+            place,
             hwnd: None,
         };
         let order = shown.order(Ask::Open { item, place });
@@ -113,17 +115,27 @@ impl Preview {
         Some(order)
     }
 
+    fn move_to(&mut self, place: Rect) -> Option<Order> {
+        let shown = self.on.as_mut()?.shown.as_mut()?;
+        if shown.place == place {
+            return None;
+        }
+        shown.place = place;
+        Some(shown.order(Ask::MoveTo(place)))
+    }
+
     /// Notes the answer, unless it is about an earlier preview.
-    fn answered(&mut self, ticket: u32, answer: Answer) {
+    fn answered(&mut self, ticket: u32, answer: Answer) -> bool {
         let shown = self.on.as_mut().and_then(|on| on.shown.as_mut());
         let Some(shown) = shown.filter(|shown| shown.ticket == ticket) else {
-            return;
+            return false;
         };
         match answer {
             Answer::Shown { hwnd } => shown.hwnd = Some(hwnd),
             Answer::LostFront => {}
             Answer::Closed => self.on = None,
         }
+        true
     }
 
     fn is_window(&self, hwnd: HWND) -> bool {
@@ -219,6 +231,17 @@ impl SearchWindow {
         }
     }
 
+    pub fn move_preview(&mut self) {
+        let Some(place) = self.surface.preview_place else {
+            return;
+        };
+        if let Some(order) = self.preview.move_to(place) {
+            if !self.send(order) {
+                self.turn_preview_off();
+            }
+        }
+    }
+
     fn send(&self, Order { main, ticket, ask }: Order) -> bool {
         let caller = Caller {
             hwnd: self.hwnd.0 as isize,
@@ -228,9 +251,10 @@ impl SearchWindow {
     }
 
     pub fn preview_answered(&mut self, ticket: u32, answer: Answer) {
-        let was_on = self.preview.is_on();
-        self.preview.answered(ticket, answer);
-        if was_on && !self.preview.is_on() {
+        if !self.preview.answered(ticket, answer) {
+            return;
+        }
+        if !self.preview.is_on() {
             self.turn_preview_off();
         } else if answer == Answer::LostFront {
             self.check_front();
@@ -300,6 +324,26 @@ mod tests {
 
     fn shows(order: Option<Order>, name: &str) -> bool {
         matches!(order, Some(Order { ask: Ask::Show(item), .. }) if item == file(name))
+    }
+
+    #[test]
+    fn moving_reuses_the_ticket_and_only_sends_a_changed_place_once() {
+        let mut preview = showing("a");
+        let place = Rect::new(-900, 0, -100, 600);
+        assert!(preview.move_to(PLACE).is_none());
+        let order = preview.move_to(place).unwrap();
+        assert_eq!(order.ticket, preview.ticket);
+        assert_eq!(order.main, 1);
+        assert!(matches!(order.ask, Ask::MoveTo(rect) if rect == place));
+        assert!(preview.move_to(place).is_none());
+    }
+
+    #[test]
+    fn nothing_moves_until_an_open_has_been_sent() {
+        let mut preview = Preview::default();
+        assert!(preview.move_to(PLACE).is_none());
+        preview.turn_on(file("a"));
+        assert!(preview.move_to(PLACE).is_none());
     }
 
     #[test]
@@ -384,8 +428,9 @@ mod tests {
         preview.turn_off();
         preview.turn_on(file("a"));
         preview.follow(HOST);
-        preview.answered(earlier, Answer::Shown { hwnd: 5 });
-        preview.answered(earlier, Answer::Closed);
+        assert!(!preview.answered(earlier, Answer::Shown { hwnd: 5 }));
+        assert!(!preview.answered(earlier, Answer::LostFront));
+        assert!(!preview.answered(earlier, Answer::Closed));
         assert!(preview.is_on() && !is_window(&preview, 5));
         let ticket = preview.ticket;
         preview.answered(ticket, Answer::Shown { hwnd: WINDOW });

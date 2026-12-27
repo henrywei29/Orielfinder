@@ -12,7 +12,7 @@ use std::{
 use windows::{
     core::{IUnknown, Interface, HSTRING, PWSTR, VARIANT},
     Win32::{
-        Foundation::{CloseHandle, BOOL, HMODULE, HWND, LPARAM, POINT},
+        Foundation::{BOOL, HMODULE, HWND, LPARAM, POINT},
         Storage::FileSystem::GetDriveTypeW,
         System::{
             Com::{
@@ -20,10 +20,6 @@ use windows::{
                 CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED,
             },
             SystemInformation::{GetTickCount, GetWindowsDirectoryW},
-            Threading::{
-                OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-                PROCESS_QUERY_LIMITED_INFORMATION,
-            },
         },
         UI::{
             Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK},
@@ -1396,32 +1392,18 @@ fn view_visible(root: HWND, mut view: HWND, covered: bool) -> bool {
 }
 
 fn system_explorer(pid: u32) -> Option<bool> {
-    let mut image = [0u16; 1024];
+    let exe = window::platform::process_image(pid)?;
     let mut dir = [0u16; 1024];
-    let mut n = image.len() as u32;
-    // SAFETY: limited read access only. Bound both output buffers and close
-    // our own process query handle even on lookup failure.
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let result = QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_WIN32,
-            PWSTR(image.as_mut_ptr()),
-            &mut n,
-        );
-        let _ = CloseHandle(handle);
-        result.ok()?;
-        let len = GetWindowsDirectoryW(Some(&mut dir)) as usize;
-        if len == 0 || len >= dir.len() {
-            return None;
-        }
-        let windows = PathBuf::from(OsString::from_wide(&dir[..len]));
-        let exe = PathBuf::from(OsString::from_wide(image.get(..n as usize)?));
-        Some(crate::pane::model::same_folder(
-            &exe,
-            &windows.join("explorer.exe"),
-        ))
+    // SAFETY: Windows receives the capacity of the local buffer.
+    let len = unsafe { GetWindowsDirectoryW(Some(&mut dir)) } as usize;
+    if len == 0 || len >= dir.len() {
+        return None;
     }
+    let windows = PathBuf::from(OsString::from_wide(&dir[..len]));
+    Some(crate::pane::model::same_folder(
+        &exe,
+        &windows.join("explorer.exe"),
+    ))
 }
 
 fn take_path(raw: PWSTR) -> Option<PathBuf> {

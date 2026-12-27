@@ -751,6 +751,7 @@ pub(super) mod test_navigate {
                         // Native hook actions run with the App borrow released;
                         // targeted IPC does not depend on the CLI's ops timer.
                         shortcuts::run_pending_test(hwnd);
+                        search::run_pending_test();
                         multi::run_pending_test(hwnd);
                     }
                     continue;

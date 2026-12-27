@@ -1075,6 +1075,10 @@ Settings_SearchWindow	用快速鍵開啟搜尋視窗
 Settings_SearchWindowShortcut	快速鍵
 Settings_SearchWindowDoubleCtrl	按兩下 Ctrl
 Settings_SearchWindowFullScreen	全螢幕時不回應
+Settings_SearchWindowResetPosition	還原預設位置
+Settings_SearchWindowIgnoredPrograms	不回應的程式
+Settings_SearchWindowAddProgram	新增程式…
+Settings_SearchWindowPickerFailed	無法開啟檔案選擇器。
 Settings_SearchWindowTaken	已被其他程式佔用
 Settings_SearchWindowNeedsModifier	{0} — 請加上 Ctrl 或 Alt，或使用功能鍵
 Settings_WebSearch	網頁搜尋

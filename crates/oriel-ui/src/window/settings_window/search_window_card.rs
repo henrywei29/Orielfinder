@@ -1,5 +1,4 @@
-//! The card of the search window on the Tools page: the switch, the shortcut, and how the
-//! user chooses another shortcut by pressing it.
+//! The search window card and its shortcut recorder.
 
 use super::{shortcuts_page::conflict_text, *};
 use crate::{
@@ -22,13 +21,19 @@ const SHORTCUT: &str = "search.windowShortcut";
 const RESET: &str = "search.windowShortcutReset";
 const WARNING: &str = "search.windowShortcutWarning";
 const FULL_SCREEN: &str = "search.windowIgnoreFullscreen";
+const RESET_POSITION: &str = "search.windowResetPosition";
+const PROGRAMS: &str = "search.windowIgnoredPrograms";
+const PROGRAM_ERROR: &str = "search.windowIgnoredPrograms.error";
+pub(super) const ADD_PROGRAM: &str = "search.windowIgnoredPrograms.add";
+pub(super) const REMOVE_PROGRAM: &str = "search.windowIgnoredPrograms.remove.";
 
-/// Always the same controls. `update` hides those with nothing to say, so that the
-/// keyboard focus, which is an index, stays on the same control.
-pub(super) fn build() -> Vec<Control> {
+/// Only a change to the list rebuilds its rows. Other changes hide unused controls
+/// in place because the keyboard focus is an index.
+pub(super) fn build(settings: &Settings) -> Vec<Control> {
     let strings = language::strings();
     let switch = |id, name, key| Control::toggle(id, strings.t(name), "", key, false);
-    let button = |id, name| Control::new(id, strings.t(name), Kind::Button(ButtonStyle::Normal));
+    let button =
+        |id: &str, name| Control::new(id, strings.t(name), Kind::Button(ButtonStyle::Normal));
 
     let mut shortcut = button(SHORTCUT, TextKey::Settings_SearchWindowDoubleCtrl);
     let label = strings.t(TextKey::Settings_SearchWindowShortcut);
@@ -38,7 +43,7 @@ pub(super) fn build() -> Vec<Control> {
         closable: false,
         closed: false,
     };
-    vec![
+    let mut controls = vec![
         switch(
             SWITCH,
             TextKey::Settings_SearchWindow,
@@ -47,12 +52,43 @@ pub(super) fn build() -> Vec<Control> {
         shortcut,
         button(RESET, TextKey::Settings_AccentReset),
         Control::new(WARNING, "", warning),
+        button(RESET_POSITION, TextKey::Settings_SearchWindowResetPosition),
         switch(
             FULL_SCREEN,
             TextKey::Settings_SearchWindowFullScreen,
             "SearchWindowIgnoreFullscreen",
         ),
-    ]
+        Control::new(
+            PROGRAMS,
+            strings.t(TextKey::Settings_SearchWindowIgnoredPrograms),
+            Kind::Group,
+        ),
+    ];
+    for (index, name) in settings
+        .search_window_ignored_programs()
+        .into_iter()
+        .enumerate()
+    {
+        let id = format!("{REMOVE_PROGRAM}{index}");
+        let mut remove = button(&id, TextKey::Settings_RemoveFolder);
+        remove.tooltip = name.clone();
+        remove.row_label = Some(name);
+        controls.push(remove);
+    }
+    controls.push(button(
+        ADD_PROGRAM,
+        TextKey::Settings_SearchWindowAddProgram,
+    ));
+    controls.push(Control::new(
+        PROGRAM_ERROR,
+        strings.t(TextKey::Settings_SearchWindowPickerFailed),
+        Kind::Info {
+            warning: true,
+            closable: false,
+            closed: false,
+        },
+    ));
+    controls
 }
 
 pub(super) fn card(controls: &[Control]) -> Option<Card> {
@@ -66,7 +102,15 @@ pub(super) fn card(controls: &[Control]) -> Option<Card> {
     let mut card = Card::new(index(SWITCH)?)
         .row(CardRow::new(buttons))
         .row(CardRow::new(vec![index(WARNING)?]))
+        .row(CardRow::buttons(vec![index(RESET_POSITION)?]))
         .row(CardRow::new(vec![index(FULL_SCREEN)?]));
+    for (i, control) in controls.iter().enumerate() {
+        if control.id == ADD_PROGRAM {
+            card.rows.push(CardRow::buttons(vec![i]));
+        } else if control.id.starts_with(PROGRAMS) {
+            card.rows.push(CardRow::new(vec![i]));
+        }
+    }
     card.rows.extend(web_search_rows::rows(controls));
     card.rows.extend(pair_list::rows::<CustomCommand>(controls));
     card.rows.extend(pair_list::rows::<CustomAction>(controls));
@@ -80,6 +124,7 @@ pub(super) fn update(
     settings: &Settings,
     recorder: Option<&Recorder>,
     taken: bool,
+    picker_error: Option<&str>,
 ) {
     let strings = language::strings();
     let is_on = settings.search_window_enabled();
@@ -106,7 +151,16 @@ pub(super) fn update(
                 control.visible = warning.is_some();
                 control.name = warning.clone().unwrap_or_default();
             }
+            RESET_POSITION => {
+                control.enabled = is_on;
+                control.visible = settings.search_window_position().is_some();
+            }
+            PROGRAM_ERROR => {
+                control.enabled = is_on;
+                control.visible = picker_error == Some(ADD_PROGRAM);
+            }
             FULL_SCREEN => control.enabled = is_on,
+            id if id.starts_with(PROGRAMS) => control.enabled = is_on,
             _ => {}
         }
     }
@@ -226,6 +280,15 @@ impl State {
                 // The button is gone now.
                 self.focus_control(SHORTCUT);
             }
+            RESET_POSITION => {
+                if self.store.set_search_window_position(None).is_err() {
+                    error(&self.diag, "reset search window position");
+                }
+                self.settings = self.store.snapshot();
+                self.decorate_pages();
+                // This one is gone too.
+                self.focus_control(SHORTCUT);
+            }
             _ => return false,
         }
         true
@@ -319,8 +382,8 @@ mod tests {
     }
 
     fn shown(settings: &Settings, recorder: Option<&Recorder>, taken: bool) -> Vec<Control> {
-        let mut controls = build();
-        update(&mut controls, settings, recorder, taken);
+        let mut controls = build(settings);
+        update(&mut controls, settings, recorder, taken, None);
         controls
     }
 
@@ -338,6 +401,70 @@ mod tests {
             keys: KeyChord { vk, ..keys("F2") },
             at,
             longest_double_press: LIMIT,
+        }
+    }
+
+    #[test]
+    fn resetting_a_saved_position_hides_only_the_button_and_leaves_focus_on_the_shortcut() {
+        let mut settings = settings(true, "DoubleCtrl");
+        settings.set_string("SearchWindowPosition", "[0.5,0.22]");
+        let before = shown(&settings, None, false);
+        assert!(control(&before, RESET_POSITION).focusable());
+        settings.set_string("SearchWindowPosition", "");
+        let after = shown(&settings, None, false);
+        assert_eq!(before.len(), after.len());
+        assert!(!control(&after, RESET_POSITION).visible);
+        assert!(control(&after, SHORTCUT).focusable());
+    }
+
+    #[test]
+    fn an_empty_program_list_only_shows_the_heading_and_add_button() {
+        let controls = shown(&settings(true, "DoubleCtrl"), None, false);
+        let visible: Vec<_> = controls
+            .iter()
+            .filter(|c| c.visible && c.id.starts_with(PROGRAMS))
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(visible, [PROGRAMS, ADD_PROGRAM]);
+    }
+
+    #[test]
+    fn picker_errors_appear_under_the_add_button_without_shifting_controls() {
+        let settings = settings(true, "DoubleCtrl");
+        let mut controls = shown(&settings, None, false);
+        let add = controls.iter().position(|c| c.id == ADD_PROGRAM).unwrap();
+        for other in [None, Some("search.indexRoots.add")] {
+            update(&mut controls, &settings, None, false, other);
+            assert!(!controls[add + 1].visible);
+        }
+        update(&mut controls, &settings, None, false, Some(ADD_PROGRAM));
+        assert_eq!(controls[add + 1].id, PROGRAM_ERROR);
+        let cards = [card(&controls).unwrap()];
+        let layout = controls::PageLayout::new(&controls, &cards, &[], 700., 3., 2.);
+        assert!(layout.slots[add + 1].visible);
+        assert!(layout.slots[add + 1].rect[1] >= layout.slots[add].rect[3]);
+    }
+
+    #[test]
+    fn program_rows_show_the_names_and_follow_the_switch() {
+        for enabled in [true, false] {
+            let mut settings = settings(enabled, "DoubleCtrl");
+            settings.set_string("SearchWindowIgnoredProgramsJson", r#"["a.exe","b.exe"]"#);
+            let controls = shown(&settings, None, false);
+            let cards = [card(&controls).unwrap()];
+            let layout = controls::PageLayout::new(&controls, &cards, &[], 700., 3., 2.);
+            let mut names = Vec::new();
+            for (i, row) in controls.iter().enumerate() {
+                if !row.id.starts_with(PROGRAMS) || row.id == PROGRAM_ERROR {
+                    continue;
+                }
+                assert!(layout.slots[i].visible);
+                assert_eq!(row.enabled, enabled);
+                if row.id.starts_with(REMOVE_PROGRAM) {
+                    names.push(row.row_label.as_deref().unwrap());
+                }
+            }
+            assert_eq!(names, ["a.exe", "b.exe"]);
         }
     }
 

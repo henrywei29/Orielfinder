@@ -182,6 +182,32 @@ fn parsed(value: &Value) -> Option<Value> {
         .and_then(|s| serde_json::from_str(s).ok())
         .or_else(|| (!value.is_string()).then(|| value.clone()))
 }
+pub(super) fn search_position(value: &Value) -> Option<[f64; 2]> {
+    let position: [f64; 2] = serde_json::from_value(parsed(value)?).ok()?;
+    position
+        .iter()
+        .all(|n| (0.0..=1.0).contains(n))
+        .then_some(position)
+}
+
+pub(super) fn ignored_programs(value: &Value) -> Option<Vec<String>> {
+    let mut programs: Vec<String> = serde_json::from_value(parsed(value)?).ok()?;
+    if !programs.iter().all(|name| super::executable_name(name)) {
+        return None;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    programs.retain(|name| seen.insert(name.to_lowercase()));
+    Some(programs)
+}
+
+fn valid_position(value: &Value) -> bool {
+    value.as_str() == Some("") || search_position(value).is_some()
+}
+
+fn valid_programs(value: &Value) -> bool {
+    ignored_programs(value).is_some()
+}
+
 fn array(value: &Value) -> bool {
     parsed(value).is_some_and(|v| v.is_array())
 }
@@ -669,6 +695,14 @@ pub static SETTINGS: &[SettingSpec] = &[
     b!("SearchWindowEnabled", false, Instant, true),
     t!("SearchWindowShortcut", "DoubleCtrl", [], Instant, true),
     b!("SearchWindowIgnoreFullscreen", true, Instant, true),
+    j!("SearchWindowPosition", "", valid_position, Instant, true),
+    j!(
+        "SearchWindowIgnoredProgramsJson",
+        "[]",
+        valid_programs,
+        Instant,
+        true
+    ),
     b!("SearchWindowWebEnabled", true, NextUse, true),
     j!("SearchWindowWebJson", "", usual_or_own, NextUse, true),
     j!("SearchWindowCommandsJson", "", usual_or_own, NextUse, true),

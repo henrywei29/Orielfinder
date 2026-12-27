@@ -90,19 +90,20 @@ impl Settings {
 }
 
 impl SettingsStore {
-    /// One publication and one persistence request for the coupled About toggle.
-    pub fn set_onboarding_disabled(&self, disabled: bool) -> io::Result<Option<ChangeRecord>> {
-        if self
-            .changes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .closed
-        {
+    pub(super) fn ensure_open(&self) -> io::Result<()> {
+        let changes = self.changes.lock().unwrap_or_else(|e| e.into_inner());
+        if changes.closed {
             return Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
                 "settings store closed",
             ));
         }
+        Ok(())
+    }
+
+    /// One publication and one persistence request for the coupled About toggle.
+    pub fn set_onboarding_disabled(&self, disabled: bool) -> io::Result<Option<ChangeRecord>> {
+        self.ensure_open()?;
         Ok(self
             .edit_globals(|settings| {
                 settings.set_bool("OnboardingDisabled", disabled);
@@ -115,17 +116,7 @@ impl SettingsStore {
     pub fn remove(&self, key: &str) -> io::Result<Option<ChangeRecord>> {
         let spec = schema::find(key)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "unknown global setting"))?;
-        if self
-            .changes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .closed
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "settings store closed",
-            ));
-        }
+        self.ensure_open()?;
         Ok(self
             .edit_globals(|shared| {
                 shared.remove(spec.key);
@@ -160,17 +151,7 @@ impl SettingsStore {
                 "invalid index path",
             ));
         }
-        if self
-            .changes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .closed
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "settings store closed",
-            ));
-        }
+        self.ensure_open()?;
         let (result, change) = self.edit_globals(|settings| -> io::Result<()> {
             let mut paths = settings.index_paths(key).unwrap_or_default();
             if add {
@@ -208,17 +189,7 @@ impl SettingsStore {
                 "invalid startup path",
             ));
         }
-        if self
-            .changes
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .closed
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "settings store closed",
-            ));
-        }
+        self.ensure_open()?;
         let (result, change) = self.edit_globals(|shared| shared.write_preference(spec, value));
         result?;
         Ok(change)

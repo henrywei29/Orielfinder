@@ -19,6 +19,30 @@ pub(super) enum Drag {
     ImageSelect(oriel_preview::pdf::Caret),
 }
 
+thread_local! {
+    static PLACING: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+/// The caller has already computed the size at the destination DPI. A synchronous
+/// DPI message must not replace it with a second, scaled rectangle.
+pub(super) fn set_bounds(hwnd: HWND, rect: rules::Rect) -> Result<()> {
+    let previous = PLACING.replace(hwnd.0 as isize);
+    // SAFETY: the main thread owns this preview and holds no App borrow here.
+    let moved = unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
+    PLACING.set(previous);
+    moved
+}
+
 fn geometry_rect(r: RECT) -> rules::Rect {
     rules::Rect {
         left: r.left,
@@ -119,20 +143,9 @@ impl ParkedQuickLook {
 
     pub(super) fn move_to(&mut self, rect: rules::Rect) -> Result<()> {
         let before = client_size(self.hwnd);
-        // SAFETY: the detached tool is still hidden and belongs to this thread.
-        // SetWindowPos can re-enter its wndproc, with no App borrow held.
-        let dpi = unsafe {
-            SetWindowPos(
-                self.hwnd,
-                None,
-                rect.left,
-                rect.top,
-                rect.right - rect.left,
-                rect.bottom - rect.top,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            )?;
-            GetDpiForWindow(self.hwnd)
-        };
+        set_bounds(self.hwnd, rect)?;
+        // SAFETY: the detached shell is still owned by this thread.
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
         self.gfx.set_dpi(dpi);
         let (w, h) = client_size(self.hwnd);
         if (w, h) != before && w > 0 && h > 0 {
@@ -667,6 +680,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(native_hit(if hit == Hit::Close { Hit::Client } else { hit }) as isize);
         }
         WM_NCLBUTTONDBLCLK if wp.0 as u32 == HTCAPTION => {}
+        // During a cross-screen move the old monitor's minimum can exceed the new work area.
+        WM_GETMINMAXINFO if PLACING.get() == hwnd.0 as isize => {}
         WM_GETMINMAXINFO => {
             // SAFETY: lParam is the system-owned writable MINMAXINFO for this call.
             unsafe {
@@ -686,6 +701,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     .apply(hwnd, appearance_assets::snapshot().product);
             })
             .is_none()
+                || PLACING.get() == hwnd.0 as isize
             {
                 // Repositioning a detached shell sets its DPI explicitly.
                 return LRESULT(0);

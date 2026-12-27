@@ -44,6 +44,8 @@ pub const KEY_INDEX_EXCLUDED_PATHS_JSON: &str = "IndexExcludedPathsJson";
 pub const KEY_SEARCH_WINDOW_ENABLED: &str = "SearchWindowEnabled";
 pub const KEY_SEARCH_WINDOW_SHORTCUT: &str = "SearchWindowShortcut";
 pub const KEY_SEARCH_WINDOW_IGNORE_FULLSCREEN: &str = "SearchWindowIgnoreFullscreen";
+pub const KEY_SEARCH_WINDOW_POSITION: &str = "SearchWindowPosition";
+pub const KEY_SEARCH_WINDOW_IGNORED_PROGRAMS_JSON: &str = "SearchWindowIgnoredProgramsJson";
 pub const KEY_SEARCH_WINDOW_WEB_ENABLED: &str = "SearchWindowWebEnabled";
 pub const KEY_SEARCH_WINDOW_WEB_JSON: &str = "SearchWindowWebJson";
 pub const KEY_SEARCH_WINDOW_COMMANDS_JSON: &str = "SearchWindowCommandsJson";
@@ -72,6 +74,38 @@ impl Settings {
     pub fn search_window_ignore_fullscreen(&self) -> bool {
         self.bool_value(KEY_SEARCH_WINDOW_IGNORE_FULLSCREEN)
             .unwrap_or(true)
+    }
+    pub fn search_window_position(&self) -> Option<[f64; 2]> {
+        schema::search_position(self.json(KEY_SEARCH_WINDOW_POSITION)?)
+    }
+    pub fn search_window_ignored_programs(&self) -> Vec<String> {
+        self.json(KEY_SEARCH_WINDOW_IGNORED_PROGRAMS_JSON)
+            .and_then(schema::ignored_programs)
+            .unwrap_or_default()
+    }
+    fn change_ignored_program(&mut self, path: &Path, add: bool) {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            return;
+        };
+        if !executable_name(name) {
+            return;
+        }
+        let mut programs = self.search_window_ignored_programs();
+        let lower = name.to_lowercase();
+        let found = programs
+            .iter()
+            .position(|item| item.to_lowercase() == lower);
+        match (add, found) {
+            (true, None) => programs.push(name.to_owned()),
+            (false, Some(index)) => {
+                programs.remove(index);
+            }
+            _ => return,
+        }
+        self.set_json(
+            KEY_SEARCH_WINDOW_IGNORED_PROGRAMS_JSON,
+            Value::String(Value::from(programs).to_string()),
+        );
     }
     pub fn search_window_web_enabled(&self) -> bool {
         self.bool_value(KEY_SEARCH_WINDOW_WEB_ENABLED)
@@ -124,6 +158,13 @@ impl Settings {
             .unwrap_or_default()
     }
 }
+fn executable_name(name: &str) -> bool {
+    !name.contains(['/', '\\', ':', '\0', '*', '?', '"', '<', '>', '|'])
+        && Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+}
+
 pub fn parse_env_index_roots(raw: &str) -> Vec<PathBuf> {
     raw.split(';')
         .map(str::trim)
@@ -763,6 +804,23 @@ impl SettingsStore {
     /// Worker-only persistence for picks made inside the global search window.
     pub fn save_search_window_pick(&self, query: &str, path: &str) -> io::Result<()> {
         self.save_pick_under(SEARCH_WINDOW_PICKS_JSON, query, path)
+    }
+
+    pub fn set_search_window_position(&self, position: Option<[f64; 2]>) -> io::Result<()> {
+        let value = position.map_or_else(|| Value::from(""), |xy| serde_json::json!(xy));
+        self.set(KEY_SEARCH_WINDOW_POSITION, value)?;
+        Ok(())
+    }
+
+    pub fn change_search_window_ignored_program(
+        &self,
+        path: &Path,
+        add: bool,
+    ) -> io::Result<Option<ChangeRecord>> {
+        self.ensure_open()?;
+        // A picker can stay open while another settings window changes the list.
+        let (_, change) = self.edit_globals(|settings| settings.change_ignored_program(path, add));
+        Ok(change)
     }
 
     fn save_pick_under(&self, key: &str, query: &str, path: &str) -> io::Result<()> {
@@ -1696,6 +1754,89 @@ mod recent_command_ids_tests {
 #[cfg(test)]
 mod search_window_settings_tests {
     use super::*;
+
+    #[test]
+    fn a_missing_or_invalid_position_uses_the_original_placement() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.search_window_position(), None);
+        for raw in [
+            "",
+            "bad",
+            "[]",
+            "[1]",
+            "[0,1,2]",
+            "[false,1]",
+            "[-0.1,1]",
+            "[0,1.01]",
+        ] {
+            settings.set_string(KEY_SEARCH_WINDOW_POSITION, raw);
+            assert_eq!(settings.search_window_position(), None);
+        }
+    }
+
+    #[test]
+    fn position_accepts_both_edges_and_fractional_values() {
+        let mut settings = Settings::default();
+        for position in [[0., 1.], [0.5, 0.22]] {
+            settings.set_json(KEY_SEARCH_WINDOW_POSITION, serde_json::json!(position));
+            assert_eq!(settings.search_window_position(), Some(position));
+        }
+    }
+
+    #[test]
+    fn position_round_trips_through_the_schema_and_resets_to_empty() {
+        let spec = schema::find(KEY_SEARCH_WINDOW_POSITION).unwrap();
+        let mut settings = Settings::default();
+        let value = spec.normalize(serde_json::json!([0.5, 0.22]));
+        settings.set_json(spec.key, value);
+        assert_eq!(settings.search_window_position(), Some([0.5, 0.22]));
+        assert_eq!(spec.normalize(Value::from("[0,2]")), spec.default_value());
+        settings.set_json(spec.key, spec.default_value());
+        assert_eq!(settings.search_window_position(), None);
+    }
+
+    #[test]
+    fn two_paths_with_the_same_executable_add_one_name() {
+        let mut settings = Settings::default();
+        settings.change_ignored_program(Path::new(r"D:\Games\Game.exe"), true);
+        settings.change_ignored_program(Path::new(r"E:\Other\GAME.EXE"), true);
+        assert_eq!(settings.search_window_ignored_programs(), ["Game.exe"]);
+    }
+
+    #[test]
+    fn a_name_in_other_letters_removes_only_its_own_row() {
+        let mut settings = Settings::default();
+        for name in ["one.exe", "two.exe", "three.exe"] {
+            settings.change_ignored_program(Path::new(name), true);
+        }
+        settings.change_ignored_program(Path::new("TWO.exe"), false);
+        assert_eq!(
+            settings.search_window_ignored_programs(),
+            ["one.exe", "three.exe"]
+        );
+    }
+
+    #[test]
+    fn a_manually_typed_non_executable_is_ignored() {
+        let mut settings = Settings::default();
+        settings.change_ignored_program(Path::new("file.exe.txt"), true);
+        assert!(settings.search_window_ignored_programs().is_empty());
+    }
+
+    #[test]
+    fn invalid_program_lists_are_empty() {
+        let mut settings = Settings::default();
+        for raw in [
+            "bad",
+            "{}",
+            r#"["ok.exe",3]"#,
+            r#"["D:\\game.exe"]"#,
+            r#"["doc.txt"]"#,
+        ] {
+            settings.set_string(KEY_SEARCH_WINDOW_IGNORED_PROGRAMS_JSON, raw);
+            assert!(settings.search_window_ignored_programs().is_empty());
+        }
+    }
 
     #[test]
     fn search_window_defaults_readers_and_schema_flags() {

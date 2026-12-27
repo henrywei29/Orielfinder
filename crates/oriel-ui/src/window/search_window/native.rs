@@ -27,8 +27,8 @@ use windows::{
         Graphics::{
             Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND},
             Gdi::{
-                InvalidateRect, MonitorFromPoint, UpdateWindow, ValidateRect, HMONITOR,
-                MONITOR_DEFAULTTONEAREST,
+                InvalidateRect, MonitorFromPoint, MonitorFromWindow, UpdateWindow, ValidateRect,
+                HMONITOR, MONITOR_DEFAULTTONEAREST,
             },
         },
         System::LibraryLoader::GetModuleHandleW,
@@ -36,7 +36,7 @@ use windows::{
             Controls::WM_MOUSELEAVE,
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{
-                SendInput, SetFocus, INPUT, INPUT_0, INPUT_MOUSE, MOUSEINPUT,
+                ReleaseCapture, SendInput, SetFocus, INPUT, INPUT_0, INPUT_MOUSE, MOUSEINPUT,
             },
             WindowsAndMessaging::*,
         },
@@ -75,6 +75,7 @@ pub(super) struct Events {
 }
 
 thread_local! {
+    static MOVING: Cell<bool> = const { Cell::new(false) };
     static EVENTS: Cell<Events> = const { Cell::new(NOTHING) };
 }
 
@@ -177,6 +178,39 @@ pub(super) fn screen_with(point: POINT) -> HMONITOR {
     unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) }
 }
 
+fn bounds(hwnd: HWND) -> Option<Rect> {
+    let mut window = RECT::default();
+    // SAFETY: Windows only writes the local rectangle.
+    unsafe { GetWindowRect(hwnd, &mut window) }.ok()?;
+    Some(rect(window))
+}
+
+pub(super) fn drag(hwnd: HWND, point: POINT) -> Option<[f64; 2]> {
+    let before = bounds(hwnd)?;
+    let packed = u32::from(point.x as u16) | (u32::from(point.y as u16) << 16);
+    MOVING.set(true);
+    // SAFETY: the message carries screen coordinates only. The nested loop can
+    // call the window procedure but never borrows the SearchWindow.
+    unsafe {
+        let _ = ReleaseCapture();
+        SendMessageW(
+            hwnd,
+            WM_NCLBUTTONDOWN,
+            WPARAM(HTCAPTION as usize),
+            LPARAM(packed as isize),
+        );
+    }
+    let completed = MOVING.replace(false);
+    let after = bounds(hwnd)?;
+    if !completed || (before.left, before.top) == (after.left, after.top) {
+        return None;
+    }
+    // SAFETY: use the screen holding the window, even if the pointer is over another one.
+    let screen = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let work = rect(placement::work(screen).rcWork);
+    Some(Placement { bounds: after }.position_in(work))
+}
+
 /// Moves the window to its place on that screen. It is not shown by this. The answer is
 /// the place for the preview, if there is one.
 pub(super) fn place(
@@ -184,14 +218,19 @@ pub(super) fn place(
     screen: HMONITOR,
     sizes: Sizes,
     with_preview: bool,
+    position: Option<[f64; 2]>,
 ) -> Result<Option<Rect>> {
     let work = rect(placement::work(screen).rcWork);
     let places = |dpi| {
-        let alone = Placement::on_screen(work, dpi, sizes).bounds;
+        let alone = Placement::on_screen(work, dpi, sizes, position).bounds;
         if !with_preview {
             return (alone, None);
         }
-        let pair = Pair::new(work, dpi, alone);
+        let pair = if position.is_some() {
+            Pair::anchored(work, dpi, alone)
+        } else {
+            Pair::new(work, dpi, alone)
+        };
         (pair.window, Some(pair.preview))
     };
     let expected_dpi = (placement::dpi(screen) * 96.0).round() as u32;
@@ -331,6 +370,10 @@ unsafe extern "system" fn window_procedure(
     match message {
         WM_REQUEST => {
             if wparam.0 == CLOSE_MENU {
+                if MOVING.replace(false) {
+                    // SAFETY: cancel our own modal move before processing the close request.
+                    unsafe { SendMessageW(hwnd, WM_CANCELMODE, WPARAM(0), LPARAM(0)) };
+                }
                 popup::close();
                 if let Some(dialog) = confirmation(hwnd) {
                     let _ = platform::post_with(dialog, WM_CLOSE, 0);
@@ -350,7 +393,8 @@ unsafe extern "system" fn window_procedure(
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => {
             note(hwnd, |events| events.system = true)
         }
-        // The window finds its own place and size for the new scale.
+        // The drop already sizes both windows for the new monitor.
+        WM_DPICHANGED if MOVING.get() => {}
         WM_DPICHANGED | WM_DISPLAYCHANGE => note(hwnd, |events| events.screen = true),
         WM_COMMAND if is_text_change(wparam) => note(hwnd, |events| events.text = true),
         WM_MOUSELEAVE => note(hwnd, |events| events.pointer_left = true),

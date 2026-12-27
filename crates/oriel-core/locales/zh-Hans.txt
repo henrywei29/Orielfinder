@@ -995,6 +995,10 @@ Settings_SearchWindow	用快捷键打开搜索窗
 Settings_SearchWindowShortcut	快捷键
 Settings_SearchWindowDoubleCtrl	双击 Ctrl
 Settings_SearchWindowFullScreen	全屏时不响应
+Settings_SearchWindowResetPosition	恢复默认位置
+Settings_SearchWindowIgnoredPrograms	不响应的程序
+Settings_SearchWindowAddProgram	添加程序…
+Settings_SearchWindowPickerFailed	无法打开文件选择器。
 Settings_SearchWindowTaken	已被其他程序占用
 Settings_SearchWindowNeedsModifier	{0} — 请加上 Ctrl 或 Alt，或者用功能键
 Settings_WebSearch	网页搜索

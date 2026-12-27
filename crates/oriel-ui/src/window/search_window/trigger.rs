@@ -20,15 +20,20 @@ use crate::{
 use oriel_core::settings::Settings;
 use std::{
     cell::RefCell,
+    path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 use windows::{
     core::Result,
     Win32::{
-        Foundation::{HWND, LPARAM},
+        Foundation::{HMODULE, HWND, LPARAM},
         UI::{
+            Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK},
             Input::KeyboardAndMouse::{GetDoubleClickTime, RegisterHotKey, UnregisterHotKey},
-            WindowsAndMessaging::{GetMessageTime, WM_APP},
+            WindowsAndMessaging::{
+                GetForegroundWindow, GetMessageTime, GetWindowThreadProcessId,
+                EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WM_APP,
+            },
         },
     },
 };
@@ -51,16 +56,61 @@ enum Listening {
     Nothing,
     Keyboard,
     HotKey(KeyChord),
+    /// Leave the keys to the foreground program without clearing a conflict notice.
+    Suspended,
 }
 
-/// What the settings ask for.
-fn wanted(settings: &Settings, started: bool, paused: bool) -> Listening {
+impl Listening {
+    /// The one before, if this is a change.
+    fn switch_to(&mut self, next: Self) -> Option<Self> {
+        if *self == next {
+            return None;
+        }
+        Some(std::mem::replace(self, next))
+    }
+
+    /// Whether another program has the keys, if this attempt has shown it.
+    fn taken(self, failed: bool) -> Option<bool> {
+        match self {
+            Self::Suspended => None,
+            Self::HotKey(_) => Some(failed),
+            _ => Some(false),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Wanted {
+    listening: Listening,
+    /// Whether to notice that another program comes to the front.
+    watch: bool,
+}
+
+/// What the settings ask for. `in_front` tells whether one of these programs is in front.
+fn wanted(
+    settings: &Settings,
+    started: bool,
+    paused: bool,
+    in_front: impl FnOnce(&[String]) -> bool,
+) -> Wanted {
     if !started || paused || !settings.search_window_enabled() {
-        return Listening::Nothing;
+        return Wanted::default();
     }
     match Shortcut::from_setting(settings.search_window_shortcut()) {
-        Shortcut::DoubleCtrl => Listening::Keyboard,
-        Shortcut::Keys(keys) => Listening::HotKey(keys),
+        Shortcut::DoubleCtrl => Wanted {
+            listening: Listening::Keyboard,
+            watch: false,
+        },
+        Shortcut::Keys(keys) => {
+            let programs = settings.search_window_ignored_programs();
+            let watch = !programs.is_empty();
+            let listening = if watch && in_front(&programs) {
+                Listening::Suspended
+            } else {
+                Listening::HotKey(keys)
+            };
+            Wanted { listening, watch }
+        }
     }
 }
 
@@ -105,11 +155,17 @@ pub(in crate::window) fn follow_settings(hwnd: HWND) {
     if !is_on {
         super::quit();
     }
-    let wanted = settings.map_or(Listening::Nothing, |settings| {
-        wanted(&settings, started, paused)
+    let plan = settings.map_or_else(Wanted::default, |settings| {
+        wanted(&settings, started, paused, ignored_in_front)
     });
-    let result = TRIGGER.with_borrow_mut(|trigger| trigger.listen(hwnd, wanted));
-    report(wanted, result);
+    let result = TRIGGER.with_borrow_mut(|trigger| trigger.listen(hwnd, plan));
+    if let Some(result) = result {
+        report(plan.listening, result);
+    }
+}
+
+pub(in crate::window) fn stop(hwnd: HWND) {
+    TRIGGER.with_borrow_mut(|trigger| trigger.listen(hwnd, Wanted::default()));
 }
 
 pub(in crate::window) fn on_raw_input(hwnd: HWND, lparam: LPARAM) {
@@ -138,45 +194,128 @@ pub(in crate::window) fn on_hot_key(id: usize) {
 }
 
 fn toggle() {
-    // An open window can always be closed.
-    let ignored = !control::is_open()
-        && hub::shared().is_some_and(|shared| {
-            shared.store.snapshot().search_window_ignore_fullscreen() && full_screen::is_in_front()
-        });
-    if ignored {
-        hub_event("search_window_ignored", &[("reason", "full_screen")]);
+    let reason = if control::is_open() {
+        None
+    } else {
+        hub::shared().and_then(|shared| {
+            let settings = shared.store.snapshot();
+            if settings.search_window_ignore_fullscreen() && full_screen::is_in_front() {
+                return Some("full_screen");
+            }
+            let programs = settings.search_window_ignored_programs();
+            ignored_in_front(&programs).then_some("program")
+        })
+    };
+    if let Some(reason) = reason {
+        hub_event("search_window_ignored", &[("reason", reason)]);
     } else {
         super::toggle();
     }
 }
 
+fn ignored_program(programs: &[String], image: &Path) -> bool {
+    let Some(name) = image.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if name.eq_ignore_ascii_case("ApplicationFrameHost.exe") {
+        return false;
+    }
+    let lower = name.to_lowercase();
+    programs
+        .iter()
+        .any(|program| program.to_lowercase() == lower)
+}
+
+fn ignored_in_front(programs: &[String]) -> bool {
+    if programs.is_empty() {
+        return false;
+    }
+    let mut pid = 0;
+    // SAFETY: queries only. The window may be gone by the second call.
+    unsafe {
+        let front = GetForegroundWindow();
+        if front.0.is_null() || GetWindowThreadProcessId(front, Some(&mut pid)) == 0 {
+            return false;
+        }
+    }
+    platform::process_image(pid).is_some_and(|image| ignored_program(programs, &image))
+}
+
+unsafe extern "system" fn foreground_changed(
+    _: HWINEVENTHOOK,
+    _: u32,
+    _: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    // The event can already be stale. Ask the hub to check the current window.
+    hub::post(WM_SHORTCUT_CHANGED);
+}
+
 #[derive(Default)]
 struct Trigger {
     listening: Listening,
+    hook: Option<HWINEVENTHOOK>,
     gesture: DoubleCtrl,
     /// Only during the gesture. Otherwise every move of the mouse would wake this thread.
     listens_to_mouse: bool,
 }
 
 impl Trigger {
-    /// After an error it listens to nothing, and the next change of a setting tries again.
-    fn listen(&mut self, hwnd: HWND, wanted: Listening) -> Result<()> {
-        if wanted == self.listening {
-            return Ok(());
+    /// Does nothing without a change. After an error it listens to nothing, so that the next
+    /// change of a setting or of the program in front tries again.
+    fn listen(&mut self, hwnd: HWND, plan: Wanted) -> Option<Result<()>> {
+        self.watch_foreground(plan.watch);
+        let previous = self.listening.switch_to(plan.listening)?;
+        self.stop(hwnd, previous);
+        let result = match plan.listening {
+            Listening::Nothing | Listening::Suspended => Ok(()),
+            Listening::Keyboard => Device::Keyboard.listen(hwnd),
+            Listening::HotKey(keys) => register_hot_key(hwnd, keys),
+        };
+        if result.is_err() {
+            self.listening = Listening::Nothing;
         }
-        self.stop(hwnd);
-        match wanted {
-            Listening::Nothing => {}
-            Listening::Keyboard => Device::Keyboard.listen(hwnd)?,
-            Listening::HotKey(keys) => register_hot_key(hwnd, keys)?,
-        }
-        self.listening = wanted;
-        Ok(())
+        Some(result)
     }
 
-    fn stop(&mut self, hwnd: HWND) {
-        match std::mem::take(&mut self.listening) {
-            Listening::Nothing => {}
+    fn watch_foreground(&mut self, watch: bool) {
+        if watch == self.hook.is_some() {
+            return;
+        }
+        if let Some(hook) = self.hook.take() {
+            // SAFETY: this hub thread owns the hook.
+            unsafe {
+                let _ = UnhookWinEvent(hook);
+            }
+            return;
+        }
+        // SAFETY: static callback on this thread. Our own windows must restore the hotkey too.
+        let hook = unsafe {
+            SetWinEventHook(
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_SYSTEM_FOREGROUND,
+                HMODULE::default(),
+                Some(foreground_changed),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
+        if hook.0.is_null() {
+            super::report_failure("foreground hook");
+        } else {
+            self.hook = Some(hook);
+            // Cover a switch between the first foreground query and installing the hook.
+            hub::post(WM_SHORTCUT_CHANGED);
+        }
+    }
+
+    fn stop(&mut self, hwnd: HWND, previous: Listening) {
+        match previous {
+            Listening::Nothing | Listening::Suspended => {}
             Listening::Keyboard => {
                 let _ = Device::Keyboard.stop();
                 self.gesture = DoubleCtrl::default();
@@ -223,18 +362,21 @@ fn register_hot_key(hwnd: HWND, keys: KeyChord) -> Result<()> {
 
 /// Tells the settings page and the user if the shortcut does not work.
 fn report(wanted: Listening, result: Result<()>) {
-    if let Err(error) = &result {
-        super::report_failure(&error.to_string());
-    }
-    let taken_keys = match wanted {
-        Listening::HotKey(keys) if result.is_err() => Some(keys),
-        _ => None,
+    let Some(taken) = wanted.taken(result.is_err()) else {
+        return;
     };
-    if TAKEN.swap(taken_keys.is_some(), Ordering::AcqRel) == taken_keys.is_some() {
+    let is_news = TAKEN.swap(taken, Ordering::AcqRel) != taken;
+    if let Err(error) = &result {
+        // Keys that stay taken can be tried again at every switch to another program.
+        if is_news || !taken {
+            super::report_failure(&error.to_string());
+        }
+    }
+    if !is_news {
         return;
     }
     hub::settings_message(Message::SearchShortcutChanged);
-    if let Some(keys) = taken_keys {
+    if let (true, Listening::HotKey(keys)) = (taken, wanted) {
         super::notice::shortcut_is_taken(Shortcut::Keys(keys));
     }
 }
@@ -250,39 +392,105 @@ mod tests {
         settings
     }
 
+    fn configured(enabled: bool, shortcut: &str, has_list: bool) -> Settings {
+        let mut settings = settings(enabled, shortcut);
+        if has_list {
+            settings.set_string("SearchWindowIgnoredProgramsJson", r#"["Game.exe"]"#);
+        }
+        settings
+    }
+
+    fn active(shortcut: &str, has_list: bool, ignored: bool) -> Wanted {
+        let settings = configured(true, shortcut, has_list);
+        wanted(&settings, true, false, |_| ignored)
+    }
+
     #[test]
-    fn the_setting_decides_what_to_listen_to() {
-        let combination = "Ctrl+Alt+K";
+    fn double_ctrl_only_checks_the_program_when_toggling() {
+        for has_list in [false, true] {
+            let settings = configured(true, "DoubleCtrl", has_list);
+            let plan = wanted(&settings, true, false, |_| panic!("unexpected lookup"));
+            assert_eq!(plan.listening, Listening::Keyboard);
+            assert!(!plan.watch);
+        }
+    }
+
+    #[test]
+    fn only_a_custom_shortcut_with_a_list_watches_the_foreground() {
+        for has_list in [false, true] {
+            for ignored in [false, true] {
+                let plan = active("Ctrl+Alt+K", has_list, ignored);
+                assert_eq!(plan.watch, has_list);
+                let listening = if has_list && ignored {
+                    Listening::Suspended
+                } else {
+                    Listening::HotKey("Ctrl+Alt+K".parse().unwrap())
+                };
+                assert_eq!(plan.listening, listening);
+            }
+        }
+    }
+
+    #[test]
+    fn before_start_while_paused_or_disabled_nothing_listens_or_watches() {
+        for shortcut in ["DoubleCtrl", "Ctrl+Alt+K"] {
+            for has_list in [false, true] {
+                let enabled = configured(true, shortcut, has_list);
+                let disabled = configured(false, shortcut, has_list);
+                let off = Wanted::default();
+                for ignored in [true, false] {
+                    assert_eq!(wanted(&disabled, true, false, |_| ignored), off);
+                    assert_eq!(wanted(&enabled, false, false, |_| ignored), off);
+                    assert_eq!(wanted(&enabled, true, true, |_| ignored), off);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn switching_away_and_back_only_changes_registration_once_each_way() {
+        let keys = active("Ctrl+Alt+K", true, false).listening;
+        let mut listening = keys;
+        let mut changes = Vec::new();
+        for ignored in [false, true, true, false, false] {
+            let next = active("Ctrl+Alt+K", true, ignored).listening;
+            if let Some(previous) = listening.switch_to(next) {
+                changes.push((previous, next));
+            }
+        }
         assert_eq!(
-            wanted(&settings(true, "DoubleCtrl"), true, false),
-            Listening::Keyboard
-        );
-        assert_eq!(
-            wanted(&settings(true, combination), true, false),
-            Listening::HotKey(combination.parse().unwrap())
+            changes,
+            [(keys, Listening::Suspended), (Listening::Suspended, keys)]
         );
     }
 
     #[test]
-    fn nothing_is_registered_unless_the_user_wants_it() {
-        for shortcut in ["DoubleCtrl", "Ctrl+Alt+K"] {
-            assert_eq!(
-                wanted(&settings(false, shortcut), true, false),
-                Listening::Nothing
-            );
+    fn keys_that_could_not_be_registered_are_tried_again() {
+        // Without a window Windows refuses all keys, so this takes none away from the user.
+        let no_window = HWND(-2isize as _);
+        let mut trigger = Trigger::default();
+        for _ in 0..2 {
+            let attempt = trigger.listen(no_window, active("Ctrl+Alt+K", false, false));
+            assert!(attempt.unwrap().is_err());
         }
-        assert_eq!(
-            wanted(&Settings::default(), true, false),
-            Listening::Nothing
-        );
     }
 
     #[test]
-    fn it_waits_for_the_start_and_rests_while_a_shortcut_is_recorded() {
-        for shortcut in ["DoubleCtrl", "Ctrl+Alt+K"] {
-            let settings = settings(true, shortcut);
-            assert_eq!(wanted(&settings, false, false), Listening::Nothing);
-            assert_eq!(wanted(&settings, true, true), Listening::Nothing);
-        }
+    fn temporary_suspension_does_not_report_a_change_in_availability() {
+        let keys = active("Ctrl+Alt+K", true, false).listening;
+        assert_eq!(Listening::Suspended.taken(false), None);
+        assert_eq!(keys.taken(true), Some(true));
+        assert_eq!(keys.taken(false), Some(false));
+    }
+
+    #[test]
+    fn matching_uses_the_name_and_excludes_the_store_frame_host() {
+        let programs = ["Game.exe".into(), "ApplicationFrameHost.exe".into()];
+        assert!(ignored_program(&programs, Path::new(r"D:\Apps\GAME.EXE")));
+        assert!(!ignored_program(&programs, Path::new("Other.exe")));
+        assert!(!ignored_program(
+            &programs,
+            Path::new("applicationframehost.exe")
+        ));
     }
 }

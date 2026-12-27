@@ -189,6 +189,13 @@ impl Pane<'_> {
         {
             return;
         }
+        if self.s.search.active() {
+            // The rows are results, so the content of the folder must not replace them.
+            if !self.s.search.done && !self.has_the_search_of_the_window() {
+                self.restart_search(ctx);
+            }
+            return;
+        }
         if self.category().is_some() {
             self.refresh_category(ctx);
             return;
@@ -1047,7 +1054,8 @@ impl App {
                 } else if let Some(theme) = step.strip_prefix("theme:") {
                     self.test_theme(theme);
                 } else {
-                    self.test_tab_step(&step);
+                    // The CLI strips "tab:" before dispatch, but settings:run keeps it.
+                    self.test_tab_step(step.strip_prefix("tab:").unwrap_or(&step));
                 }
             }
         }

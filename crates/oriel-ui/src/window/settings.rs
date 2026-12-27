@@ -576,6 +576,7 @@ fn run_window_test_step(op: &str) -> bool {
         "split:toggle",
         "progress:",
         "index:",
+        "search:",
         "key:",
         "edit:",
         "keys:",
@@ -625,6 +626,7 @@ mod tests {
         assert!(super::run_window_test_step("shelf:open"));
         assert!(super::run_window_test_step("focus:region:next"));
         assert!(super::run_window_test_step("palette:open"));
+        assert!(super::run_window_test_step("search:state"));
         assert!(super::run_window_test_step("preview:toggle"));
         assert!(super::run_window_test_step("ql:open"));
         assert!(!super::super::shortcuts::test_op("focus:region:next"));

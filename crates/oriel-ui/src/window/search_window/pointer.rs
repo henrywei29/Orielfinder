@@ -1,7 +1,13 @@
 //! The mouse on the result list.
 
 use super::{
-    choosing::OpenedWith, footer::FooterAction, input::Action, opening::Phase, pending::RowAction,
+    choosing::OpenedWith,
+    footer::{contains, FooterAction},
+    input::Action,
+    layout::Layout,
+    native,
+    opening::Phase,
+    pending::RowAction,
     thread::SearchWindow,
 };
 use std::mem::size_of;
@@ -42,12 +48,20 @@ impl Press {
 enum PressTarget {
     Row { results: u64, row: usize },
     Footer(FooterAction),
+    Drag,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Button {
     Left,
     Right,
+}
+
+fn can_drag(layout: &Layout, point: [f32; 2], action: Option<FooterAction>) -> bool {
+    if contains(layout.footer, point) {
+        return action.is_none();
+    }
+    contains(layout.window, point) && point[1] < layout.input[3] && !contains(layout.input, point)
 }
 
 impl Pointer {
@@ -91,8 +105,8 @@ impl SearchWindow {
                 }
                 self.dirty |= self.pointer.moved(message.pt, position);
             }
-            WM_LBUTTONDOWN => self.press(Button::Left, position),
-            WM_RBUTTONDOWN => self.press(Button::Right, position),
+            WM_LBUTTONDOWN => self.press(Button::Left, position, message.pt),
+            WM_RBUTTONDOWN => self.press(Button::Right, position, message.pt),
             WM_LBUTTONUP => match self.release(Button::Left, position) {
                 Some(PressTarget::Row { row, .. }) => {
                     let with_ctrl = message.wParam.0 & MK_CONTROL != 0;
@@ -104,7 +118,7 @@ impl SearchWindow {
                     self.act(RowAction { action, row });
                 }
                 Some(PressTarget::Footer(action)) => self.run_footer(action),
-                None => {}
+                Some(PressTarget::Drag) | None => {}
             },
             WM_RBUTTONUP => {
                 if let Some(PressTarget::Row { row, .. }) = self.release(Button::Right, position) {
@@ -115,7 +129,7 @@ impl SearchWindow {
         }
     }
 
-    fn press(&mut self, button: Button, position: [f32; 2]) {
+    fn press(&mut self, button: Button, position: [f32; 2], point: POINT) {
         self.pending.cancel();
         let pressed = self.press_at(button, position);
         let is_on_footer = pressed.is_some_and(Press::is_on_footer);
@@ -123,7 +137,31 @@ impl SearchWindow {
         if !is_on_footer && self.dismiss_failure() {
             return;
         }
-        self.pointer.pressed = pressed;
+        if pressed.is_some_and(|press| press.target == PressTarget::Drag) {
+            self.pointer.pressed = None;
+            self.drag(point);
+        } else {
+            self.pointer.pressed = pressed;
+        }
+    }
+
+    fn drag(&mut self, point: POINT) {
+        // The system move loop consumes frame messages without running our dispatcher.
+        self.stop_scrolling();
+        self.dirty = true;
+        if let Some(position) = native::drag(self.hwnd, point) {
+            if self
+                .store
+                .set_search_window_position(Some(position))
+                .is_err()
+            {
+                super::report_failure("save search window position");
+            }
+            self.place_again();
+        }
+        if native::is_foreground(self.hwnd) {
+            self.search_box.focus();
+        }
     }
 
     fn release(&mut self, button: Button, position: [f32; 2]) -> Option<PressTarget> {
@@ -134,12 +172,16 @@ impl SearchWindow {
 
     fn press_at(&mut self, button: Button, position: [f32; 2]) -> Option<Press> {
         let has_results = self.failure.is_none() && !self.rows().is_empty();
-        let target = match self.surface.footer_action_at(position, has_results) {
-            Some(action) => PressTarget::Footer(action),
-            None => PressTarget::Row {
+        let action = self.surface.footer_action_at(position, has_results);
+        let target = if button == Button::Left && can_drag(&self.surface.layout, position, action) {
+            PressTarget::Drag
+        } else if let Some(action) = action {
+            PressTarget::Footer(action)
+        } else {
+            PressTarget::Row {
                 results: self.shown_results,
                 row: self.row_at(position)?,
-            },
+            }
         };
         Some(Press { button, target })
     }
@@ -201,6 +243,60 @@ fn tell_when_it_leaves(hwnd: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use super::super::{
+        footer,
+        layout::{BoxDip, Sizes},
+    };
+    use oriel_core::view_mode::Metrics;
+
+    fn center([left, top, right, bottom]: BoxDip) -> [f32; 2] {
+        [(left + right) / 2., (top + bottom) / 2.]
+    }
+
+    fn layout(metrics: Metrics) -> Layout {
+        let sizes = Sizes::new(metrics);
+        Layout::new([680., sizes.window_height(9)], sizes)
+    }
+
+    #[test]
+    fn only_the_space_around_the_edit_and_the_empty_footer_can_move_the_window() {
+        for metrics in [Metrics::default(), Metrics::new(2., 5.)] {
+            let layout = layout(metrics);
+            for area in [
+                layout.input,
+                layout.separator,
+                layout.list,
+                layout.footer_separator,
+            ] {
+                assert!(!can_drag(&layout, center(area), None));
+            }
+            assert!(can_drag(&layout, [1., 10.], None));
+            assert!(can_drag(&layout, center(layout.glass), None));
+            assert!(can_drag(&layout, center(layout.footer), None));
+        }
+    }
+
+    #[test]
+    fn only_visible_footer_actions_block_a_drag() {
+        for metrics in [Metrics::default(), Metrics::new(2., 5.)] {
+            let layout = layout(metrics);
+            let buttons = |has_results| {
+                let items = footer::items(&crate::strings::EN, has_results);
+                footer::place(layout.footer, metrics, &items, |_| 50.)
+            };
+            let full = buttons(true);
+            let empty = buttons(false);
+            for item in &full {
+                let point = center(item.hit_box);
+                assert!(!can_drag(&layout, point, footer::action_at(&full, point)));
+                assert_eq!(
+                    can_drag(&layout, point, footer::action_at(&empty, point)),
+                    item.action == FooterAction::OpenMenu
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_mouse_that_only_rests_there_points_at_nothing() {

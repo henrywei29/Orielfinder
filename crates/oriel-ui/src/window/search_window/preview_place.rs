@@ -16,6 +16,20 @@ pub(super) struct Pair {
 }
 
 impl Pair {
+    /// A saved position may be flush with the taskbar. Use the entire work area first.
+    pub fn anchored(work: Rect, dpi: u32, window: Rect) -> Self {
+        let screen = Screen::new(work, dpi);
+        if let Some(preview) = screen.around(work, window) {
+            return Self { window, preview };
+        }
+        let mut pair = Self::new(work, dpi, window);
+        // On very short screens even the search window alone needs the margins.
+        if pair.window.bottom > work.bottom {
+            pair.window = moved_to(window, pair.window.left, work.bottom - height(window));
+        }
+        pair
+    }
+
     /// `work` is the screen without its taskbar, and `window` the place without a preview.
     pub fn new(work: Rect, dpi: u32, window: Rect) -> Self {
         let screen = Screen::new(work, dpi);
@@ -50,6 +64,41 @@ impl Screen {
             preferred: PREFERRED.map(pixels),
             smallest: SMALLEST.map(pixels),
         }
+    }
+
+    fn around(&self, work: Rect, window: Rect) -> Option<Rect> {
+        let [min_width, min_height] = self.smallest;
+        let [ideal_width, ideal_height] = self.preferred;
+        let right = work.right - window.right - self.gap;
+        let left = window.left - work.left - self.gap;
+        if height(work) >= min_height {
+            let h = ideal_height.min(height(work));
+            let top = window.top.min(work.bottom - h);
+            if right >= min_width {
+                return Some(sized(
+                    window.right + self.gap,
+                    top,
+                    ideal_width.min(right),
+                    h,
+                ));
+            }
+            if left >= min_width {
+                let w = ideal_width.min(left);
+                return Some(sized(window.left - self.gap - w, top, w, h));
+            }
+        }
+        let below = work.bottom - window.bottom - self.gap;
+        if below < min_height || width(work) < min_width {
+            return None;
+        }
+        let w = ideal_width.min(width(work));
+        let x = window.left.min(work.right - w);
+        Some(sized(
+            x,
+            window.bottom + self.gap,
+            w,
+            ideal_height.min(below),
+        ))
     }
 
     /// Both together in the middle.
@@ -125,7 +174,7 @@ mod tests {
 
     fn pair(work: Rect, dpi: u32) -> (Rect, Pair) {
         let sizes = Sizes::new(Metrics::default());
-        let alone = Placement::on_screen(work, dpi, sizes).bounds;
+        let alone = Placement::on_screen(work, dpi, sizes, None).bounds;
         (alone, Pair::new(work, dpi, alone))
     }
 
@@ -148,6 +197,53 @@ mod tests {
             work.right - pair.preview.right,
         ];
         assert!((space[0] - space[1]).abs() <= 1, "{pair:?}");
+    }
+
+    fn anchored(work: Rect, window: Rect) -> Rect {
+        let pair = Pair::anchored(work, 96, window);
+        assert_inside(work, pair);
+        assert_eq!(pair.window, window);
+        pair.preview
+    }
+
+    #[test]
+    fn a_saved_position_prefers_the_right_even_when_both_sides_fit() {
+        let work = Rect::new(-1920, 0, 0, 1040);
+        let window = sized(-1300, 466, 680, 574);
+        assert_eq!(anchored(work, window).left, window.right + 12);
+    }
+
+    #[test]
+    fn exactly_the_minimum_width_on_the_left_is_enough() {
+        let work = Rect::new(60, 0, 1252, 1040);
+        let window = sized(572, 0, 680, 574);
+        assert_eq!(anchored(work, window).right, window.left - 12);
+    }
+
+    #[test]
+    fn a_narrow_screen_with_a_saved_position_uses_the_space_below() {
+        let work = Rect::new(0, 0, 1080, 1600);
+        let window = sized(400, 150, 680, 574);
+        let preview = anchored(work, window);
+        assert_eq!([preview.left, preview.top], [280, window.bottom + 12]);
+    }
+
+    #[test]
+    fn the_fallback_keeps_a_full_height_window_inside_the_work_area() {
+        let work = Rect::new(-600, 0, 0, 180);
+        let (window, _) = pair(work, 144);
+        let pair = Pair::anchored(work, 144, window);
+        assert_inside(work, pair);
+        assert_eq!(pair.window.top, work.top);
+    }
+
+    #[test]
+    fn without_room_at_the_saved_position_the_usual_pair_takes_over() {
+        let work = Rect::new(0, 0, 1300, 850);
+        let window = sized(310, 120, 680, 574);
+        let pair = Pair::anchored(work, 96, window);
+        assert_eq!(pair, Pair::new(work, 96, window));
+        assert_inside(work, pair);
     }
 
     #[test]

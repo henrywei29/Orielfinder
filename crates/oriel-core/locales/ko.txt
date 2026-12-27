@@ -1074,6 +1074,10 @@ Settings_SearchWindow	단축키로 검색 창 열기
 Settings_SearchWindowShortcut	단축키
 Settings_SearchWindowDoubleCtrl	Ctrl 두 번 누르기
 Settings_SearchWindowFullScreen	전체 화면일 때 반응하지 않음
+Settings_SearchWindowResetPosition	기본 위치로 복원
+Settings_SearchWindowIgnoredPrograms	응답하지 않을 프로그램
+Settings_SearchWindowAddProgram	프로그램 추가…
+Settings_SearchWindowPickerFailed	파일 선택 창을 열 수 없습니다.
 Settings_SearchWindowTaken	다른 앱에서 사용 중
 Settings_SearchWindowNeedsModifier	{0} — Ctrl 또는 Alt를 추가하거나 기능 키를 사용하세요
 Settings_WebSearch	웹 검색

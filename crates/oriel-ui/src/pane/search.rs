@@ -222,6 +222,13 @@ impl Pane<'_> {
                 && !self.s.log_page.open
                 && searchable_root(&self.s.navigation.current))
     }
+
+    /// Starting a search in another pane stops this pane's search.
+    pub(crate) fn has_the_search_of_the_window(&self) -> bool {
+        let running = self.w.search.active.as_ref();
+        running.is_some_and(|(pane, run, _)| *pane == self.s.id && *run == self.s.search.run)
+    }
+
     pub(crate) fn search_text(
         &mut self,
         ctx: &mut PaneContext<'_>,
@@ -235,14 +242,7 @@ impl Pane<'_> {
         if !from_root
             && !self.s.search.token.is_cancelled()
             && self.s.search.text == text
-            && (self.in_bin()
-                || (self.s.search.active()
-                    && self
-                        .w
-                        .search
-                        .active
-                        .as_ref()
-                        .is_some_and(|a| a.0 == self.s.id && a.1 == self.s.search.run)))
+            && (self.in_bin() || (self.s.search.active() && self.has_the_search_of_the_window()))
         {
             return;
         }
@@ -294,12 +294,7 @@ impl Pane<'_> {
             || !self.s.search.active()
             || self.s.search.token.is_cancelled()
             || root != self.s.search.root
-            || !self
-                .w
-                .search
-                .active
-                .as_ref()
-                .is_some_and(|a| a.0 == self.s.id && a.1 == self.s.search.run);
+            || !self.has_the_search_of_the_window();
         if restart {
             self.w.shell.message = None;
             if let Some((pane, _, _)) = self.w.search.active.as_ref() {
@@ -563,6 +558,78 @@ mod tests {
     }
 
     #[test]
+    fn revalidate_tab_keeps_completed_search_results() {
+        with_pane(|owned, ctx| {
+            let mut pane = owned.as_pane();
+            start_tab_search(&mut pane, ctx);
+            pane.s.search.done = true;
+            let run = pane.s.search.run;
+            pane.w.search.cancel(pane.s.id);
+
+            pane.revalidate_tab(ctx);
+            assert!(pane.s.navigation.loading.is_none());
+            assert_eq!(pane.s.search.run, run);
+            assert_eq!(pane.s.model.indices.len(), 2);
+        });
+    }
+
+    #[test]
+    fn revalidate_tab_restarts_an_interrupted_search() {
+        with_pane(|owned, ctx| {
+            let mut pane = owned.as_pane();
+            start_tab_search(&mut pane, ctx);
+            let run = pane.s.search.run;
+            pane.w.search.cancel(pane.s.id);
+
+            pane.revalidate_tab(ctx);
+            assert_ne!(pane.s.search.run, run);
+            assert!(pane.s.navigation.loading.is_none());
+        });
+    }
+
+    #[test]
+    fn revalidate_tab_does_not_repeat_a_search_restarted_for_changed_filters() {
+        with_pane(|owned, ctx| {
+            let mut pane = owned.as_pane();
+            start_tab_search(&mut pane, ctx);
+            let old_run = pane.s.search.run;
+            pane.s.search.is_outdated = true;
+            pane.search_again_if_outdated(ctx);
+            let run = pane.s.search.run;
+            assert_ne!(run, old_run);
+            // The test has no settings store, so submit cannot register the new run.
+            pane.w.search.active = Some((pane.s.id, run, pane.s.search.token.clone()));
+
+            pane.revalidate_tab(ctx);
+            assert_eq!(pane.s.search.run, run);
+            assert!(pane.s.navigation.loading.is_none());
+        });
+    }
+
+    #[test]
+    fn revalidate_tab_refreshes_a_folder_without_a_search() {
+        with_pane(|owned, ctx| {
+            let mut pane = owned.as_pane();
+            pane.revalidate_tab(ctx);
+            assert_eq!(
+                pane.s.navigation.pending_kind(),
+                Some(navigation::NavigationKind::Refresh)
+            );
+        });
+    }
+
+    fn start_tab_search(pane: &mut Pane<'_>, ctx: &mut PaneContext<'_>) {
+        pane.s.navigation.current = r"D:\work".into();
+        pane.search_text(ctx, "report", false, Instant::now());
+        assert!(pane.s.search.active());
+        let rows = prepared(vec![0, 1]);
+        pane.s
+            .model
+            .set_search_rows(rows.clone(), rows.order.clone(), true);
+        pane.w.search.active = Some((pane.s.id, pane.s.search.run, pane.s.search.token.clone()));
+    }
+
+    #[test]
     fn reported_folder_is_empty_while_search_results_are_active() {
         let mut p =
             super::super::current_folder_tests::pane(crate::views::ViewMode::Details, false);
@@ -581,6 +648,7 @@ mod tests {
     }
     use super::*;
     use crate::views::{View, ViewMode};
+    use crate::window::marquee_tests::with_pane;
     fn listing(names: &[&str]) -> Arc<oriel_fs::FolderListing> {
         Arc::new(oriel_fs::FolderListing {
             entries: names

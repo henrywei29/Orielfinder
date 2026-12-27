@@ -67,7 +67,7 @@ impl Picture {
         theme::apply(palette, 1);
         let metrics = Metrics::new(2.0, shown.text_size);
         let sizes = Sizes::new(metrics);
-        let bounds = Placement::on_screen(SCREEN, dpi, sizes).bounds;
+        let bounds = Placement::on_screen(SCREEN, dpi, sizes, None).bounds;
         let size = [bounds.right - bounds.left, bounds.bottom - bounds.top].map(|v| v as u32);
         let scale = dpi as f32 / 96.0;
         let layout = Layout::new(size.map(|pixels| pixels as f32 / scale), sizes);

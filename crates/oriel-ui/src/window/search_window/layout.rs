@@ -85,7 +85,7 @@ pub(super) struct Placement {
 
 impl Placement {
     /// `work` is the screen without its taskbar.
-    pub fn on_screen(work: Rect, dpi: u32, sizes: Sizes) -> Self {
+    pub fn on_screen(work: Rect, dpi: u32, sizes: Sizes, position: Option<[f64; 2]>) -> Self {
         let scale = dpi.max(96) as f32 / 96.0;
         let work_width = (work.right - work.left) as f32;
         let work_height = (work.bottom - work.top) as f32;
@@ -95,19 +95,42 @@ impl Placement {
         let rows = rows_that_fit((work_height - 2.0 * margin) / scale, sizes);
         let height = (sizes.window_height(rows) * scale).min(work_height);
 
-        let left = work.left as f32 + (work_width - width) / 2.0;
-        let lowest_top = (work_height - margin - height).max(0.0);
-        let top = work.top as f32 + (work_height * TOP_SHARE).min(lowest_top);
-
-        let (left, top) = (left.round() as i32, top.round() as i32);
+        let pixel_width = width.max(1.0).round() as i32;
+        let pixel_height = height.max(1.0).round() as i32;
+        let (left, top) = if let Some([x, y]) = position {
+            let dx = work.right - work.left - pixel_width;
+            let dy = work.bottom - work.top - pixel_height;
+            (
+                work.left + (x * f64::from(dx)).round() as i32,
+                work.top + (y * f64::from(dy)).round() as i32,
+            )
+        } else {
+            // Keep the original subpixel centering until the user moves the window.
+            let left = work.left as f32 + (work_width - width) / 2.0;
+            let lowest_top = (work_height - margin - height).max(0.0);
+            let top = work.top as f32 + (work_height * TOP_SHARE).min(lowest_top);
+            (left.round() as i32, top.round() as i32)
+        };
         Self {
-            bounds: Rect::new(
-                left,
-                top,
-                left + width.max(1.0).round() as i32,
-                top + height.max(1.0).round() as i32,
-            ),
+            bounds: Rect::new(left, top, left + pixel_width, top + pixel_height),
         }
+    }
+
+    /// The window can travel only as far as its opposite edge allows.
+    pub fn position_in(self, work: Rect) -> [f64; 2] {
+        fn share(offset: i32, travel: i32) -> f64 {
+            if travel <= 0 {
+                return 0.0;
+            }
+            (f64::from(offset) / f64::from(travel)).clamp(0.0, 1.0)
+        }
+        let window = self.bounds;
+        let dx = work.right - work.left - (window.right - window.left);
+        let dy = work.bottom - work.top - (window.bottom - window.top);
+        [
+            share(window.left - work.left, dx),
+            share(window.top - work.top, dy),
+        ]
     }
 }
 
@@ -261,7 +284,7 @@ mod tests {
     }
 
     fn placed(work: Rect, dpi: u32) -> Rect {
-        Placement::on_screen(work, dpi, STANDARD).bounds
+        Placement::on_screen(work, dpi, STANDARD, None).bounds
     }
 
     fn is_inside(inner: Rect, outer: Rect) -> bool {
@@ -269,6 +292,49 @@ mod tests {
             && inner.top >= outer.top
             && inner.right <= outer.right
             && inner.bottom <= outer.bottom
+    }
+
+    #[test]
+    fn saved_positions_round_trip_within_a_pixel_on_each_screen() {
+        for (work, dpi) in [
+            (Rect::new(0, 0, 600, 420), 96),
+            (Rect::new(0, 0, 3840, 2160), 144),
+            (Rect::new(-1920, -200, 0, 840), 96),
+            (Rect::new(61, 0, 1920, 1080), 96),
+        ] {
+            for position in [
+                [0., 0.],
+                [1., 0.],
+                [0., 1.],
+                [1., 1.],
+                [0.5, 0.5],
+                [0.37, 0.22],
+            ] {
+                let placed = Placement::on_screen(work, dpi, STANDARD, Some(position));
+                let window = placed.bounds;
+                assert!(is_inside(window, work));
+                let dx = work.right - work.left - (window.right - window.left);
+                let dy = work.bottom - work.top - (window.bottom - window.top);
+                let [x, y] = placed.position_in(work);
+                assert!((x - position[0]).abs() * f64::from(dx) < 1.0);
+                assert!((y - position[1]).abs() * f64::from(dy) < 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_partial_escape_stops_at_the_nearest_edge() {
+        let work = Rect::new(30, 50, 800, 700);
+        let window = Placement {
+            bounds: Rect::new(0, 200, 680, 774),
+        };
+        assert_eq!(window.position_in(work), [0., 1.]);
+    }
+
+    #[test]
+    fn no_room_to_move_means_zero_offset() {
+        let work = Rect::new(-400, 20, 0, 320);
+        assert_eq!(Placement { bounds: work }.position_in(work), [0., 0.]);
     }
 
     #[test]

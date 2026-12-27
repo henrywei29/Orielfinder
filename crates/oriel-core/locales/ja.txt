@@ -1076,6 +1076,10 @@ Settings_SearchWindow	ショートカットで検索ウィンドウを開く
 Settings_SearchWindowShortcut	ショートカット
 Settings_SearchWindowDoubleCtrl	Ctrl を 2 回押す
 Settings_SearchWindowFullScreen	全画面表示中は反応しない
+Settings_SearchWindowResetPosition	既定の位置に戻す
+Settings_SearchWindowIgnoredPrograms	反応しないプログラム
+Settings_SearchWindowAddProgram	プログラムを追加…
+Settings_SearchWindowPickerFailed	ファイル選択ダイアログを開けませんでした。
 Settings_SearchWindowTaken	ほかのアプリで使用中
 Settings_SearchWindowNeedsModifier	{0} — Ctrl か Alt を加えるか、ファンクション キーを使用してください
 Settings_WebSearch	Web 検索

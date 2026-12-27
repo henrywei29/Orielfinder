@@ -558,7 +558,7 @@ fn search(settings: &Settings) -> Vec<Control> {
     if let Some(header) = c.iter_mut().find(|c| c.id == "search.indexEnabled") {
         header.row_label = Some(language::strings().t(TextKey::Settings_Index).into());
     }
-    c.extend(search_window_card::build());
+    c.extend(search_window_card::build(settings));
     c.extend(web_search_rows::build(settings));
     c.extend(pair_list::build::<CustomCommand>(settings));
     c.extend(pair_list::build::<CustomAction>(settings));

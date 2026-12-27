@@ -1102,6 +1102,10 @@ Settings_SearchWindow	Otwieraj okno wyszukiwania skrótem
 Settings_SearchWindowShortcut	Skrót
 Settings_SearchWindowDoubleCtrl	Naciśnij dwukrotnie Ctrl
 Settings_SearchWindowFullScreen	Nie reaguj, gdy aplikacja jest na pełnym ekranie
+Settings_SearchWindowResetPosition	Przywróć domyślne położenie
+Settings_SearchWindowIgnoredPrograms	Ignorowane programy
+Settings_SearchWindowAddProgram	Dodaj program…
+Settings_SearchWindowPickerFailed	Nie można otworzyć okna wyboru pliku.
 Settings_SearchWindowTaken	Używany przez inną aplikację
 Settings_SearchWindowNeedsModifier	{0} — Dodaj Ctrl lub Alt albo użyj klawisza funkcyjnego
 Settings_WebSearch	Wyszukiwanie w sieci

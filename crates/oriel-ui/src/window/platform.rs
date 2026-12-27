@@ -5,6 +5,36 @@ use windows::Win32::{
     Globalization::*,
     System::{ProcessStatus::*, Threading::GetCurrentProcess, Time::*},
 };
+pub(super) fn process_image(pid: u32) -> Option<std::path::PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows::{
+        core::PWSTR,
+        Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{
+                OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_LIMITED_INFORMATION,
+            },
+        },
+    };
+
+    let mut image = [0u16; 1024];
+    let mut n = image.len() as u32;
+    // SAFETY: limited read access only. Close our handle even on lookup failure.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let result = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(image.as_mut_ptr()),
+            &mut n,
+        );
+        let _ = CloseHandle(handle);
+        result.ok()?;
+    }
+    Some(OsString::from_wide(image.get(..n as usize)?).into())
+}
+
 pub(crate) fn strings() -> &'static crate::strings::Strings {
     super::language::strings()
 }

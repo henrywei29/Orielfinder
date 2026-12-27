@@ -21,6 +21,7 @@ pub(crate) enum Ask {
     },
     /// Another item in the same window.
     Show(Item),
+    MoveTo(geometry::Rect),
     Close,
 }
 
@@ -73,7 +74,17 @@ pub(in crate::window) fn answer_search_window(main: HWND, preview: SearchPreview
     match ask {
         Ask::Open { item, place } => open(main, caller, item, place),
         Ask::Show(item) => show(caller, item),
+        Ask::MoveTo(place) => move_to(caller, place),
         Ask::Close => close_for(caller),
+    }
+}
+
+fn preview_rect(place: geometry::Rect) -> rules::Rect {
+    rules::Rect {
+        left: place.left,
+        top: place.top,
+        right: place.right,
+        bottom: place.bottom,
     }
 }
 
@@ -83,18 +94,22 @@ fn open(main: HWND, caller: Caller, item: Item, place: geometry::Rect) {
     with_app(|app| {
         app.quick_look_requested = Some(OpenRequest {
             selected: selected(caller, item, &app.settings),
-            beside_search: Some(rules::Rect {
-                left: place.left,
-                top: place.top,
-                right: place.right,
-                bottom: place.bottom,
-            }),
+            beside_search: Some(preview_rect(place)),
             started: Instant::now(),
         });
     });
     open_requested(main);
     let shown = with_window_of(caller, |window| window.hwnd.0 as isize);
     caller.answer(shown.map_or(Answer::Closed, |hwnd| Answer::Shown { hwnd }));
+}
+
+fn move_to(caller: Caller, place: geometry::Rect) {
+    let Some(hwnd) = with_window_of(caller, |window| window.hwnd) else {
+        return;
+    };
+    if native::set_bounds(hwnd, preview_rect(place)).is_err() {
+        close_for(caller);
+    }
 }
 
 fn show(caller: Caller, item: Item) {

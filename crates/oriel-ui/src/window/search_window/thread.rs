@@ -499,7 +499,12 @@ impl SearchWindow {
             self.animate = appearance::animations_enabled(&current);
             self.wheel_lines = platform::wheel_lines();
         }
-        self.surface.place(screen, self.preview.is_on())?;
+        self.surface.place(
+            screen,
+            self.preview.is_on(),
+            current.search_window_position(),
+        )?;
+        self.move_preview();
         let dpi = self.surface.dpi();
         self.search_box.follow_settings(&current, dpi)?;
         self.search_box.place(&self.surface.layout, dpi)?;

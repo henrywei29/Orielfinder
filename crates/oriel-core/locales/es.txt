@@ -1102,6 +1102,10 @@ Settings_SearchWindow	Abrir la ventana de búsqueda con un atajo
 Settings_SearchWindowShortcut	Atajo
 Settings_SearchWindowDoubleCtrl	Pulsar Ctrl dos veces
 Settings_SearchWindowFullScreen	No responder si hay una aplicación a pantalla completa
+Settings_SearchWindowResetPosition	Restaurar posición predeterminada
+Settings_SearchWindowIgnoredPrograms	Programas ignorados
+Settings_SearchWindowAddProgram	Añadir programa…
+Settings_SearchWindowPickerFailed	No se pudo abrir el selector de archivos.
 Settings_SearchWindowTaken	En uso por otra aplicación
 Settings_SearchWindowNeedsModifier	{0} — Añada Ctrl o Alt, o use una tecla de función
 Settings_WebSearch	Búsqueda web

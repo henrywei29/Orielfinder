@@ -260,7 +260,7 @@ impl Program {
     fn wait_for_rows_in_main_window(&mut self, text: &str, rows: usize) {
         let started = Instant::now();
         loop {
-            let state = self.run.event("tab:search:state", "search_state");
+            let state = self.run.event("search:state", "search_state");
             if state["query"] == text
                 && state["done"] == "true"
                 && number(&state, "rows") as usize == rows
@@ -759,7 +759,7 @@ fn change_filter(program: &mut Program, word: &str) {
 #[test]
 fn a_saved_filter_works_in_both_searches_and_a_change_is_searched_again() {
     let mut program = start_with_filter("first");
-    program.run.hook("tab:search:type:qz:");
+    program.run.hook("search:type:qz:");
     program.wait_for_rows_in_main_window("qz:", 1);
 
     change_filter(&mut program, "note");
@@ -773,15 +773,18 @@ fn a_saved_filter_works_in_both_searches_and_a_change_is_searched_again() {
 #[test]
 fn after_a_change_of_a_filter_the_other_tab_searches_again_once_it_is_active() {
     let mut program = start_with_filter("first");
-    program.run.hook("tab:search:type:qz:");
+    program.run.hook("search:type:qz:");
     program.wait_for_rows_in_main_window("qz:", 1);
-    program.run.hook("tab:dup:0");
-    program.run.hook("tab:search:type:qz: note");
+    let tabs = program.run.event("tab:dup:0", "tab_state");
+    assert_eq!(number(&tabs, "count"), 2.);
+    assert_eq!(number(&tabs, "active"), 1.);
+    program.run.hook("search:type:qz: note");
     program.wait_for_rows_in_main_window("qz: note", 1);
 
     change_filter(&mut program, "note");
     program.wait_for_rows_in_main_window("qz: note", 2);
-    program.run.hook("tab:switch:0");
+    let tabs = program.run.event("tab:switch:0", "tab_state");
+    assert_eq!(number(&tabs, "active"), 0.);
     program.wait_for_rows_in_main_window("qz:", 2);
 }
 

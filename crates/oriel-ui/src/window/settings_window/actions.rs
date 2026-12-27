@@ -142,7 +142,11 @@ impl State {
         }
         if let Some(page) = self.pages[Page::Search as usize].as_mut() {
             page.controls.retain(|c| c.id != "search.indexPickerError");
-            if let Some(id) = &self.picker_error {
+            if let Some(id) = self
+                .picker_error
+                .as_deref()
+                .filter(|id| *id != search_window_card::ADD_PROGRAM)
+            {
                 picker_failure(id, &mut page.controls);
             }
             let status = index::status_line();
@@ -176,6 +180,7 @@ impl State {
                 &self.settings,
                 self.search_shortcut.as_ref(),
                 search_window::trigger::is_taken(),
+                self.picker_error.as_deref(),
             );
             web_search_rows::update(&mut page.controls, &self.settings, &self.web_searches);
             command_rows::update(
@@ -265,6 +270,12 @@ impl State {
         }
         let id = c.id.clone();
         let value = c.value();
+        if id.starts_with(search_window_card::REMOVE_PROGRAM) {
+            if let Some(name) = c.row_label.as_deref() {
+                self.change_ignored_program(name, false);
+            }
+            return true;
+        }
         for (prefix, key) in [
             ("search.indexRoots.remove.", "IndexRootsJson"),
             ("search.indexExcluded.remove.", "IndexExcludedPathsJson"),
@@ -333,8 +344,9 @@ impl State {
                 | "general.tab2Pick"
                 | "search.indexRoots.add"
                 | "search.indexExcluded.add"
+                | search_window_card::ADD_PROGRAM
         ) {
-            hub::settings_message(Message::PickFolder { no: self.no, id });
+            hub::settings_message(Message::PickPath { no: self.no, id });
             return true;
         }
         if id == "search.indexRebuild" {
@@ -378,8 +390,20 @@ impl State {
             );
         }
     }
+    fn change_ignored_program(&self, name: &str, add: bool) {
+        let path = std::path::Path::new(name);
+        if self
+            .store
+            .change_search_window_ignored_program(path, add)
+            .is_err()
+        {
+            error(&self.diag, "change ignored program");
+        }
+    }
+
     pub(super) fn picked(&mut self, id: &str, path: String) {
         match id {
+            search_window_card::ADD_PROGRAM => self.change_ignored_program(&path, true),
             "general.tab1Pick" | "general.tab2Pick" => {
                 let target = if id == "general.tab1Pick" {
                     "general.tab1Path"
@@ -416,11 +440,17 @@ impl State {
 
 /// This function is called from the tool's message drain with no TLS borrow.
 /// Show runs a modal loop on the Settings STA; each main HWND has its own thread.
-pub(super) fn pick_folder(hwnd: HWND, no: registry::WindowNo, id: &str) {
+pub(super) fn pick_path(hwnd: HWND, no: registry::WindowNo, id: &str) {
     let Some(ready) = with(|s| (s.no == no).then_some(s.com_ready)).flatten() else {
         return;
     };
-    let result = ready.then(|| oriel_shell::fileops::pick_folder_from_desktop(hwnd));
+    let result = ready.then(|| {
+        if id == search_window_card::ADD_PROGRAM {
+            oriel_shell::fileops::pick_file(hwnd, "*.exe", "*.exe")
+        } else {
+            oriel_shell::fileops::pick_folder_from_desktop(hwnd)
+        }
+    });
     with(|s| {
         if s.no != no {
             return;
@@ -432,7 +462,7 @@ pub(super) fn pick_folder(hwnd: HWND, no: registry::WindowNo, id: &str) {
             }
             Some(Ok(None)) => false,
             Some(Err(e)) => {
-                error(&s.diag, &format!("settings folder picker: {e}"));
+                error(&s.diag, &format!("settings picker: {:?}", e.code()));
                 true
             }
             None => true,

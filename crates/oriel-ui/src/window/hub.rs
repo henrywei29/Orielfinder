@@ -420,6 +420,7 @@ fn hub_thread(owner: bool) {
 unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_CLOSE => {
+            trigger::stop(hwnd);
             // SAFETY: only the hub owner thread destroys its own message window.
             unsafe {
                 let _ = DestroyWindow(hwnd);

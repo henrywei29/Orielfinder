@@ -217,7 +217,7 @@ pub(super) enum Message {
         failed: Option<String>,
         ms: f64,
     },
-    PickFolder {
+    PickPath {
         no: registry::WindowNo,
         id: String,
     },
@@ -2547,7 +2547,7 @@ fn drain(hwnd: HWND) {
                     }
                 });
             }
-            Message::PickFolder { no, id } => actions::pick_folder(hwnd, no, &id),
+            Message::PickPath { no, id } => actions::pick_path(hwnd, no, &id),
             Message::Close { force } => {
                 with(|s| s.force_close = force);
                 post_close(hwnd);

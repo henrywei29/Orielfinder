@@ -995,6 +995,10 @@ Settings_SearchWindow	Open the search window with a shortcut
 Settings_SearchWindowShortcut	Shortcut
 Settings_SearchWindowDoubleCtrl	Double-press Ctrl
 Settings_SearchWindowFullScreen	Ignore while an app is full screen
+Settings_SearchWindowResetPosition	Restore default position
+Settings_SearchWindowIgnoredPrograms	Ignored programs
+Settings_SearchWindowAddProgram	Add program…
+Settings_SearchWindowPickerFailed	The file picker could not be opened.
 Settings_SearchWindowTaken	In use by another app
 Settings_SearchWindowNeedsModifier	{0} — Add Ctrl or Alt, or use a function key
 Settings_WebSearch	Web search
