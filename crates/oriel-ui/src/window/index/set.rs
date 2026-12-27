@@ -194,7 +194,6 @@ impl Indexes {
         }
     }
 
-    #[cfg(not(feature = "release"))]
     pub fn main(&self) -> &IndexSlot {
         &self.main
     }

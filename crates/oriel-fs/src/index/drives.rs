@@ -106,7 +106,7 @@ fn drive_facts(root: PathBuf, windows: &Path) -> Option<DriveFacts> {
     })
 }
 
-fn windows_directory() -> Option<PathBuf> {
+pub fn windows_directory() -> Option<PathBuf> {
     let mut buffer = [0u16; 260];
     // SAFETY: the writable slice supplies the buffer and its capacity in UTF-16 code units.
     let length = unsafe { GetSystemWindowsDirectoryW(Some(&mut buffer)) } as usize;
@@ -156,7 +156,7 @@ fn logical_roots(mask: u32, selected: Option<&[PathBuf]>) -> Option<Vec<PathBuf>
     Some(roots)
 }
 
-fn on_drive(path: &Path, root: &Path) -> bool {
+pub fn on_drive(path: &Path, root: &Path) -> bool {
     key(path).starts_with(key(root))
 }
 

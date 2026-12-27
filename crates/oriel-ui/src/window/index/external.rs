@@ -4,9 +4,10 @@ use super::cache::Kind;
 use super::{cache, lock, plan, Indexes, INDEXES};
 use oriel_fs::index::{
     drives::{self, Drive, DriveFolders, Scope, Volume},
-    IndexConfig, IndexUpdates,
+    DriveRelease, IndexConfig, IndexUpdates,
 };
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{mpsc, Arc, LazyLock, Mutex},
     time::{Duration, Instant, SystemTime},
@@ -69,6 +70,7 @@ enum Request {
     },
     Device,
     Search,
+    Released(Arc<Options>, PathBuf),
 }
 
 static DRIVES: LazyLock<Controller> =
@@ -77,7 +79,7 @@ static DRIVES: LazyLock<Controller> =
 struct Controller {
     current: Arc<Mutex<Option<Arc<Options>>>>,
     indexes: Arc<Indexes>,
-    send: mpsc::Sender<Request>,
+    send: Arc<mpsc::Sender<Request>>,
 }
 
 impl Controller {
@@ -87,12 +89,29 @@ impl Controller {
         read_serial: impl Fn(&Path) -> Option<u32> + Send + 'static,
     ) -> Self {
         let (send, receive) = mpsc::channel();
+        let send = Arc::new(send);
+        let wake = Arc::downgrade(&send);
         let current = Arc::new(Mutex::new(None));
         let latest = current.clone();
         let services = indexes.clone();
         let _ = std::thread::Builder::new()
             .name("oriel-index-drives".into())
-            .spawn(move || run(&services, &latest, receive, enumerate, read_serial));
+            .spawn(move || {
+                let worker = Worker {
+                    wake,
+                    windows: drives::windows_directory(),
+                    ..Worker::default()
+                };
+                run(
+                    &services,
+                    &latest,
+                    |delay| receive.recv_timeout(delay),
+                    Instant::now,
+                    enumerate,
+                    read_serial,
+                    worker,
+                )
+            });
         Self {
             current,
             indexes,
@@ -133,17 +152,44 @@ pub(in crate::window) fn search_opened() {
 /// Even without device or search events, renew connected caches and expire stale ones daily.
 const CACHE_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// After resume, Windows may take a second or two to enumerate an internal disk again.
+const MISSING_DRIVE_GRACE: Duration = Duration::from_secs(3);
+/// A failed enumeration can leave a check overdue. Avoid spinning until Windows answers.
+const OVERDUE_RETRY: Duration = Duration::from_secs(1);
+
+enum Recheck {
+    At(Instant),
+    Releasing,
+}
+
+struct Probe<'a> {
+    request: &'a Request,
+    now: Instant,
+}
+
 fn run(
     indexes: &Indexes,
     latest: &Mutex<Option<Arc<Options>>>,
-    receive: mpsc::Receiver<Request>,
+    mut receive: impl FnMut(Duration) -> Result<Request, mpsc::RecvTimeoutError>,
+    now: impl Fn() -> Instant,
     enumerate: impl Fn(Option<&[PathBuf]>) -> Option<Vec<Drive>>,
     read_serial: impl Fn(&Path) -> Option<u32>,
+    mut worker: Worker,
 ) {
-    let mut worker = Worker::default();
     let mut configured = None;
     loop {
-        let request = match receive.recv_timeout(CACHE_MAINTENANCE_INTERVAL) {
+        let deadline = worker
+            .recheck
+            .values()
+            .filter_map(|check| match check {
+                Recheck::At(time) => Some(*time),
+                Recheck::Releasing => None,
+            })
+            .min();
+        let delay = deadline.map_or(CACHE_MAINTENANCE_INTERVAL, |t| {
+            t.checked_duration_since(now()).unwrap_or(OVERDUE_RETRY)
+        });
+        let request = match receive(delay) {
             Ok(request) => request,
             Err(mpsc::RecvTimeoutError::Timeout) => Request::Device,
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
@@ -153,7 +199,11 @@ fn run(
             configured = Some(options.clone());
         }
         if let Some(options) = &configured {
-            worker.check_drives(indexes, latest, options, &request, &enumerate, &read_serial);
+            let probe = Probe {
+                request: &request,
+                now: now(),
+            };
+            worker.check_drives(indexes, latest, options, probe, &enumerate, &read_serial);
         }
     }
 }
@@ -161,9 +211,13 @@ fn run(
 #[derive(Default)]
 struct Worker {
     main: Option<Arc<Options>>,
-    // A main rescan follows paths, so a replacement at the same letter belongs here too.
-    // Serials only prevent a clone at another letter from writing a conflicting late file.
-    main_roots: Vec<Volume>,
+    // Main owns paths by drive letter until release completes. Serials detect replacements
+    // and keep the same volume from opening under another letter while main still owns it.
+    main_drives: Vec<Volume>,
+    windows: Option<PathBuf>,
+    // Owning a sender here would keep our own receive loop from ever seeing Disconnected.
+    wake: std::sync::Weak<mpsc::Sender<Request>>,
+    recheck: HashMap<PathBuf, Recheck>,
     connected: plan::Volumes,
 }
 
@@ -177,10 +231,16 @@ impl Worker {
         indexes: &Indexes,
         latest: &Mutex<Option<Arc<Options>>>,
         options: &Arc<Options>,
-        request: &Request,
+        probe: Probe<'_>,
         enumerate: impl FnOnce(Option<&[PathBuf]>) -> Option<Vec<Drive>>,
         read_serial: impl Fn(&Path) -> Option<u32>,
     ) {
+        if let Request::Released(owner, root) = probe.request {
+            if is_current(&self.main, owner) {
+                self.main_drives.retain(|d| d.root != *root);
+                self.recheck.remove(root);
+            }
+        }
         // A disabled or superseded configuration only needs its queued cleanup.
         if !options.enabled || !is_current(&lock(latest), options) {
             return;
@@ -192,6 +252,9 @@ impl Worker {
         // Settings can change while Windows is identifying the buses.
         if !is_current(&lock(latest), options) {
             return;
+        }
+        if self.main.as_ref().is_some_and(|o| o.same_main(options)) {
+            self.check_main(indexes, &drives, &read_serial, probe.now);
         }
         let scope = options.scope(&drives);
         // Reading the serial may wake a sleeping disk. Never hold the settings lock here.
@@ -218,7 +281,7 @@ impl Worker {
                 indexes,
                 options,
                 volumes,
-                matches!(request, Request::Search),
+                matches!(probe.request, Request::Search),
             );
         }
         cache::maintain(
@@ -227,6 +290,54 @@ impl Worker {
             false,
             SystemTime::now(),
         );
+    }
+
+    fn check_main(
+        &mut self,
+        indexes: &Indexes,
+        drives: &[Drive],
+        read_serial: impl Fn(&Path) -> Option<u32>,
+        now: Instant,
+    ) {
+        let Some(windows) = &self.windows else { return };
+        for drive in &self.main_drives {
+            let root = &drive.root;
+            if drives::on_drive(windows, root)
+                || matches!(self.recheck.get(root), Some(Recheck::Releasing))
+            {
+                continue;
+            }
+            let state = drive_state(drive, drives, &read_serial);
+            if state == DriveState::Same {
+                self.recheck.remove(root);
+                continue;
+            }
+            // Keep a deadline even for a replacement in case the request cannot be queued.
+            let check = self
+                .recheck
+                .entry(root.clone())
+                .or_insert(Recheck::At(now + MISSING_DRIVE_GRACE));
+            if state == DriveState::Missing && matches!(check, Recheck::At(due) if now < *due) {
+                continue;
+            }
+            if self.request_release(indexes, drive) {
+                self.recheck.insert(root.clone(), Recheck::Releasing);
+            }
+        }
+    }
+
+    fn request_release(&self, indexes: &Indexes, drive: &Volume) -> bool {
+        let (Some(service), Some(send)) = (indexes.main().service(), self.wake.upgrade()) else {
+            return false;
+        };
+        let owner = self.main.clone().unwrap();
+        let file = owner.directory.join(Kind::Late.name(drive.serial));
+        let root = drive.root.clone();
+        let event = Request::Released(owner, root.clone());
+        let done = Box::new(move || {
+            let _ = send.send(event);
+        });
+        service.release_drive(DriveRelease { root, file, done })
     }
 
     fn prepare_internal(
@@ -258,7 +369,7 @@ impl Worker {
             return None;
         }
         if settings_changed {
-            for drive in &self.main_roots {
+            for drive in &self.main_drives {
                 if !is_current(&lock(latest), options) {
                     return None;
                 }
@@ -269,11 +380,11 @@ impl Worker {
     }
 
     fn in_main(&self, root: &Path) -> bool {
-        self.main_roots.iter().any(|drive| drive.root == root)
+        self.main_drives.iter().any(|drive| drive.root == root)
     }
 
     fn main_has_serial(&self, serial: u32) -> bool {
-        self.main_roots.iter().any(|drive| drive.serial == serial)
+        self.main_drives.iter().any(|drive| drive.serial == serial)
     }
 
     fn late_drives(
@@ -294,6 +405,7 @@ impl Worker {
             .retain(|(kind, _), _| keep_late && *kind == Kind::Late);
         if !options.enabled {
             self.main = None;
+            self.recheck.clear();
         }
         if !options.include_external {
             // Even a superseded switch-off must run. This queue is the only source of
@@ -317,7 +429,8 @@ impl Worker {
             return false;
         }
         indexes.replace_main(Some(main));
-        self.main_roots = drives;
+        self.recheck.clear();
+        self.main_drives = drives;
         self.main = Some(options.clone());
         true
     }
@@ -353,6 +466,32 @@ impl Worker {
                 }
             }
         }
+    }
+}
+
+#[derive(PartialEq)]
+enum DriveState {
+    Same,
+    Missing,
+    Replaced,
+}
+
+fn drive_state(
+    drive: &Volume,
+    drives: &[Drive],
+    read_serial: impl Fn(&Path) -> Option<u32>,
+) -> DriveState {
+    let root = &drive.root;
+    let present = drives.iter().any(|d| match d {
+        Drive::Internal(p) | Drive::SelectedOnly(p) | Drive::External(p) => p == root,
+    });
+    if !present {
+        return DriveState::Missing;
+    }
+    match read_serial(root) {
+        Some(serial) if serial == drive.serial => DriveState::Same,
+        Some(_) => DriveState::Replaced,
+        None => DriveState::Missing,
     }
 }
 

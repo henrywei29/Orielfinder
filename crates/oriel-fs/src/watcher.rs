@@ -1,3 +1,4 @@
+use crate::watch_policy::Failure;
 use crate::{is_local_drive_path, path::wide_path, FsError, WatchAction, WatchPolicy};
 use std::ffi::OsString;
 use std::io;
@@ -109,7 +110,7 @@ impl Watcher {
                 "watcher requires an absolute local drive path",
             ));
         }
-        Self::spawn(path, callback, subtree, false)
+        Self::spawn(path, callback, subtree, Failure::GiveUp)
     }
 
     /// With all folders below. It ends at the first failure, because whoever started it has to
@@ -118,14 +119,14 @@ impl Watcher {
         path: PathBuf,
         callback: impl Fn(WatchEvent) + Send + 'static,
     ) -> io::Result<Self> {
-        Self::spawn(path, callback, true, true)
+        Self::spawn(path, callback, true, Failure::End)
     }
 
-    fn spawn(
+    pub(crate) fn spawn(
         path: PathBuf,
         callback: impl Fn(WatchEvent) + Send + 'static,
         subtree: bool,
-        is_network: bool,
+        failure: Failure,
     ) -> io::Result<Self> {
         let origin = Instant::now();
         let control = Arc::new(Event::new()?);
@@ -133,7 +134,7 @@ impl Watcher {
         let (tx, rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("fs-watcher".into())
-            .spawn(move || run(path, callback, wake, rx, origin, subtree, is_network))?;
+            .spawn(move || run(path, callback, wake, rx, origin, subtree, failure))?;
         Ok(Self {
             tx,
             control,
@@ -396,7 +397,7 @@ fn run(
     rx: mpsc::Receiver<Command>,
     origin: Instant,
     subtree: bool,
-    is_network: bool,
+    failure: Failure,
 ) {
     let mut policy = if subtree {
         WatchPolicy::quiet_only()
@@ -406,10 +407,16 @@ fn run(
     let mut read: Option<PendingRead> = None;
     let mut changes = Vec::new();
     let mut ready = false;
+    // Only start_network uses End. Shares skip the local drive check and their
+    // owner schedules the next watch. This loop schedules all local retries.
+    let is_network = failure == Failure::End;
     let mut retry_at = 0;
-    // The share's index schedules the next attempt. Local watchers retry on their own.
-    let abandon =
-        |policy: &mut WatchPolicy, now| is_network || policy.failure(now) == WatchAction::GiveUp;
+    let retry = |policy: &mut WatchPolicy, error, delay| {
+        let next = policy.retry(failure, millis(origin), delay);
+        let abandoned = next.is_none();
+        callback(WatchEvent::Failed { error, abandoned });
+        next
+    };
     loop {
         // Reset BEFORE draining the queue: a concurrently arriving command either
         // gets drained here or leaves the event signalled for the next wait.
@@ -438,20 +445,19 @@ fn run(
             match opened {
                 Ok(r) => {
                     read = Some(r);
-                    if ready {
+                    if ready || (matches!(failure, Failure::Retry { .. }) && retry_at != 0) {
                         policy.rebuilt(now);
-                    } else {
+                    }
+                    if !ready {
                         ready = true;
                         callback(WatchEvent::Ready);
                     }
                 }
                 Err(error) => {
-                    let abandoned = abandon(&mut policy, now);
-                    callback(WatchEvent::Failed { error, abandoned });
-                    if abandoned {
+                    let Some(next) = retry(&mut policy, error, 1000) else {
                         return;
-                    }
-                    retry_at = now.saturating_add(1000);
+                    };
+                    retry_at = next;
                 }
             }
         }
@@ -513,12 +519,10 @@ fn run(
                 Err(error) => {
                     read = None; // Drop cancels/drains any rearmed read before rebuilding.
                     changes.clear();
-                    let abandoned = abandon(&mut policy, now);
-                    callback(WatchEvent::Failed { error, abandoned });
-                    if abandoned {
+                    let Some(next) = retry(&mut policy, error, 0) else {
                         return;
-                    }
-                    retry_at = now; // First rebuild is immediate; subsequent open failures are bounded.
+                    };
+                    retry_at = next;
                 }
             }
         }
@@ -528,6 +532,39 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn index_recovers_a_missing_directory_and_reports_reload() {
+        let dir = oriel_core::test_root::TestDir::new("imp019-indexes", "retry-watch");
+        let root = dir.path().join("missing");
+        let (send, events) = mpsc::channel();
+        let _watcher = Watcher::spawn(
+            root.clone(),
+            move |event| {
+                let _ = send.send(event);
+            },
+            true,
+            Failure::Retry { interval_ms: 200 },
+        )
+        .unwrap();
+        let next = || {
+            events
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap()
+        };
+        for _ in 0..3 {
+            assert!(matches!(
+                next(),
+                WatchEvent::Failed {
+                    abandoned: false,
+                    ..
+                }
+            ));
+        }
+        std::fs::create_dir(root).unwrap();
+        assert!(matches!(next(), WatchEvent::Ready));
+        assert!(matches!(next(), WatchEvent::Reload));
+    }
 
     #[test]
     fn a_network_watch_reports_one_failure_and_exits_without_retrying() {

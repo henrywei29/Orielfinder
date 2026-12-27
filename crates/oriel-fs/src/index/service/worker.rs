@@ -56,7 +56,7 @@ struct Worker<'a, R> {
     /// Asking the drives opens them, so that waits until something is read.
     slow_drives: OnceCell<SlowDrives>,
     pool: Pool,
-    _watchers: Vec<Watcher>,
+    watchers: Vec<RootWatch>,
     /// What searches get. `None` while only the file has the index.
     index: Option<Arc<IndexSnapshot>>,
     content_version: u64,
@@ -79,6 +79,13 @@ enum Saving {
     NotDue,
     Done,
     Failed,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Install {
+    PublishChanged,
+    PublishUnchanged,
+    SaveWhileDormant,
 }
 
 impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
@@ -118,7 +125,7 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
             user_excluded,
             slow_drives: OnceCell::new(),
             pool,
-            _watchers: watchers,
+            watchers,
             index: None,
             content_version: 0,
             changed_before_start: HashSet::new(),
@@ -140,9 +147,14 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         let usable = saved.filter(|saved| self.matches_scope(&saved.roots, &saved.excluded));
         self.has_index = usable.is_some();
         self.is_first_round = !self.has_index;
-        if self.has_index {
+        if let Some(saved) = &usable {
             if self.config.updates == IndexUpdates::Watched {
                 self.take_over_unread_changes();
+                // Rewrite the trimmed tree even if nobody searches. Otherwise the extra
+                // roots and their counts would return at every startup.
+                if saved.roots.len() > self.roots.len() {
+                    self.shared.pending.state.lock().unwrap().save_now = true;
+                }
             }
             self.shared.pending.set_dormant(true);
             if self.config.refresh_on_start {
@@ -209,6 +221,10 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
             work.dirty.clear();
         }
 
+        if let Some(release) = work.release {
+            return self.release_drive(release, has_overflowed);
+        }
+
         let mut has_waiting_searches = work.load_requested;
         // Reported changes are only here now, even if the refresh that came with them is skipped.
         let is_index_wanted =
@@ -273,9 +289,9 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
             let known = self.index.take().filter(|_| !work.rebuild);
             match known.filter(|known| known.has_same_files(&index)) {
                 // Its version stays, so whoever has built something from it can keep that.
-                Some(known) => self.publish(known, false),
+                Some(known) => self.install(known, Install::PublishUnchanged),
                 None => {
-                    self.publish(Arc::new(index), true);
+                    self.install(Arc::new(index), Install::PublishChanged);
                     self.is_save_pending = true;
                     work.save_now = true;
                 }
@@ -337,7 +353,12 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
             // This index has only a part of the changes now, but the one in the file is complete.
             return self.load_saved_index(HashSet::new());
         };
-        self.publish(index, is_changed);
+        let mode = if is_changed {
+            Install::PublishChanged
+        } else {
+            Install::PublishUnchanged
+        };
+        self.install(index, mode);
         self.shared.pending.finish_own_changes();
         // The searches that wait for this index get it as it is, because a cloud drive can take
         // many seconds.
@@ -355,12 +376,59 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         Ok(Some(left_to_read))
     }
 
+    fn release_drive(&mut self, release: DriveRelease, overflow: bool) -> Step {
+        let root = key(&release.root);
+        let belongs = |p: &Path| key(p).starts_with(&root);
+        self.watchers.retain(|watch| !belongs(&watch.root));
+
+        // Match the saved file against the original scope before removing any roots.
+        // Overflow already discarded the snapshot. Its file is stale too, so leave
+        // the rescan marker and cooldown alone and do not split it.
+        let mode = if self.index.is_some() {
+            Install::PublishChanged
+        } else {
+            Install::SaveWhileDormant
+        };
+        let source = if mode == Install::SaveWhileDormant && !overflow {
+            self.read_saved_index()?.map(Arc::new)
+        } else {
+            self.index.take()
+        };
+        self.remove_roots(belongs);
+
+        if let Some(index) = source {
+            // Save the late copy first. After an interruption, startup can trim a
+            // duplicate from main. If this write fails, reconnect will scan the drive.
+            let _ = self.write_file(&release.file, &index.select_roots(belongs))?;
+
+            let kept = Arc::new(index.select_roots(|p| !belongs(p)));
+            drop(index);
+            self.install(kept, mode);
+            let saved = self.save_if_due(true)?;
+            if mode == Install::SaveWhileDormant {
+                self.index = None;
+            }
+            self.report_end_of_work(saved);
+        }
+
+        (release.done)();
+        Ok(())
+    }
+
+    fn remove_roots(&mut self, belongs: impl Fn(&Path) -> bool) {
+        self.roots.retain(|p| !belongs(p));
+        self.shared.meta.write().unwrap().roots = self.roots.iter().map(|p| key(p)).collect();
+        self.change_state(|s| s.roots = self.roots.len());
+    }
+
     fn matches_scope(&self, saved: &[PathBuf], excluded: &[PathBuf]) -> bool {
         if excluded != self.user_excluded {
             return false;
         }
-        if self.config.updates != IndexUpdates::OnRequest {
-            return saved == self.roots;
+        match self.config.updates {
+            IndexUpdates::Watched => return self.roots.iter().all(|r| saved.contains(r)),
+            IndexUpdates::Network => return saved == self.roots,
+            IndexUpdates::OnRequest => {}
         }
         // The file belongs to one serial number. Only its drive letter may have changed.
         let relative = |path: &PathBuf| path.components().skip(1).collect::<PathBuf>();
@@ -387,6 +455,12 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
             if !self.matches_scope(&paths, &index.excluded) {
                 return None;
             }
+            if self.config.updates == IndexUpdates::Watched {
+                if paths.len() > self.roots.len() {
+                    index = index.select_roots(|path| self.roots.iter().any(|r| r == path));
+                }
+                return Some(index);
+            }
             for (root, path) in index.roots.iter_mut().zip(&self.roots) {
                 root.path.clone_from(path);
                 root.volume = path.ancestors().last().unwrap_or(path).to_owned();
@@ -411,7 +485,7 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
             return Ok(());
         };
         if self.read_changed_folders(&mut index, changed)? == Some(true) {
-            self.publish(index, true);
+            self.install(index, Install::PublishChanged);
             self.is_save_pending = true;
         }
         Ok(())
@@ -530,8 +604,8 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         Some(index)
     }
 
-    /// From here on searches get `index`.
-    fn publish(&mut self, mut index: Arc<IndexSnapshot>, is_changed: bool) {
+    fn install(&mut self, mut index: Arc<IndexSnapshot>, mode: Install) {
+        let is_changed = mode != Install::PublishUnchanged;
         if self.config.updates == IndexUpdates::Network && !index.network {
             Arc::make_mut(&mut index).network = true;
         }
@@ -547,8 +621,10 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         if index.content_version != self.content_version {
             Arc::make_mut(&mut index).content_version = self.content_version;
         }
-        let old = self.shared.snapshot.write().unwrap().replace(index.clone());
-        drop(old);
+        if mode != Install::SaveWhileDormant {
+            let old = self.shared.snapshot.write().unwrap().replace(index.clone());
+            drop(old);
+        }
         self.change_state(|state| {
             state.entries = entries;
             state.dirs = index.dir_count;
@@ -572,7 +648,7 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         if !(self.is_save_pending && is_worth_saving && is_due) {
             return Ok(Saving::NotDue);
         }
-        let Ok(bytes) = self.write_file(&index)? else {
+        let Ok(bytes) = self.write_file(&self.config.file, &index)? else {
             self.retry_save_at = Some(Instant::now() + SAVE_RETRY);
             return Ok(Saving::Failed);
         };
@@ -588,8 +664,7 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         Ok(Saving::Done)
     }
 
-    fn write_file(&self, index: &IndexSnapshot) -> Step<io::Result<usize>> {
-        let file = &self.config.file;
+    fn write_file(&self, file: &Path, index: &IndexSnapshot) -> Step<io::Result<usize>> {
         let written = {
             let _io = self
                 .shared
@@ -598,9 +673,14 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
                 .unwrap_or_else(|e| e.into_inner());
             self.go_on()?;
             let written = disk::save(file, index, &self.shared.stop);
-            if written.is_ok() {
+            if written.is_ok() && file == self.config.file {
                 // Held meanwhile, so that no overflow is marked in between and lost.
                 let mut pending = self.shared.pending.state.lock().unwrap();
+                if pending.dormant {
+                    // A dormant split only copied saved rows. Keep the record of changes
+                    // that have yet to be read into this snapshot.
+                    return Ok(written);
+                }
                 pending.unsaved.clear();
                 if pending.overflow.is_none() && self.config.updates == IndexUpdates::Watched {
                     disk::remove_dirty(file);
@@ -686,23 +766,27 @@ fn exclude_own_files(config: &mut IndexConfig) {
     }
 }
 
-fn watch(roots: &[PathBuf], config: &Arc<IndexConfig>, shared: &Shared) -> Step<Vec<Watcher>> {
+struct RootWatch {
+    root: PathBuf,
+    // Dropping this handle stops the watch for this root.
+    _watcher: Watcher,
+}
+
+fn watch(roots: &[PathBuf], config: &Arc<IndexConfig>, shared: &Shared) -> Step<Vec<RootWatch>> {
     let mut watchers = Vec::new();
     for root in roots {
         let (base, pending, c) = (root.clone(), shared.pending.clone(), config.clone());
         let (armed, ack) = mpsc::sync_channel(1);
-        let watcher = Watcher::start_with_scope(
+        let watcher = Watcher::spawn(
             root.clone(),
             move |event| match event {
-                WatchEvent::Ready
-                | WatchEvent::Failed {
-                    abandoned: true, ..
-                } => {
+                WatchEvent::Ready | WatchEvent::Failed { .. } => {
                     let _ = armed.try_send(());
                 }
                 event => note_changes(event, &base, &c.excluded, &pending),
             },
             true,
+            crate::watch_policy::Failure::INDEX,
         );
         let Ok(watcher) = watcher else { continue };
         while let Err(mpsc::RecvTimeoutError::Timeout) = ack.recv_timeout(Duration::from_millis(40))
@@ -711,7 +795,10 @@ fn watch(roots: &[PathBuf], config: &Arc<IndexConfig>, shared: &Shared) -> Step<
                 return Err(Stopped);
             }
         }
-        watchers.push(watcher);
+        watchers.push(RootWatch {
+            root: root.clone(),
+            _watcher: watcher,
+        });
     }
     Ok(watchers)
 }

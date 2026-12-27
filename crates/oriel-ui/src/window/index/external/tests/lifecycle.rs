@@ -43,6 +43,10 @@ struct Fixture {
     options: Arc<Options>,
     drives: Vec<Drive>,
     serial: u32,
+    now: Instant,
+    statuses: Arc<Mutex<Vec<usize>>>,
+    send: Arc<mpsc::Sender<Request>>,
+    receive: mpsc::Receiver<Request>,
 }
 
 fn wait_for(what: &str, done: impl Fn() -> bool) {
@@ -73,7 +77,16 @@ impl Fixture {
         fs::write(usb.join("photo.jpg"), []).unwrap();
         let scans = Arc::<Mutex<Vec<IndexId>>>::default();
         let log = scans.clone();
+        let statuses = Arc::<Mutex<Vec<usize>>>::default();
+        let entries = statuses.clone();
+        let (send, receive) = mpsc::channel();
+        let send = Arc::new(send);
         let indexes = Indexes::new(Box::new(move |change| {
+            if let Change::Status(status) = &change {
+                if change.affects_search() {
+                    lock(&entries).push(status.entries);
+                }
+            }
             if let Change::Index(id, Notice::Event(IndexEvent::Scan { .. })) = change {
                 lock(&log).push(id);
             }
@@ -92,7 +105,15 @@ impl Fixture {
             dir,
             scans,
             indexes,
-            worker: Worker::default(),
+            worker: Worker {
+                wake: Arc::downgrade(&send),
+                windows: Some(local.join("Windows")),
+                ..Default::default()
+            },
+            now: Instant::now(),
+            send,
+            receive,
+            statuses,
             options: Arc::new(options),
             drives: vec![Drive::Internal(local), Drive::External(usb)],
             serial: 1,
@@ -108,7 +129,10 @@ impl Fixture {
             &self.indexes,
             &Mutex::new(Some(self.options.clone())),
             &self.options,
-            &Request::Search,
+            Probe {
+                request: &Request::Search,
+                now: self.now,
+            },
             |_| found,
             |_| Some(self.serial),
         );
@@ -150,7 +174,10 @@ impl Fixture {
             &self.indexes,
             &latest,
             &self.options,
-            &request,
+            Probe {
+                request: &request,
+                now: self.now,
+            },
             |_| Some(found),
             |root| {
                 assert!(latest.try_lock().is_ok());
@@ -217,7 +244,7 @@ impl Fixture {
         let controller = Controller {
             current: Arc::new(Mutex::new(Some(self.options.clone()))),
             indexes: self.indexes.clone(),
-            send,
+            send: Arc::new(send),
         };
         controller.configure(options);
         let Request::Configure { options, keep_late } = receive.try_recv().unwrap() else {
@@ -227,11 +254,81 @@ impl Fixture {
         self.options = options;
     }
 
+    fn worker_for_test(&self) -> Worker {
+        Worker {
+            wake: Arc::downgrade(&self.send),
+            windows: Some(self.dir.path().join("local/Windows")),
+            ..Default::default()
+        }
+    }
+
+    fn gone(&mut self, disks: &[Disk]) {
+        self.probe(disks, Request::Device);
+        assert_eq!(self.hits("usb/photo.jpg"), 1);
+        self.now += Duration::from_secs(3);
+        self.probe(disks, Request::Search);
+        self.finish_release(disks);
+        assert_eq!(self.hits("usb/photo.jpg"), 0);
+        assert!(self.late_file().exists());
+    }
+
+    fn finish_release(&mut self, disks: &[Disk]) {
+        assert!(self
+            .worker
+            .recheck
+            .values()
+            .any(|check| matches!(check, Recheck::Releasing)));
+        assert!(self.worker.in_main(&self.dir.path().join("usb")));
+        assert_eq!(self.indexes.ids(), [IndexId::MAIN]);
+        let start = Instant::now();
+        let request = loop {
+            assert_eq!(self.hits("local/home.txt"), 1);
+            if let Ok(done) = self.receive.try_recv() {
+                break done;
+            }
+            assert!(start.elapsed() < Duration::from_secs(120));
+            std::thread::yield_now();
+        };
+        assert_eq!(self.hits("usb/photo.jpg"), 0);
+        self.probe(disks, request);
+        assert_eq!(self.count(IndexId::MAIN), 1);
+    }
+
+    fn replace_disk(&mut self, disk: Disk, direct: bool) {
+        let original = self.indexes.main().service().unwrap();
+        if !direct {
+            self.gone(&[LOCAL]);
+        }
+        let root = self.dir.path().join("usb");
+        fs::rename(root.join("photo.jpg"), root.join("other.txt")).unwrap();
+        let disks = [LOCAL, disk];
+        self.probe(&disks, Request::Device);
+        if direct {
+            self.finish_release(&disks);
+        }
+        assert!(Arc::ptr_eq(
+            &original,
+            &self.indexes.main().service().unwrap()
+        ));
+        if disk.external && !self.options.include_external {
+            assert_eq!(self.indexes.ids(), [IndexId::MAIN]);
+            assert_eq!(self.hits("usb/other.txt"), 0);
+            assert_eq!(self.hits("usb/photo.jpg"), 0);
+        } else {
+            assert_eq!(self.indexes.ids().len(), 2);
+            wait_for("replacement searchable", || {
+                assert_eq!(self.hits("usb/photo.jpg"), 0);
+                self.hits("usb/other.txt") == 1
+            });
+            assert_eq!(self.hits("local/home.txt"), 1);
+        }
+    }
+
     fn restart(&mut self, disks: &[Disk]) {
         self.indexes.replace_main(None);
         self.indexes.remove_drives(false);
         self.indexes.finish_drive_stops(Kind::Late);
-        self.worker = Worker::default();
+        self.worker = self.worker_for_test();
         self.boot(disks);
         assert_eq!(
             self.count(IndexId::MAIN),
@@ -327,7 +424,7 @@ fn late_locked_at_boot_unlocks_and_locks_on_search() {
 }
 
 #[test]
-fn late_main_membership_follows_the_letter_even_for_zero_serial() {
+fn late_main_membership_keeps_the_same_drive_even_for_zero_serial() {
     for serial in [0, 7] {
         let mut fixture = Fixture::prepare("late-letter");
         let disk = Disk {
@@ -336,18 +433,8 @@ fn late_main_membership_follows_the_letter_even_for_zero_serial() {
         };
         fixture.boot(&[LOCAL, disk]);
         let main = fixture.indexes.snapshot_of(IndexId::MAIN).unwrap();
-        for disks in [
-            vec![LOCAL, disk],
-            vec![LOCAL],
-            vec![
-                LOCAL,
-                Disk {
-                    serial: Some(9),
-                    ..DATA
-                },
-            ],
-        ] {
-            fixture.probe(&disks, Request::Device);
+        for request in [Request::Device, Request::Search] {
+            fixture.probe(&[LOCAL, disk], request);
             assert_eq!(fixture.indexes.ids(), [IndexId::MAIN]);
             assert_eq!(fixture.hits("usb/photo.jpg"), 1);
             assert!(Arc::ptr_eq(
@@ -360,7 +447,303 @@ fn late_main_membership_follows_the_letter_even_for_zero_serial() {
             !fixture.options.directory.exists()
                 || fs::read_dir(&fixture.options.directory).unwrap().count() == 0
         );
+        fixture.probe(&[LOCAL], Request::Device);
+        assert_eq!(fixture.hits("usb/photo.jpg"), 1);
+        fixture.now += Duration::from_secs(3);
+        fixture.probe(&[LOCAL], Request::Device);
+        fixture.finish_release(&[LOCAL]);
+        let file = fixture.options.directory.join(Kind::Late.name(serial));
+        assert!(file.exists());
+        fixture.probe(&[LOCAL, disk], Request::Device);
+        wait_for("returned", || fixture.hits("usb/photo.jpg") == 1);
+        assert_eq!(fixture.indexes.ids().len(), 2);
+        assert_eq!(fixture.count(IndexId::MAIN), 1);
     }
+}
+
+#[test]
+fn release_missing_or_locked_disk_restores_saved_rows_before_refresh() {
+    thread_local! {
+        static GUARD: std::cell::RefCell<Option<oriel_fs::index::ProtectRead>> = const { std::cell::RefCell::new(None) };
+    }
+    for locked in [false, true] {
+        let mut f = Fixture::prepare("release-return");
+        Arc::get_mut(&mut f.options).unwrap().protect = |_| GUARD.with_borrow(Clone::clone);
+        f.boot(&[LOCAL, DATA]);
+        let original = f.indexes.main().service().unwrap();
+        // The snapshot and its saved file can both exist before the first State event.
+        // Each disk contributes its root and one file. Check the release without polling.
+        wait_for("both disks reported", || f.indexes.status().entries == 4);
+        let before = f.indexes.status().entries;
+        f.gone(if locked { &[LOCAL, LOCKED] } else { &[LOCAL] });
+        assert_eq!(f.indexes.status().entries, before - 2);
+        assert_eq!(lock(&f.statuses).last(), Some(&f.indexes.status().entries));
+        let root = f.dir.path().join("usb");
+        fs::rename(root.join("photo.jpg"), root.join("new.txt")).unwrap();
+        let (started, wait) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let paused = Mutex::new(paused);
+        let limit = Duration::from_secs(120);
+        GUARD.set(Some(Arc::new(move |_| {
+            started.send(()).unwrap();
+            lock(&paused).recv_timeout(limit).unwrap();
+            Some(Box::new(()))
+        })));
+        f.probe(&[LOCAL, DATA], Request::Device);
+        wait.recv_timeout(limit).unwrap();
+        assert_eq!(f.hits("usb/photo.jpg"), 1);
+        assert_eq!(f.hits("usb/new.txt"), 0);
+        resume.send(()).unwrap();
+        wait_for("new file", || f.hits("usb/new.txt") == 1);
+        assert_eq!(f.hits("usb/photo.jpg"), 0);
+        assert!(Arc::ptr_eq(&original, &f.indexes.main().service().unwrap()));
+        assert_eq!(f.count(IndexId::MAIN), 1);
+        GUARD.set(None);
+    }
+}
+
+#[test]
+fn release_replacement_after_gap_uses_another_file() {
+    let mut f = Fixture::prepare("release-gap");
+    f.boot(&[LOCAL, DATA]);
+    f.replace_disk(
+        Disk {
+            serial: Some(8),
+            ..DATA
+        },
+        false,
+    );
+}
+
+#[test]
+fn release_changed_serial_without_waiting() {
+    let mut f = Fixture::prepare("release-direct");
+    f.boot(&[LOCAL, DATA]);
+    f.replace_disk(
+        Disk {
+            serial: Some(8),
+            ..DATA
+        },
+        true,
+    );
+}
+
+#[test]
+fn release_external_replacement_respects_switch() {
+    for enabled in [false, true] {
+        let mut f = Fixture::prepare("release-external");
+        Arc::get_mut(&mut f.options).unwrap().include_external = enabled;
+        f.boot(&[LOCAL, DATA]);
+        f.replace_disk(
+            Disk {
+                serial: Some(8),
+                ..EXTERNAL
+            },
+            true,
+        );
+    }
+}
+
+#[test]
+fn release_same_serial_external_and_windows_stay_in_main() {
+    for enabled in [false, true] {
+        let mut f = Fixture::prepare("release-same");
+        f.worker.windows = Some(f.dir.path().join("LOCAL").join("Windows"));
+        Arc::get_mut(&mut f.options).unwrap().include_external = enabled;
+        f.boot(&[LOCAL, DATA]);
+        let original = f.indexes.snapshot_of(IndexId::MAIN).unwrap();
+        for _ in 0..2 {
+            f.now += Duration::from_secs(4);
+            f.probe(
+                &[
+                    Disk {
+                        serial: None,
+                        ..LOCAL
+                    },
+                    EXTERNAL,
+                ],
+                Request::Device,
+            );
+            assert!(f.worker.recheck.is_empty());
+            assert_eq!(f.indexes.ids(), [IndexId::MAIN]);
+            assert_eq!(f.hits("usb/photo.jpg"), 1);
+            assert!(Arc::ptr_eq(
+                &original,
+                &f.indexes.snapshot_of(IndexId::MAIN).unwrap()
+            ));
+        }
+    }
+}
+
+#[test]
+fn release_restart_with_and_without_disk() {
+    let mut f = Fixture::prepare("release-restart");
+    f.boot(&[LOCAL, DATA]);
+    f.gone(&[LOCAL]);
+    f.restart(&[LOCAL, DATA]);
+    f.expect_photo();
+    f.restart(&[LOCAL]);
+    assert_eq!(f.hits("usb/photo.jpg"), 0);
+}
+
+#[test]
+fn release_moved_disk_opens_at_new_root_only_after_completion() {
+    let mut f = Fixture::prepare("release-moved");
+    f.boot(&[LOCAL, DATA]);
+    let moved = Disk {
+        folder: "moved",
+        ..DATA
+    };
+    let path = f.dir.path().join(moved.folder);
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("photo.jpg"), []).unwrap();
+    f.gone(&[LOCAL, moved]);
+    assert_eq!(f.indexes.ids().len(), 2);
+    wait_for("moved", || {
+        assert_eq!(f.hits("usb/photo.jpg"), 0);
+        f.hits("moved/photo.jpg") == 1
+    });
+}
+
+#[test]
+fn release_two_selected_folders_together() {
+    let mut f = Fixture::prepare("release-selected");
+    let base = f.dir.path();
+    let one = base.join("usb").join("one");
+    let two = base.join("usb").join("two");
+    for folder in [&one, &two] {
+        fs::create_dir(folder).unwrap();
+        fs::write(folder.join("chosen.txt"), []).unwrap();
+    }
+    Arc::get_mut(&mut f.options).unwrap().main.roots = Some(vec![base.join("local"), one, two]);
+    f.boot(&[LOCAL, DATA]);
+    for phase in 0..3 {
+        for file in ["usb/one/chosen.txt", "usb/two/chosen.txt"] {
+            assert_eq!(
+                f.hits(file),
+                usize::from(phase != 1),
+                "phase {phase}, {file}"
+            );
+        }
+        assert_eq!(f.hits("usb/photo.jpg"), 0);
+        if phase == 0 {
+            f.probe(&[LOCAL], Request::Device);
+            f.now += Duration::from_secs(3);
+            f.probe(&[LOCAL], Request::Device);
+            f.finish_release(&[LOCAL]);
+        } else if phase == 1 {
+            f.probe(&[LOCAL, DATA], Request::Device);
+            wait_for("selected", || f.hits("usb/one/chosen.txt") == 1);
+        }
+    }
+}
+
+#[test]
+fn release_new_main_forgets_pending_checks() {
+    let mut f = Fixture::prepare("release-settings");
+    f.boot(&[LOCAL, DATA]);
+    f.probe(&[LOCAL], Request::Device);
+    assert_eq!(f.worker.recheck.len(), 1);
+    let skip = f.dir.path().join("local").join("ignored");
+    f.configure(|o| o.main.excluded.push(skip));
+    f.probe(&[LOCAL, DATA], Request::Device);
+    assert!(f.worker.recheck.is_empty());
+    wait_for("replacement ready", || f.hits("usb/photo.jpg") == 1);
+}
+
+#[test]
+fn release_transient_loss_resets_the_full_delay() {
+    for disks in [&[LOCAL][..], &[LOCAL, LOCKED]] {
+        let mut f = Fixture::prepare("release-flash");
+        f.boot(&[LOCAL, DATA]);
+        let original = f.indexes.snapshot_of(IndexId::MAIN).unwrap();
+        f.probe(disks, Request::Device);
+        f.now += Duration::from_secs(3);
+        f.discover(None);
+        assert!(f
+            .worker
+            .recheck
+            .values()
+            .all(|check| matches!(check, Recheck::At(_))));
+        f.probe(&[LOCAL, DATA], Request::Search);
+        assert!(f.worker.recheck.is_empty());
+        f.probe(disks, Request::Device);
+        f.now += Duration::from_millis(2999);
+        f.probe(disks, Request::Search);
+        assert_eq!(f.worker.recheck.len(), 1);
+        assert!(f
+            .worker
+            .recheck
+            .values()
+            .all(|check| matches!(check, Recheck::At(_))));
+        assert!(Arc::ptr_eq(
+            &original,
+            &f.indexes.snapshot_of(IndexId::MAIN).unwrap()
+        ));
+        f.now += Duration::from_millis(1);
+        f.probe(disks, Request::Device);
+        f.finish_release(disks);
+    }
+}
+
+#[test]
+fn release_run_rechecks_on_timeout_without_device_notification() {
+    use std::cell::Cell;
+    let f = Fixture::prepare("release-timer");
+    let now = Cell::new(Instant::now());
+    let round = Cell::new(0);
+    let local = f.dir.path().join("local");
+    fs::write(local.join("home.txt"), []).unwrap();
+    let mut step = 0;
+    let receive = |delay| {
+        step += 1;
+        match step {
+            1 => Ok(Request::Configure {
+                options: f.options.clone(),
+                keep_late: false,
+            }),
+            2 => {
+                wait_for("initial scan", || f.hits("usb/photo.jpg") == 1);
+                Ok(Request::Device)
+            }
+            3 => {
+                assert_eq!(delay, Duration::from_secs(3));
+                now.set(now.get() + delay);
+                Err(mpsc::RecvTimeoutError::Timeout)
+            }
+            4 => f.receive.recv_timeout(Duration::from_secs(120)),
+            _ => Err(mpsc::RecvTimeoutError::Disconnected),
+        }
+    };
+    let enumerate = |_: Option<&[PathBuf]>| {
+        round.set(round.get() + 1);
+        let disks = if matches!(round.get(), 1 | 4) {
+            vec![LOCAL, DATA]
+        } else {
+            vec![LOCAL]
+        };
+        drives::classify_drives(
+            Some(&local.join("Windows")),
+            disks.iter().map(|disk| DriveFacts {
+                root: f.dir.path().join(disk.folder),
+                kind: DRIVE_FIXED,
+                bus: Some(BusTypeNvme),
+                in_removable_enclosure: false,
+            }),
+        )
+    };
+    run(
+        &f.indexes,
+        &Mutex::new(Some(f.options.clone())),
+        receive,
+        || now.get(),
+        enumerate,
+        |p| if p == local { Some(3) } else { Some(7) },
+        f.worker_for_test(),
+    );
+    assert_eq!(round.get(), 4);
+    f.expect_photo();
+    assert_eq!(f.count(IndexId::MAIN), 1);
 }
 
 #[test]
@@ -583,7 +966,7 @@ fn unchanged_local_options_do_not_restart_external_slots() {
     let controller = Controller {
         current: Arc::new(Mutex::new(Some(fixture.options.clone()))),
         indexes: fixture.indexes.clone(),
-        send,
+        send: Arc::new(send),
     };
     let ids = fixture.indexes.ids();
     controller.configure(Options {
@@ -903,7 +1286,10 @@ fn switching_off_during_a_serial_read_cannot_restore_a_drive() {
         &fixture.indexes,
         &latest,
         &fixture.options,
-        &Request::Device,
+        Probe {
+            request: &Request::Device,
+            now: fixture.now,
+        },
         |_| Some(fixture.drives.clone()),
         |_| {
             *lock(&latest) = None;

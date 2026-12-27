@@ -10,7 +10,8 @@ use crate::search::{local_time, WalkEntry};
 pub use disk::LoadStatus;
 use oriel_search::PreparedName;
 pub use service::{
-    IndexConfig, IndexEvent, IndexService, IndexState, IndexUpdates, ProtectRead, StopReading,
+    DriveRelease, IndexConfig, IndexEvent, IndexService, IndexState, IndexUpdates, ProtectRead,
+    StopReading,
 };
 use std::{
     collections::HashMap,
@@ -556,7 +557,27 @@ impl IndexSnapshot {
         }
     }
 
+    fn select_roots(&self, keep: impl Fn(&Path) -> bool) -> Self {
+        let mut alive = self.alive();
+        for root in &self.roots {
+            if !keep(&root.path) {
+                alive[root.entry as usize] = false;
+            }
+        }
+        // Parents precede their children, so one pass removes every excluded subtree.
+        for (i, &parent) in self.parent.iter().enumerate() {
+            if parent != ROOT && !alive[parent as usize] {
+                alive[i] = false;
+            }
+        }
+        self.compacted(alive)
+    }
+
     fn compact(&mut self, alive: Vec<bool>) {
+        *self = self.compacted(alive);
+    }
+
+    fn compacted(&self, alive: Vec<bool>) -> Self {
         let live_total = alive.iter().filter(|&&live| live).count();
         let mut remap = vec![ROOT; alive.len()];
         let mut next = Self {
@@ -590,6 +611,7 @@ impl IndexSnapshot {
             }
         }
         drop(intern);
+        next.roots.retain(|r| remap[r.entry as usize] != ROOT);
         for root in &mut next.roots {
             root.entry = remap[root.entry as usize];
         }
@@ -605,7 +627,7 @@ impl IndexSnapshot {
             .collect();
         next.reindex();
         next.shrink_to_fit();
-        *self = next;
+        next
     }
 
     /// In-memory monotonic version assigned by `IndexService` whenever indexed content changes.

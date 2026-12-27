@@ -169,8 +169,15 @@ const DEFAULT_RESCAN: RescanTiming = RescanTiming {
     cooldown: RESCAN_COOLDOWN,
 };
 
+pub struct DriveRelease {
+    pub root: PathBuf,
+    pub file: PathBuf,
+    pub done: Box<dyn FnOnce() + Send>,
+}
+
 #[derive(Default)]
 struct PendingState {
+    releases: Vec<DriveRelease>,
     stop: bool,
     /// A detached watcher can still report a failure after its replacement starts.
     watch_number: u64,
@@ -211,6 +218,7 @@ struct OwnChanges {
 
 #[derive(Default)]
 struct Work {
+    release: Option<DriveRelease>,
     stop: bool,
     rebuild: bool,
     refresh: bool,
@@ -401,6 +409,7 @@ impl Pending {
             state.unsaved.extend(state.dirty.iter().cloned());
         }
         let work = Work {
+            release: None,
             stop: state.stop,
             rebuild: std::mem::take(&mut state.rebuild),
             refresh: std::mem::take(&mut state.refresh),
@@ -416,6 +425,14 @@ impl Pending {
     fn wait(&self, batch: Duration, checkpoint: Option<Instant>, evict: Option<Instant>) -> Work {
         let mut state = self.state.lock().unwrap();
         loop {
+            // A release takes a round of its own. Leave searches and changes queued so
+            // the next round processes them against the remaining roots.
+            if let Some(release) = state.releases.pop() {
+                return Work {
+                    release: Some(release),
+                    ..Default::default()
+                };
+            }
             if state.stop
                 || state.mark_overflow
                 || state.watch_ended
@@ -787,6 +804,17 @@ impl IndexService {
         }
     }
 
+    /// Keep the letter reserved until the worker has published the remaining roots.
+    pub fn release_drive(&self, request: DriveRelease) -> bool {
+        let mut pending = self.shared.pending.state.lock().unwrap();
+        if pending.stop || self.shared.updates != IndexUpdates::Watched {
+            return false;
+        }
+        pending.releases.push(request);
+        self.shared.pending.wake.notify_one();
+        true
+    }
+
     pub fn save(&self) {
         self.shared.pending.state.lock().unwrap().save_now = true;
         self.shared.pending.wake.notify_one();
@@ -818,6 +846,7 @@ mod tests {
     use std::fs;
 
     mod cloud;
+    mod release;
 
     #[test]
     fn on_request_never_leaves_an_overflow_marker_at_worker_exit() {
