@@ -630,6 +630,7 @@ Text_ItemsPermanentlyDeleted	{0} Elemente endgültig gelöscht
 Text_ItemsPermanentlyDeleted_Few	{0} Elemente endgültig gelöscht
 Text_BrowsingSettings	Navigationseinstellungen
 Text_SidebarSettings	Seitenleisteneinstellungen
+Text_SearchSettings	Sucheinstellungen
 Text_ToolsSettings	Werkzeugeinstellungen
 Text_ShortcutSettings	Tastenkombinationen einstellen
 Text_AdvancedSettings	Erweiterte Einstellungen
@@ -1107,8 +1108,9 @@ Settings_SearchWindowTaken	Wird von einer anderen App verwendet
 Settings_SearchWindowNeedsModifier	{0} — Ctrl oder Alt hinzufügen oder eine Funktionstaste verwenden
 Settings_WebSearch	Websuche
 Settings_WebSearchExample	Zum Beispiel: g wetter
-Settings_WebSearchAdd	Hinzufügen
-Settings_WebSearchFormat	Schreiben Sie „Stichwort Adresse“. Die Adresse beginnt mit https:// und enthält {0} an der Stelle des Suchtexts.
+Settings_WebSearchKeyword	Stichwort
+Settings_WebSearchUrl	URL
+Settings_WebSearchFormat	Keine Leerzeichen. Die URL muss mit http:// oder https:// beginnen und {0} enthalten.
 SearchWindow_ShortcutTaken	„{0}“ wird von einer anderen App verwendet und öffnet das Suchfenster daher nicht.
 SearchWindow_Actions	Aktionen
 SearchWindow_ControlPanel	Systemsteuerung

@@ -23,7 +23,7 @@ fn imp014_recommended_rows_bind_in_both_directions_in_list_order() {
     let model = model();
     let mut settings = Settings::default();
     let mut rows = decorated(&model, &DEV);
-    let mut original = [Page::General, Page::Browsing, Page::Tools]
+    let mut original = [Page::General, Page::Browsing, Page::Search, Page::Tools]
         .into_iter()
         .flat_map(|p| pages::build(p, &settings))
         .collect::<Vec<_>>();

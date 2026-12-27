@@ -630,6 +630,7 @@ Text_ItemsPermanentlyDeleted	已永久刪除 {0} 個項目
 Text_ItemsPermanentlyDeleted_Few	已永久刪除 {0} 個項目
 Text_BrowsingSettings	瀏覽設定
 Text_SidebarSettings	側邊欄設定
+Text_SearchSettings	搜尋設定
 Text_ToolsSettings	工具設定
 Text_ShortcutSettings	快速鍵設定
 Text_AdvancedSettings	進階設定
@@ -1078,8 +1079,9 @@ Settings_SearchWindowTaken	已被其他程式佔用
 Settings_SearchWindowNeedsModifier	{0} — 請加上 Ctrl 或 Alt，或使用功能鍵
 Settings_WebSearch	網頁搜尋
 Settings_WebSearchExample	例如：g 天氣
-Settings_WebSearchAdd	新增
-Settings_WebSearchFormat	請寫成「關鍵字 網址」。網址以 https:// 開頭，要搜尋的文字寫成 {0}。
+Settings_WebSearchKeyword	關鍵字
+Settings_WebSearchUrl	網址
+Settings_WebSearchFormat	兩格都不能有空格。網址須以 http:// 或 https:// 開頭，並包含 {0}。
 SearchWindow_ShortcutTaken	「{0}」已被其他程式佔用，按下後不會開啟搜尋視窗。
 SearchWindow_Actions	動作
 SearchWindow_ControlPanel	控制台

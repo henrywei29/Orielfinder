@@ -10,7 +10,6 @@ use super::{
     thread::{rows_in, shown, SearchWindow},
 };
 use crate::{
-    controls::Page,
     pane::{
         context_menu::{search_result_menu, Cmd, FoundFileInfo, SearchResultInfo},
         menus::{Origin, Popup},
@@ -87,7 +86,7 @@ impl SearchWindow {
         match action {
             FooterAction::OpenSettings => {
                 native::let_others_come_to_front();
-                hub::open_settings(self.hwnd, Some(Page::Tools));
+                hub::open_settings(self.hwnd, Some(super::notice::SETTINGS_PAGE));
                 self.close(Closing::ResultOpened);
             }
             FooterAction::OpenMenu => self.press_action(Action::Menu),

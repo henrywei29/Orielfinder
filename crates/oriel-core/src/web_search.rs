@@ -54,6 +54,12 @@ pub struct WebSearch {
     address: String,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct InvalidFields {
+    pub keyword: bool,
+    pub address: bool,
+}
+
 /// What the browser is to open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WebTarget {
@@ -68,18 +74,31 @@ pub enum WebTarget {
 }
 
 impl WebSearch {
-    /// Reads "g https://www.google.com/search?q={query}", as the user writes it in Settings.
+    /// Reads one entry of SearchWindowWebJson.
     pub fn from_line(line: &str) -> Option<Self> {
         let (keyword, address) = line.trim().split_once(char::is_whitespace)?;
-        let address = address.trim_start();
-        let host = host_of(address)?;
-        let is_usable = !host.contains('{')
-            && address.contains(WORDS)
-            && !address.contains(char::is_whitespace);
-        is_usable.then(|| Self {
+        Self::from_fields(keyword, address.trim_start()).ok()
+    }
+
+    /// Unlike a stored line, the two fields have unambiguous boundaries.
+    pub fn from_fields(keyword: &str, address: &str) -> Result<Self, InvalidFields> {
+        let errors = InvalidFields {
+            keyword: keyword.is_empty() || keyword.contains(char::is_whitespace),
+            address: host_of(address).is_none_or(|host| host.contains('{'))
+                || !address.contains(WORDS)
+                || address.contains(char::is_whitespace),
+        };
+        if errors.keyword || errors.address {
+            return Err(errors);
+        }
+        Ok(Self {
             keyword: keyword.to_owned(),
             address: address.to_owned(),
         })
+    }
+
+    pub fn fields(&self) -> [&str; 2] {
+        [&self.keyword, &self.address]
     }
 
     pub fn line(&self) -> String {
@@ -325,6 +344,53 @@ mod tests {
             own.address_for("a"),
             "https://example.com/%22a%22%7Bother%7D"
         );
+    }
+
+    #[test]
+    fn fields_round_trip_through_the_existing_line_format() {
+        let address = "http://example.org/?q={query}";
+        let search = WebSearch::from_fields("G", address).unwrap();
+        assert_eq!(search.keyword(), "G");
+        assert_eq!(search.fields(), ["G", address]);
+        assert_eq!(search.line(), "G http://example.org/?q={query}");
+        assert_eq!(WebSearch::from_line(&search.line()), Some(search));
+    }
+
+    #[test]
+    fn spaces_in_either_field_are_not_separators() {
+        let url = "https://example.org/{query}";
+        for keyword in ["two words", "g ", " g", "a\u{3000}b"] {
+            assert!(WebSearch::from_fields(keyword, url).is_err());
+        }
+        for address in [format!("{url} "), format!(" {url}")] {
+            assert!(WebSearch::from_fields("g", &address).is_err());
+        }
+    }
+
+    #[test]
+    fn keyword_spaces_mark_only_the_keyword() {
+        let error = WebSearch::from_fields("two words", "https://example.org/{query}").unwrap_err();
+        assert!(error.keyword && !error.address);
+    }
+
+    fn bad_address(address: &str) {
+        let error = WebSearch::from_fields("g", address).unwrap_err();
+        assert!(!error.keyword && error.address);
+    }
+
+    #[test]
+    fn requires_a_web_scheme() {
+        bad_address("ftp://example.org/{query}");
+    }
+
+    #[test]
+    fn requires_the_query_placeholder() {
+        bad_address("https://example.org/");
+    }
+
+    #[test]
+    fn rejects_spaces_in_the_address() {
+        bad_address("https://example.org/a b{query}");
     }
 
     #[test]

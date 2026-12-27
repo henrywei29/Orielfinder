@@ -664,6 +664,12 @@ pub static REGISTRY: &[CommandEntry] = &[
         &[]
     ),
     entry!(
+        "span.settings.open.search",
+        SettingsSection,
+        Command::OpenSettings(Some(crate::controls::Page::Search)),
+        &[]
+    ),
+    entry!(
         "span.settings.open.tools",
         SettingsSection,
         Command::OpenSettings(Some(crate::controls::Page::Tools)),

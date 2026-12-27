@@ -630,6 +630,7 @@ Text_ItemsPermanentlyDeleted	{0} 項目を完全に削除しました
 Text_ItemsPermanentlyDeleted_Few	{0} 項目を完全に削除しました
 Text_BrowsingSettings	閲覧設定
 Text_SidebarSettings	サイドバー設定
+Text_SearchSettings	検索設定
 Text_ToolsSettings	ツール設定
 Text_ShortcutSettings	ショートカット設定
 Text_AdvancedSettings	詳細設定
@@ -1079,8 +1080,9 @@ Settings_SearchWindowTaken	ほかのアプリで使用中
 Settings_SearchWindowNeedsModifier	{0} — Ctrl か Alt を加えるか、ファンクション キーを使用してください
 Settings_WebSearch	Web 検索
 Settings_WebSearchExample	例: g 天気
-Settings_WebSearchAdd	追加
-Settings_WebSearchFormat	「キーワード アドレス」の形で入力してください。アドレスは https:// で始め、検索する文字の場所に {0} を入れます。
+Settings_WebSearchKeyword	キーワード
+Settings_WebSearchUrl	URL
+Settings_WebSearchFormat	空白は使えません。URL は http:// または https:// で始め、{0} を含めてください。
 SearchWindow_ShortcutTaken	「{0}」はほかのアプリで使用されているため、検索ウィンドウは開きません。
 SearchWindow_Actions	アクション
 SearchWindow_ControlPanel	コントロール パネル

@@ -315,28 +315,32 @@ fn single_line_labels_and_inset_edit_share_the_card_centre_line() {
 }
 
 #[test]
-fn a_wide_text_box_leaves_only_a_small_part_of_the_row_to_the_name() {
-    let engine = oriel_render::TextEngine::new().unwrap();
-    let mut control = Control::new(
-        "path",
-        "A name that is much too long for this small part of the row",
-        Kind::TextBox(TextBox::new("")),
-    );
-    for is_wide in [false, true] {
-        let Kind::TextBox(text) = &mut control.kind else {
-            unreachable!()
-        };
-        text.is_wide = is_wide;
-        let usual = edit_box_rect([0., 0., 700., 66.]);
-        let box_r = control_box_rect(&control, [0., 0., 700., 66.]);
-        assert_eq!(box_r[0] < usual[0], is_wide);
-        assert_eq!(box_r[1..], usual[1..]);
-        let text = ControlText::new(&engine, &control, 700., 4.).unwrap();
-        assert!(16. + text.name.max_width() < box_r[0]);
+fn invalid_edit_borders_stand_out_even_when_focused_or_in_high_contrast() {
+    use crate::theme::{contrast_ratio, Palette, SysColors};
+    let light = Palette::light(None);
+    // Colors that the user has chosen can be anything.
+    let same_as_a_usual_border = Palette {
+        danger_caption_close: light.textbox_focus_border,
+        danger_toast: light.textbox_focus_border,
+        ..light
+    };
+    for p in [
+        light,
+        same_as_a_usual_border,
+        Palette::dark(None),
+        Palette::high_contrast(SysColors::DARK_HIGH_CONTRAST),
+        Palette::high_contrast(SysColors::AQUATIC_HIGH_CONTRAST),
+        Palette::high_contrast(SysColors::DESERT_HIGH_CONTRAST),
+        Palette::high_contrast(SysColors::DUSK_HIGH_CONTRAST),
+        Palette::high_contrast(SysColors::NIGHT_SKY_HIGH_CONTRAST),
+    ] {
+        for focused in [false, true] {
+            let normal = paint::edit_border(&p, focused, false);
+            let invalid = paint::edit_border(&p, focused, true);
+            assert_ne!(normal.rgb, invalid.rgb);
+            assert!(contrast_ratio(invalid, p.bg_layer2) >= 3.);
+        }
     }
-    // In a narrow card it is not smaller than any other.
-    let narrow = [0., 0., 400., 66.];
-    assert_eq!(control_box_rect(&control, narrow), edit_box_rect(narrow));
 }
 
 #[test]
@@ -374,6 +378,7 @@ fn recommended_navigation_order_and_ids_round_trip() {
         "appearance",
         "browsing",
         "sidebar",
+        "search",
         "tools",
         "shortcuts",
         "advanced",
@@ -389,6 +394,13 @@ fn recommended_navigation_order_and_ids_round_trip() {
         .collect();
     assert_eq!(pages, Page::ALL);
     assert_eq!(Page::ALL.map(Page::id).as_slice(), ids);
+    let search = Page::parse("search").unwrap();
+    assert_eq!(search.title(), TextKey::Shortcut_Search);
+    assert_eq!(search.glyph(), 0xe721);
+    assert!(NAV_ROWS.windows(3).any(|rows| matches!(
+        rows,
+        [NavRow::Header(TextKey::Settings_NavGroupAdvanced), NavRow::Page(p), NavRow::Page(Page::Tools)] if *p == search
+    )));
     let mut nav = Navigation::default();
     assert_eq!(nav.move_by(-1), Page::General);
     for (i, id) in ids.into_iter().enumerate() {

@@ -1005,7 +1005,8 @@ fn tools_shelf_context_menu_and_index_are_wired_with_environment_roots_winning()
     r.hook("1", "menu:key");
     r.feature("1");
     assert_eq!(count(&r.events(), "context_menu_app"), before);
-    r.set("tools.indexEnabled", true.into(), "PersistentIndexEnabled");
+    r.open("search");
+    r.set("search.indexEnabled", true.into(), "PersistentIndexEnabled");
     r.wait(|e| {
         e.iter()
             .any(|e| e["event"] == "index_restarted" && e["enabled"] == "true")
@@ -1015,18 +1016,18 @@ fn tools_shelf_context_menu_and_index_are_wired_with_environment_roots_winning()
             .any(|e| e["event"] == "index_status_line" && e["state"] == "ready")
     });
     let scans = count(&r.events(), "index_scan");
-    r.hook("1", "settings:click:tools.indexRebuild");
+    r.hook("1", "settings:click:search.indexRebuild");
     r.wait(|e| count(e, "index_scan") > scans);
     let state = r.state();
     let details: Value = json::from_str(state["control_details"].as_str().unwrap()).unwrap();
     for id in [
-        "tools.index",
-        "tools.indexEnabled",
-        "tools.indexStatus",
-        "tools.indexRoots",
-        "tools.indexRoots.add",
-        "tools.indexExcluded.add",
-        "tools.indexRebuild",
+        "search.index",
+        "search.indexEnabled",
+        "search.indexStatus",
+        "search.indexRoots",
+        "search.indexRoots.add",
+        "search.indexExcluded.add",
+        "search.indexRebuild",
     ] {
         let detail = details
             .as_array()
@@ -1034,13 +1035,13 @@ fn tools_shelf_context_menu_and_index_are_wired_with_environment_roots_winning()
             .iter()
             .find(|d| d["id"] == id)
             .unwrap();
-        assert_eq!(detail["group"], "tools.indexEnabled", "{id}");
+        assert_eq!(detail["group"], "search.indexEnabled", "{id}");
     }
     assert_eq!(state["index_env_override"], "true");
     assert!(state["controls"]
         .as_str()
         .unwrap()
-        .contains("tools.indexRoots.effective.0"));
+        .contains("search.indexRoots.effective.0"));
     let root = r
         .root
         .join("folder")
@@ -1050,16 +1051,20 @@ fn tools_shelf_context_menu_and_index_are_wired_with_environment_roots_winning()
     let changed = count(&r.events(), "settings_changed");
     r.hook(
         "1",
-        &format!("settings:pick-folder:tools.indexRoots.add={root}"),
+        &format!("settings:pick-folder:search.indexRoots.add={root}"),
     );
     r.wait(|e| count(e, "settings_changed") > changed);
     assert!(r.state()["controls"]
         .as_str()
         .unwrap()
-        .contains("tools.indexRoots.remove.0"));
-    r.hook("1", "settings:click:tools.indexRoots.remove.0");
+        .contains("search.indexRoots.remove.0"));
+    r.hook("1", "settings:click:search.indexRoots.remove.0");
     r.wait(|e| count(e, "settings_changed") > changed + 1);
-    r.set("tools.indexEnabled", false.into(), "PersistentIndexEnabled");
+    r.set(
+        "search.indexEnabled",
+        false.into(),
+        "PersistentIndexEnabled",
+    );
     assert_eq!(
         r.event("1", "index:state", "index_state")["status"],
         "disabled"

@@ -65,8 +65,8 @@ fn picker_failure(id: &str, controls: &mut Vec<Control>) {
         controls.insert(
             i + 1,
             Control::new(
-                if id.starts_with("tools.") {
-                    "tools.indexPickerError"
+                if id.starts_with("search.") {
+                    "search.indexPickerError"
                 } else {
                     "general.pickerError"
                 },
@@ -136,8 +136,8 @@ impl State {
             page.text.clear();
             config_backup::decorate(&mut page.controls);
         }
-        if let Some(page) = self.pages[Page::Tools as usize].as_mut() {
-            page.controls.retain(|c| c.id != "tools.indexPickerError");
+        if let Some(page) = self.pages[Page::Search as usize].as_mut() {
+            page.controls.retain(|c| c.id != "search.indexPickerError");
             if let Some(id) = &self.picker_error {
                 picker_failure(id, &mut page.controls);
             }
@@ -146,7 +146,7 @@ impl State {
             if let Some(c) = page
                 .controls
                 .iter_mut()
-                .find(|c| c.id == "tools.indexStatus")
+                .find(|c| c.id == "search.indexStatus")
             {
                 let key = match status.state {
                     "building" => TextKey::Settings_IndexBuilding,
@@ -161,7 +161,7 @@ impl State {
             if let Some(header) = page
                 .controls
                 .iter_mut()
-                .find(|c| c.id == "tools.indexEnabled")
+                .find(|c| c.id == "search.indexEnabled")
             {
                 if let Some(description) = description {
                     header.description = description;
@@ -249,8 +249,8 @@ impl State {
         let id = c.id.clone();
         let value = c.value();
         for (prefix, key) in [
-            ("tools.indexRoots.remove.", "IndexRootsJson"),
-            ("tools.indexExcluded.remove.", "IndexExcludedPathsJson"),
+            ("search.indexRoots.remove.", "IndexRootsJson"),
+            ("search.indexExcluded.remove.", "IndexExcludedPathsJson"),
         ] {
             if id.starts_with(prefix) {
                 if let Some(shown) = c.row_label.as_deref() {
@@ -278,7 +278,7 @@ impl State {
         if page == Page::Sidebar && self.sidebar_action(&id) {
             return true;
         }
-        if page == Page::Tools && (self.search_window_action(&id) || self.web_search_action(&id)) {
+        if page == Page::Search && (self.search_window_action(&id) || self.web_search_action(&id)) {
             return true;
         }
         if page == Page::Appearance {
@@ -308,13 +308,13 @@ impl State {
             id.as_str(),
             "general.tab1Pick"
                 | "general.tab2Pick"
-                | "tools.indexRoots.add"
-                | "tools.indexExcluded.add"
+                | "search.indexRoots.add"
+                | "search.indexExcluded.add"
         ) {
             hub::settings_message(Message::PickFolder { no: self.no, id });
             return true;
         }
-        if id == "tools.indexRebuild" {
+        if id == "search.indexRebuild" {
             index::rebuild();
             return true;
         }
@@ -375,11 +375,11 @@ impl State {
                     self.changed_page(Page::General, i, Instant::now());
                 }
             }
-            "tools.indexRoots.add" | "tools.indexExcluded.add" => {
+            "search.indexRoots.add" | "search.indexExcluded.add" => {
                 if path.trim().is_empty() || !schema::valid_startup_path(&path) {
                     return;
                 }
-                let key = if id == "tools.indexRoots.add" {
+                let key = if id == "search.indexRoots.add" {
                     "IndexRootsJson"
                 } else {
                     "IndexExcludedPathsJson"
@@ -437,10 +437,10 @@ mod tests {
         ] {
             let mut settings = Settings::default();
             settings.set_json(key, oriel_core::json::json!([r"D:\wanted"]));
-            let controls = pages::build(Page::Tools, &settings);
+            let controls = pages::build(Page::Search, &settings);
             let row = controls
                 .iter()
-                .find(|c| c.id == format!("tools.{group}.remove.0"))
+                .find(|c| c.id == format!("search.{group}.remove.0"))
                 .unwrap();
             let path = row.row_label.as_deref().unwrap();
             settings.set_json(key, oriel_core::json::json!([r"D:\other", r"D:\wanted"]));
@@ -460,16 +460,16 @@ mod tests {
     }
 
     #[test]
-    fn s2_tools_picker_failure_is_visible() {
-        let mut controls = pages::build(Page::Tools, &Settings::default());
-        picker_failure("tools.indexRoots.add", &mut controls);
-        let cards = pages::cards(Page::Tools, &controls);
+    fn s2_search_picker_failure_is_visible() {
+        let mut controls = pages::build(Page::Search, &Settings::default());
+        picker_failure("search.indexRoots.add", &mut controls);
+        let cards = pages::cards(Page::Search, &controls);
         let layout = crate::controls::PageLayout::new(&controls, &cards, &[], 700., 3., 2.);
         assert!(controls
             .iter()
             .enumerate()
             .any(|(i, c)| layout.slots[i].visible
-                && c.id == "tools.indexPickerError"
+                && c.id == "search.indexPickerError"
                 && matches!(
                     c.kind,
                     Kind::Info {

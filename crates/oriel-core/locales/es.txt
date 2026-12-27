@@ -630,6 +630,7 @@ Text_ItemsPermanentlyDeleted	{0} elementos eliminados permanentemente
 Text_ItemsPermanentlyDeleted_Few	{0} elementos eliminados permanentemente
 Text_BrowsingSettings	Configuración de navegación
 Text_SidebarSettings	Configuración de la barra lateral
+Text_SearchSettings	Configuración de búsqueda
 Text_ToolsSettings	Configuración de herramientas
 Text_ShortcutSettings	Configuración de métodos abreviados
 Text_AdvancedSettings	Configuración avanzada
@@ -1105,8 +1106,9 @@ Settings_SearchWindowTaken	En uso por otra aplicación
 Settings_SearchWindowNeedsModifier	{0} — Añada Ctrl o Alt, o use una tecla de función
 Settings_WebSearch	Búsqueda web
 Settings_WebSearchExample	Por ejemplo: g tiempo
-Settings_WebSearchAdd	Añadir
-Settings_WebSearchFormat	Escriba «palabra clave dirección». La dirección empieza por https:// y lleva {0} en el lugar del texto buscado.
+Settings_WebSearchKeyword	Palabra clave
+Settings_WebSearchUrl	URL
+Settings_WebSearchFormat	Sin espacios. La URL debe empezar por http:// o https:// e incluir {0}.
 SearchWindow_ShortcutTaken	«{0}» está en uso por otra aplicación, por lo que no abre la ventana de búsqueda.
 SearchWindow_Actions	Acciones
 SearchWindow_ControlPanel	Panel de control

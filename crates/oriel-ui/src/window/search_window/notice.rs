@@ -51,8 +51,11 @@ pub(in crate::window) fn show_toast(text: String) {
     });
 }
 
+/// The page with everything about this window.
+pub(in crate::window) const SETTINGS_PAGE: Page = Page::Search;
+
 /// After a click on the notice.
 pub(in crate::window) fn open_setting(opener: HWND) {
-    hub::open_settings(opener, Some(Page::Tools));
+    hub::open_settings(opener, Some(SETTINGS_PAGE));
     hub::settings_message(Message::ShowSearchShortcut);
 }

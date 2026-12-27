@@ -5,6 +5,8 @@ pub struct CardRow {
     pub controls: Vec<usize>,
     pub label: bool,
     pub description: bool,
+    /// Two text boxes side by side.
+    pair: bool,
 }
 impl CardRow {
     pub fn new(controls: Vec<usize>) -> Self {
@@ -12,6 +14,7 @@ impl CardRow {
             controls,
             label: true,
             description: true,
+            pair: false,
         }
     }
     pub fn buttons(controls: Vec<usize>) -> Self {
@@ -19,6 +22,13 @@ impl CardRow {
             controls,
             label: false,
             description: false,
+            pair: false,
+        }
+    }
+    pub fn pair(left: usize, right: usize) -> Self {
+        Self {
+            pair: true,
+            ..Self::buttons(vec![left, right])
         }
     }
     pub fn description(mut self) -> Self {
@@ -176,6 +186,11 @@ impl PageLayout {
                     let height =
                         height.max(content_height(row.controls[0], row.label, row.description));
                     let bottom = top + height;
+                    if row.pair {
+                        layout.place_pair(row, i, width, [top, bottom]);
+                        top = bottom;
+                        continue;
+                    }
                     let mut right = width;
                     let all_buttons = row.controls.iter().all(|&i| {
                         controls
@@ -253,6 +268,29 @@ impl PageLayout {
         layout.height = top + 20.;
         layout
     }
+    /// The left box has three tenths of the width.
+    fn place_pair(&mut self, row: &CardRow, group: usize, width: f32, [top, bottom]: [f32; 2]) {
+        // A window can be so narrow that the usual distances leave no room for the boxes.
+        let inset = (width * 0.1).min(16.);
+        let gap = (width * 0.05).min(8.);
+        let split = inset + (width - 2. * inset - gap) * 0.3;
+        let bounds = [(inset, split), (split + gap, width - inset)];
+        for (&index, (left, right)) in row.controls.iter().zip(bounds) {
+            let rect = [left, top, right, bottom];
+            self.slots[index] = ControlSlot {
+                rect,
+                hit: rect,
+                group,
+                visible: true,
+                style: RowStyle {
+                    card: false,
+                    label: false,
+                    description: false,
+                },
+            };
+        }
+    }
+
     /// Keep a full-width introduction followed by two columns of flat cards.
     /// The control vector stays in keyboard order. The caller reshapes text at slot width.
     pub(crate) fn split_columns(&mut self, width: f32) {

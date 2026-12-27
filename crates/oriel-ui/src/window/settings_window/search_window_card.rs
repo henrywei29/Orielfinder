@@ -14,11 +14,11 @@ use crate::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_ESCAPE};
 
-const SWITCH: &str = "tools.searchWindowEnabled";
-const SHORTCUT: &str = "tools.searchWindowShortcut";
-const RESET: &str = "tools.searchWindowShortcutReset";
-const WARNING: &str = "tools.searchWindowShortcutWarning";
-const FULL_SCREEN: &str = "tools.searchWindowIgnoreFullscreen";
+const SWITCH: &str = "search.windowEnabled";
+const SHORTCUT: &str = "search.windowShortcut";
+const RESET: &str = "search.windowShortcutReset";
+const WARNING: &str = "search.windowShortcutWarning";
+const FULL_SCREEN: &str = "search.windowIgnoreFullscreen";
 
 /// Always the same controls. `update` hides those with nothing to say, so that the
 /// keyboard focus, which is an index, stays on the same control.
@@ -278,7 +278,7 @@ impl State {
 
     /// The user has clicked on the notice that the shortcut does not work.
     pub(super) fn show_search_shortcut(&mut self) {
-        if self.navigation.page != Page::Tools {
+        if self.navigation.page != Page::Search {
             return;
         }
         let last_row = self
@@ -333,6 +333,13 @@ mod tests {
             at,
             longest_double_press: LIMIT,
         }
+    }
+
+    #[test]
+    fn the_notice_about_a_taken_shortcut_leads_to_the_page_with_the_shortcut() {
+        let page = crate::window::search_window::notice::SETTINGS_PAGE;
+        let controls = pages::build(page, &Settings::default());
+        assert!(controls.iter().any(|control| control.id == SHORTCUT));
     }
 
     #[test]

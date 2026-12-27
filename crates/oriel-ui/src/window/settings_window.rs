@@ -39,6 +39,7 @@ mod gallery;
 mod native_edit;
 mod opensource_page;
 mod pages;
+mod pair_list;
 mod recommended;
 mod search_window_card;
 mod shortcuts_model;
@@ -810,7 +811,7 @@ impl State {
             self.visit_opensource();
         }
         self.opensource.native_sync = true;
-        if first && page == Page::Tools {
+        if first && page == Page::Search {
             self.decorate_pages();
         }
         self.focus = Focus::Nav;
@@ -833,8 +834,8 @@ impl State {
         self.pressed = None;
         self.request_tooltip(None);
         self.pending_page = Some((page, started, first));
-        // General/Recommended/Tools initialization and Appearance tag sync already lay out.
-        if !(first && matches!(page, Page::General | Page::Recommended | Page::Tools))
+        // General/Recommended/Search initialization and Appearance tag sync already lay out.
+        if !(first && matches!(page, Page::General | Page::Recommended | Page::Search))
             && page != Page::Appearance
         {
             self.layout_scroll();
@@ -847,8 +848,8 @@ impl State {
     }
     #[cfg_attr(not(feature = "release"), track_caller)]
     fn refresh(&mut self) -> Result<()> {
-        // A rebuilt Tools row may have the same ordinal but a different path.
-        if self.navigation.page == Page::Tools {
+        // A rebuilt Search row may have the same ordinal but a different path.
+        if self.navigation.page == Page::Search {
             self.pressed = None;
         }
         self.refresh_pending = false;
@@ -920,12 +921,14 @@ impl State {
                     }
                     page.controls = controls;
                 }
-                if let Some(p @ (Page::General | Page::Browsing | Page::Tools)) =
+                if let Some(p @ (Page::General | Page::Browsing | Page::Search | Page::Tools)) =
                     Page::from_index(i)
                 {
                     let old =
                         std::mem::replace(&mut page.controls, pages::build(p, &self.settings));
-                    web_search_rows::keep_boxes(&mut page.controls, old, &self.web_searches);
+                    if p == Page::Search {
+                        web_search_rows::keep_boxes(&mut page.controls, old, &self.web_searches);
+                    }
                 }
                 if i == Page::Recommended as usize {
                     page.controls = recommended::build();

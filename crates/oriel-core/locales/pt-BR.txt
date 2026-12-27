@@ -630,6 +630,7 @@ Text_ItemsPermanentlyDeleted	{0} itens excluídos permanentemente
 Text_ItemsPermanentlyDeleted_Few	{0} itens excluídos permanentemente
 Text_BrowsingSettings	Configurações de navegação
 Text_SidebarSettings	Configurações da barra lateral
+Text_SearchSettings	Configurações de pesquisa
 Text_ToolsSettings	Configurações de ferramentas
 Text_ShortcutSettings	Configurações de atalhos
 Text_AdvancedSettings	Configurações avançadas
@@ -1105,8 +1106,9 @@ Settings_SearchWindowTaken	Em uso por outro aplicativo
 Settings_SearchWindowNeedsModifier	{0} — Adicione Ctrl ou Alt, ou use uma tecla de função
 Settings_WebSearch	Pesquisa na web
 Settings_WebSearchExample	Por exemplo: g clima
-Settings_WebSearchAdd	Adicionar
-Settings_WebSearchFormat	Escreva “palavra-chave endereço”. O endereço começa com https:// e tem {0} no lugar do texto pesquisado.
+Settings_WebSearchKeyword	Palavra-chave
+Settings_WebSearchUrl	URL
+Settings_WebSearchFormat	Sem espaços. A URL deve começar com http:// ou https:// e incluir {0}.
 SearchWindow_ShortcutTaken	“{0}” está em uso por outro aplicativo e, por isso, não abre a janela de pesquisa.
 SearchWindow_Actions	Ações
 SearchWindow_ControlPanel	Painel de Controle

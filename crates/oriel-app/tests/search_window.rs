@@ -272,7 +272,7 @@ impl Program {
     }
 
     fn open_settings(&mut self) {
-        self.run.hook("settings:open:tools");
+        self.run.hook("settings:open:search");
         self.run.wait(|e| count(e, "settings_page") > 0);
     }
 
@@ -468,7 +468,7 @@ fn it_closes_when_another_window_comes_to_the_front() {
     let program = start_with_folders();
     program.bring_main_window_to_front();
     program.open();
-    program.run.hook("settings:open:tools");
+    program.run.hook("settings:open:search");
     program.wait_until_closed();
 }
 
@@ -690,7 +690,7 @@ fn a_keyword_offers_a_website_until_that_is_switched_off() {
 
     program.open_settings();
     let changes = count(&program.run.events(), "settings_changed");
-    program.run.hook("settings:click:tools.searchWindowWeb");
+    program.run.hook("settings:click:search.windowWeb");
     program.run.wait(|e| count(e, "settings_changed") > changes);
     program.open();
     assert_eq!(program.rows_for(UNKNOWN_WORDS), 0);
@@ -702,14 +702,19 @@ fn the_user_can_add_a_website() {
     const NUMBER_OF_FIRST_BOX: i32 = 400;
     let mut program = Program::start();
     program.open_settings();
-    let line = format!("tools.searchWindowWebLine.{NEW}");
+    let line = format!("search.windowWeb.{NEW}.left");
     assert_eq!(program.control(&line)["visible"], false);
-    program.run.hook("settings:click:tools.searchWindowWebEdit");
+    program.run.hook("settings:click:search.windowWebEdit");
     program.wait_until_visible(&line, true);
 
     let changes = count(&program.run.events(), "settings_changed");
-    let address = "qzx https://example.com/?q={query}";
-    program.write_into_box(NUMBER_OF_FIRST_BOX + NEW, address);
+    let left = NUMBER_OF_FIRST_BOX + 8 * NEW;
+    program.write_into_box(left, "qzx");
+    let started = Instant::now();
+    while program.control(&line)["committed"] != "qzx" {
+        assert!(started.elapsed() < TIMEOUT, "keyword commit");
+    }
+    program.write_into_box(left + 1, "https://example.com/?q={query}");
     program.run.wait(|e| count(e, "settings_changed") > changes);
     program.open();
     assert_eq!(program.rows_for("qzx qzx"), 1);
@@ -864,7 +869,7 @@ fn nothing_happens_while_the_switch_is_off() {
     program.open_settings();
     for is_on in [true, false] {
         let changes = count(&program.run.events(), "settings_changed");
-        program.run.hook("settings:click:tools.searchWindowEnabled");
+        program.run.hook("settings:click:search.windowEnabled");
         program.run.wait(|e| count(e, "settings_changed") > changes);
         press_ctrl_twice();
         std::thread::sleep(NOTHING_HAPPENS);
@@ -898,14 +903,14 @@ fn the_user_is_told_that_another_program_has_the_combination() {
         .contains(COMBINATION));
 
     program.open_settings();
-    let warning = "tools.searchWindowShortcutWarning";
+    let warning = "search.windowShortcutWarning";
     assert_eq!(program.control(warning)["visible"], true);
 
     // SAFETY: the hot key from above.
     unsafe { UnregisterHotKey(None, ID) }.unwrap();
     program
         .run
-        .hook("settings:click:tools.searchWindowShortcutReset");
+        .hook("settings:click:search.windowShortcutReset");
     program.wait_until_visible(warning, false);
 }
 

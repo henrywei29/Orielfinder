@@ -187,17 +187,42 @@ impl Control {
         (label, description_y)
     }
 }
+/// The border of a text box.
+pub(super) fn edit_border(p: &Palette, focused: bool, invalid: bool) -> PaintColor {
+    if invalid {
+        return invalid_border(p);
+    }
+    if !focused {
+        p.border_control
+    } else if p.is_high_contrast {
+        p.focus_visual
+    } else {
+        p.textbox_focus_border
+    }
+}
+
+/// The user can choose the colors of high contrast, and there a danger color can be the same
+/// as one of the usual borders or hard to see. The color of the text always stands out.
+fn invalid_border(p: &Palette) -> PaintColor {
+    let usual = [p.border_control, p.textbox_focus_border, p.focus_visual];
+    let stands_out = |color: &PaintColor| {
+        usual.iter().all(|border| border.rgb != color.rgb)
+            && crate::theme::contrast_ratio(*color, p.bg_layer2) >= 3.
+    };
+    let danger = [p.danger_caption_close, p.danger_toast];
+    let color = danger.into_iter().find(stands_out);
+    color.unwrap_or(p.text_primary)
+}
+
 pub fn edit_box_rect(card: [f32; 4]) -> [f32; 4] {
     let cy = (card[1] + card[3]) * 0.5;
     [card[2] - 250., cy - 17., card[2] - 16., cy + 17.]
 }
-/// The name in front of a wide text box ends a little before this distance from the card.
-const WIDE_BOX_LEFT: f32 = 180.;
-
 pub fn edit_content_rect(outer: [f32; 4], line_height: f32) -> [f32; 4] {
     let height = line_height.min((outer[3] - outer[1] - 4.).max(1.));
     let y = (outer[1] + outer[3] - height) * 0.5;
-    [outer[0] + 8., y, outer[2] - 8., y + height]
+    let inset = ((outer[2] - outer[0]) * 0.2).min(8.);
+    [outer[0] + inset, y, outer[2] - inset, y + height]
 }
 pub fn control_box_rect(control: &Control, card: [f32; 4]) -> [f32; 4] {
     if control.glyph.is_some() {
@@ -217,14 +242,14 @@ pub fn control_box_rect(control: &Control, card: [f32; 4]) -> [f32; 4] {
         ];
     }
     let mut r = edit_box_rect(card);
+    if matches!(&control.kind, Kind::TextBox(text) if text.fill_slot) {
+        return [card[0], r[1], card[2], r[3]];
+    }
     if matches!(&control.kind, Kind::Combo(c) if c.row_height > Combo::ROW_HEIGHT) {
         let cy = card[1] + 38.;
         r[0] = (card[2] - 346.).max(card[0] + 16.);
         r[1] = cy - 26.;
         r[3] = cy + 26.;
-    }
-    if matches!(&control.kind, Kind::TextBox(text) if text.is_wide) {
-        r[0] = r[0].min(card[0] + WIDE_BOX_LEFT);
     }
     r
 }
@@ -336,8 +361,6 @@ impl ControlText {
             reserved = 32. + control.glyph_indent();
         } else if control.glyph.is_some() {
             reserved = width - box_rect[0] + 16. + control.glyph_indent() + 12.;
-        } else if matches!(&control.kind, Kind::TextBox(text) if text.is_wide) {
-            reserved = width - box_rect[0] + 16. + 12.;
         }
         let value_width = if let Kind::Combo(combo) = &control.kind {
             let r = combo_text_rect(combo, box_rect, true);
@@ -599,19 +622,12 @@ impl ControlText {
                     color(p.bg_layer2),
                 );
                 let edit_focused = matches!(c.kind, Kind::TextBox(_)) && v.focused;
-                let border = if edit_focused {
-                    if p.is_high_contrast {
-                        p.focus_visual
-                    } else {
-                        p.textbox_focus_border
-                    }
-                } else {
-                    p.border_control
-                };
+                let invalid = matches!(&c.kind, Kind::TextBox(text) if text.invalid);
+                let border = edit_border(p, edit_focused, invalid);
                 f.rounded_outline(
                     box_r,
                     crate::theme::metrics::CONTROL_RADIUS,
-                    if edit_focused {
+                    if edit_focused || invalid {
                         p.focus_stroke_width
                     } else {
                         1.

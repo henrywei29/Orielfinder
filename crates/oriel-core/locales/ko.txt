@@ -630,6 +630,7 @@ Text_ItemsPermanentlyDeleted	항목 {0}개를 영구 삭제했습니다
 Text_ItemsPermanentlyDeleted_Few	항목 {0}개를 영구 삭제했습니다
 Text_BrowsingSettings	탐색 설정
 Text_SidebarSettings	사이드바 설정
+Text_SearchSettings	검색 설정
 Text_ToolsSettings	도구 설정
 Text_ShortcutSettings	바로 가기 키 설정
 Text_AdvancedSettings	고급 설정
@@ -1077,8 +1078,9 @@ Settings_SearchWindowTaken	다른 앱에서 사용 중
 Settings_SearchWindowNeedsModifier	{0} — Ctrl 또는 Alt를 추가하거나 기능 키를 사용하세요
 Settings_WebSearch	웹 검색
 Settings_WebSearchExample	예: g 날씨
-Settings_WebSearchAdd	추가
-Settings_WebSearchFormat	“키워드 주소” 형식으로 입력하세요. 주소는 https://로 시작하고 검색어 자리에 {0}을 넣습니다.
+Settings_WebSearchKeyword	키워드
+Settings_WebSearchUrl	URL
+Settings_WebSearchFormat	공백을 빼세요. URL은 http:// 또는 https://로 시작하고 {0}을 포함해야 합니다.
 SearchWindow_ShortcutTaken	“{0}”은(는) 다른 앱에서 사용 중이어서 검색 창이 열리지 않습니다.
 SearchWindow_Actions	동작
 SearchWindow_ControlPanel	제어판

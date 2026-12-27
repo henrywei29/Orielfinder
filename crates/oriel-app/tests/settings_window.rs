@@ -556,8 +556,8 @@ fn keyboard_only_navigation_toggle_paging_and_lazy_pages() {
     run.hook("1", "key:Shift+Tab");
     run.hook("1", "key:Down");
     let state = run.state("1");
-    assert_eq!(state["page"], "tools");
-    assert_eq!(state["focused"], "nav.tools");
+    assert_eq!(state["page"], "search");
+    assert_eq!(state["focused"], "nav.search");
     assert!(!state["pages_built"].as_str().unwrap().contains("shortcuts"));
     run.hook("1", "key:Up");
     assert_eq!(run.state("1")["page"], "sidebar");

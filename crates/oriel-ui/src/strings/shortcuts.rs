@@ -117,6 +117,7 @@ impl Strings {
             "span.settings.open.appearance" => self.t(Key::Text_AppearanceSettings),
             "span.settings.open.browsing" => self.t(Key::Text_BrowsingSettings),
             "span.settings.open.sidebar" => self.t(Key::Text_SidebarSettings),
+            "span.settings.open.search" => self.t(Key::Text_SearchSettings),
             "span.settings.open.tools" => self.t(Key::Text_ToolsSettings),
             "span.settings.open.shortcuts" => self.t(Key::Text_ShortcutSettings),
             "span.settings.open.advanced" => self.t(Key::Text_AdvancedSettings),

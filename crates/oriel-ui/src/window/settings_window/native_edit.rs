@@ -8,12 +8,17 @@ pub(super) struct Editor {
     native_id: usize,
     rect: Rect,
     cue: String,
+    help: String,
     page: Page,
     text: String,
 }
 
-/// The searches on the web come last, because their list has no limit.
-const WEB_SEARCHES: usize = 400;
+pub(super) fn edit_help(control: &Control) -> &str {
+    match &control.kind {
+        Kind::TextBox(text) if text.invalid => control.tooltip_text(),
+        _ => "",
+    }
+}
 
 /// All other boxes: 300 and their position on the page.
 const OTHERS: std::ops::Range<usize> = 300..350;
@@ -21,8 +26,8 @@ const OTHERS: std::ops::Range<usize> = 300..350;
 /// M9.6 uses 309 in the gallery. M9.7: 310/311 startup paths. M9.8: 312..318
 /// for Red/Orange/Yellow/Green/Blue/Purple/Gray names (Unicode scalar limit on commit).
 pub(super) fn control_id(_page: Page, index: usize, id: &str) -> usize {
-    if let Some(number) = web_search_rows::line_number(id) {
-        return WEB_SEARCHES + number;
+    if let Some(native_id) = web_search_rows::WEB.native_id(id) {
+        return native_id;
     }
     match id {
         "general.tab1Path" => 310,
@@ -176,6 +181,7 @@ pub(super) fn sync() {
                         control_id(s.navigation.page, i, &c.id),
                         text.placeholder.clone(),
                         c.data().name,
+                        edit_help(c).to_owned(),
                     ))
                 })
                 .collect::<Vec<_>>();
@@ -212,8 +218,8 @@ pub(super) fn sync() {
             hide_if_visible(&mut changes, hwnd);
         }
     }
-    for (index, outer, text, enabled, visible, native_id, placeholder, name) in &specs {
-        if (OTHERS.end..WEB_SEARCHES).contains(native_id) {
+    for (index, outer, text, enabled, visible, native_id, placeholder, name, help) in &specs {
+        if (OTHERS.end..web_search_rows::WEB.first_id).contains(native_id) {
             continue;
         }
         if !editors
@@ -244,6 +250,7 @@ pub(super) fn sync() {
                     native_id: *native_id,
                     rect: initial,
                     cue: String::new(),
+                    help: String::new(),
                     page,
                     text: text.clone(),
                 });
@@ -267,6 +274,14 @@ pub(super) fn sync() {
             }
             if let Err(e) = editor.host.set_accessible_name(name) {
                 with(|s| error(&s.diag, &format!("settings EDIT annotation: {e}")));
+            }
+            if editor.help != *help {
+                match uia::annotation::help(hwnd, help) {
+                    Ok(()) => editor.help.clone_from(help),
+                    Err(e) => {
+                        with(|s| error(&s.diag, &format!("settings EDIT help: {e}")));
+                    }
+                }
             }
             // SAFETY: the style is read from our own live child on its UI thread.
             let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
@@ -512,6 +527,41 @@ fn commit(hwnd: HWND, page: Page, index: usize) {
     let text = read_text(hwnd);
     hub::settings_message(Message::EditCommit { page, index, text });
 }
+fn finishes_edit(message: u32, key: usize) -> bool {
+    message == WM_KILLFOCUS || (message == WM_KEYDOWN && matches!(key, 9 | 13))
+}
+
+// The child EDIT receives mouse moves inside the border instead of its parent.
+fn edit_tooltip(hwnd: HWND, page: Page, index: usize, leaving: bool) {
+    let track = with(|s| {
+        if s.navigation.page != page {
+            return false;
+        }
+        if leaving {
+            if s.tooltip_pending == Some(index) {
+                s.request_tooltip(None);
+            }
+            return false;
+        }
+        if s.tooltip_pending != Some(index) && s.control_tooltip(index).is_some() {
+            s.request_tooltip(Some(index));
+        }
+        s.tooltip_pending == Some(index)
+    });
+    if track == Some(true) {
+        let mut event = TRACKMOUSEEVENT {
+            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: hwnd,
+            ..Default::default()
+        };
+        // SAFETY: the notification is for this live EDIT on its owner thread.
+        unsafe {
+            let _ = TrackMouseEvent(&mut event);
+        }
+    }
+}
+
 unsafe extern "system" fn subclass(
     hwnd: HWND,
     msg: u32,
@@ -530,14 +580,17 @@ unsafe extern "system" fn subclass(
     }
     let index = data & 0xffff;
     let page = Page::from_index((data >> 16).saturating_sub(1)).unwrap_or(Page::General);
+    if finishes_edit(msg, wp.0) {
+        commit(hwnd, page, index);
+    }
     match msg {
+        WM_MOUSEMOVE | WM_MOUSELEAVE if page == Page::Search => {
+            edit_tooltip(hwnd, page, index, msg == WM_MOUSELEAVE);
+        }
         WM_SETFOCUS | WM_LBUTTONDOWN => {
             hub::settings_message(Message::EditFocus(page, index, msg == WM_LBUTTONDOWN));
         }
-        WM_KEYDOWN if wp.0 == 13 => {
-            commit(hwnd, page, index);
-            return LRESULT(0);
-        }
+        WM_KEYDOWN if wp.0 == 13 => return LRESULT(0),
         WM_KEYDOWN if wp.0 == 27 => {
             if let Some(text) = with(|s| {
                 s.pages[page as usize]
@@ -562,14 +615,12 @@ unsafe extern "system" fn subclass(
             return LRESULT(0);
         }
         WM_KEYDOWN if wp.0 == 9 => {
-            commit(hwnd, page, index);
             // SAFETY: query-only modifier state.
             let reverse = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
             hub::settings_message(Message::EditTab(page, reverse));
             return LRESULT(0);
         }
         WM_CHAR if matches!(wp.0, 9 | 13 | 27) => return LRESULT(0),
-        WM_KILLFOCUS => commit(hwnd, page, index),
         WM_NCDESTROY => {
             // SAFETY: remove exactly the subclass installed by EditHost.
             unsafe {
@@ -585,6 +636,53 @@ unsafe extern "system" fn subclass(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edits_finish_on_enter_tab_and_blur_only() {
+        for (message, key) in [(WM_KEYDOWN, 13), (WM_KEYDOWN, 9), (WM_KILLFOCUS, 0)] {
+            assert!(finishes_edit(message, key));
+        }
+        for (message, key) in [(WM_KEYDOWN, 27), (WM_CHAR, 13), (WM_KEYDOWN, 65)] {
+            assert!(!finishes_edit(message, key));
+        }
+    }
+
+    #[test]
+    fn pairs_have_two_ids_per_row_and_room_for_three_more_lists() {
+        for row in [0, 1, 13, 8192] {
+            for (offset, side) in ["left", "right"].iter().enumerate() {
+                let id = format!("search.windowWeb.{row}.{side}");
+                assert_eq!(control_id(Page::Search, 17, &id), 400 + 8 * row + offset);
+            }
+        }
+    }
+
+    #[test]
+    fn native_pairs_follow_the_painted_boxes_after_scroll_at_each_dpi() {
+        use crate::controls::{control_box_rect, Card, PageLayout};
+        let web = web_search_rows::WEB;
+        let pair = web.boxes(0, ["", ""], ["g", "https://google.com/?q={query}"]);
+        let mut controls = vec![Control::new("header", "", Kind::Group)];
+        controls.extend(pair);
+        let mut card = Card::new(0);
+        card.rows.extend(web.rows(&controls));
+        let layout = PageLayout::new(&controls, &[card], &[], 126., 5., 2.);
+        for scale in [1., 1.5, 2.] {
+            for (control, slot) in controls.iter().zip(&layout.slots).skip(1) {
+                let [left, top, right, bottom] = slot.rect;
+                let shifted = [left + 250., top - 17.5, right + 250., bottom - 17.5];
+                let outer = control_box_rect(control, shifted);
+                let origin = Rect::new(0, 0, 0, 0);
+                let line = (24. * scale) as i32;
+                let position = edit_position(false, true, origin, outer, scale, line).unwrap();
+                let [l, t, r, b] = outer.map(|v| (v * scale).round() as i32);
+                let rect = position.rect.unwrap();
+                assert!(l < rect.left && rect.left < rect.right && rect.right < r);
+                assert!(t < rect.top && rect.top < rect.bottom && rect.bottom < b);
+                assert!((rect.top + rect.bottom - t - b).abs() <= 1);
+            }
+        }
+    }
 
     #[test]
     fn scroll_positions_only_visible_edits_at_the_final_line_rect() {

@@ -43,6 +43,7 @@ pub enum Page {
     Appearance,
     Browsing,
     Sidebar,
+    Search,
     Tools,
     Shortcuts,
     Advanced,
@@ -53,12 +54,13 @@ pub enum Page {
 }
 impl Page {
     pub const COUNT: usize = Self::ALL.len() + cfg!(not(feature = "release")) as usize;
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::General,
         Self::Recommended,
         Self::Appearance,
         Self::Browsing,
         Self::Sidebar,
+        Self::Search,
         Self::Tools,
         Self::Shortcuts,
         Self::Advanced,
@@ -76,6 +78,7 @@ impl Page {
             "appearance",
             "browsing",
             "sidebar",
+            "search",
             "tools",
             "shortcuts",
             "advanced",
@@ -108,6 +111,7 @@ impl Page {
             TextKey::Settings_NavAppearance,
             TextKey::Settings_NavBrowsing,
             TextKey::Settings_SidebarNav,
+            TextKey::Shortcut_Search,
             TextKey::Settings_NavTools,
             TextKey::Settings_NavShortcuts,
             TextKey::Settings_NavAdvanced,
@@ -121,7 +125,7 @@ impl Page {
             return 0xe713;
         }
         [
-            0xe713, 0xe734, 0xe790, 0xe8b7, 0xe700, 0xe90f, 0xe765, 0xe115, 0xe946, 0xe943,
+            0xe713, 0xe734, 0xe790, 0xe8b7, 0xe700, 0xe721, 0xe90f, 0xe765, 0xe115, 0xe946, 0xe943,
         ][self as usize]
     }
 }
@@ -168,6 +172,7 @@ pub const NAV_ROWS: [NavRow; Page::ALL.len() + 4] = [
     NavRow::Page(Page::Browsing),
     NavRow::Page(Page::Sidebar),
     NavRow::Header(TextKey::Settings_NavGroupAdvanced),
+    NavRow::Page(Page::Search),
     NavRow::Page(Page::Tools),
     NavRow::Page(Page::Shortcuts),
     NavRow::Page(Page::Advanced),
@@ -916,8 +921,10 @@ pub struct TextBox {
     pub text: String,
     pub committed: String,
     pub placeholder: String,
-    /// For a long text. The name of the control has only a small part of the row then.
-    pub is_wide: bool,
+    /// The box takes all the room of the control, whose name is not shown.
+    pub fill_slot: bool,
+    /// What the user has written makes no sense. The tooltip says what is wrong.
+    pub invalid: bool,
 }
 impl TextBox {
     pub fn new(text: &str) -> Self {
@@ -925,7 +932,8 @@ impl TextBox {
             text: text.into(),
             committed: text.into(),
             placeholder: String::new(),
-            is_wide: false,
+            fill_slot: false,
+            invalid: false,
         }
     }
     pub fn commit(&mut self) -> bool {

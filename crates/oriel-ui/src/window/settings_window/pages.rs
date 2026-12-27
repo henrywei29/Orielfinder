@@ -49,7 +49,8 @@ pub(super) fn build(page: Page, settings: &Settings) -> Vec<Control> {
     match page {
         Page::General => general(),
         Page::Browsing => browsing(),
-        Page::Tools => tools(settings),
+        Page::Search => search(settings),
+        Page::Tools => tools(),
         _ => Vec::new(),
     }
 }
@@ -98,19 +99,19 @@ pub(super) fn cards(page: Page, controls: &[Control]) -> Vec<Card> {
             cards.push(card);
         }
     }
-    if page == Page::Tools {
+    if page == Page::Search {
         if let (Some(header), Some(title), Some(status)) = (
-            index("tools.indexEnabled"),
-            index("tools.index"),
-            index("tools.indexStatus"),
+            index("search.indexEnabled"),
+            index("search.index"),
+            index("search.indexStatus"),
         ) {
             let mut card = Card::new(header).hide(title).hide(status);
             for (i, control) in controls
                 .iter()
                 .enumerate()
-                .filter(|(i, c)| *i > header && c.id.starts_with("tools.index") && *i != status)
+                .filter(|(i, c)| *i > header && c.id.starts_with("search.index") && *i != status)
             {
-                let row = if control.id == "tools.indexRebuild" {
+                let row = if control.id == "search.indexRebuild" {
                     CardRow::buttons(vec![i]).description()
                 } else if control.id.ends_with(".add") {
                     CardRow::buttons(vec![i])
@@ -437,8 +438,8 @@ fn browsing() -> Vec<Control> {
         ),
     ]
 }
-fn tools(settings: &Settings) -> Vec<Control> {
-    let mut c = vec![
+fn tools() -> Vec<Control> {
+    vec![
         toggle(
             "tools.shelf",
             "ShelfEnabled",
@@ -457,14 +458,18 @@ fn tools(settings: &Settings) -> Vec<Control> {
             TextKey::Settings_AppContextMenus,
             TextKey::Settings_AppContextMenusNote,
         ),
+    ]
+}
+fn search(settings: &Settings) -> Vec<Control> {
+    let mut c = vec![
         text(
-            "tools.index",
+            "search.index",
             TextKey::Settings_Index,
             TextKey::Settings_Live,
             Kind::Group,
         ),
         toggle(
-            "tools.indexEnabled",
+            "search.indexEnabled",
             "PersistentIndexEnabled",
             TextKey::Settings_IndexEnabled,
             TextKey::Settings_Live,
@@ -473,14 +478,14 @@ fn tools(settings: &Settings) -> Vec<Control> {
     for (key, id, add, title) in [
         (
             "IndexRootsJson",
-            "tools.indexRoots",
-            "tools.indexRoots.add",
+            "search.indexRoots",
+            "search.indexRoots.add",
             TextKey::Settings_IndexRoots,
         ),
         (
             "IndexExcludedPathsJson",
-            "tools.indexExcluded",
-            "tools.indexExcluded.add",
+            "search.indexExcluded",
+            "search.indexExcluded.add",
             TextKey::Settings_IndexExcluded,
         ),
     ] {
@@ -537,17 +542,17 @@ fn tools(settings: &Settings) -> Vec<Control> {
         ));
     }
     c.push(button(
-        "tools.indexRebuild",
+        "search.indexRebuild",
         TextKey::Settings_IndexRebuild,
         TextKey::Settings_IndexRebuildNote,
     ));
     c.push(text(
-        "tools.indexStatus",
+        "search.indexStatus",
         TextKey::Settings_IndexIdle,
         TextKey::Settings_Live,
         Kind::Text,
     ));
-    if let Some(header) = c.iter_mut().find(|c| c.id == "tools.indexEnabled") {
+    if let Some(header) = c.iter_mut().find(|c| c.id == "search.indexEnabled") {
         header.row_label = Some(language::strings().t(TextKey::Settings_Index).into());
     }
     c.extend(search_window_card::build());
@@ -575,7 +580,7 @@ pub(super) fn dependencies(controls: &mut [Control], settings: &Settings) {
             c.enabled = settings.get_i64(key) == Some(2);
         }
     }
-    if let Some(c) = controls.iter_mut().find(|c| c.id == "tools.indexRebuild") {
+    if let Some(c) = controls.iter_mut().find(|c| c.id == "search.indexRebuild") {
         c.enabled = settings.persistent_index_enabled();
     }
 }
@@ -624,7 +629,7 @@ mod tests {
             "IndexExcludedPathsJson",
             Value::String(r#"["C:\\root\\skip"]"#.into()),
         );
-        for page in [Page::General, Page::Browsing, Page::Tools] {
+        for page in [Page::General, Page::Browsing, Page::Search, Page::Tools] {
             let mut controls = build(page, &settings);
             dependencies(&mut controls, &settings);
             let groups = cards(page, &controls);
@@ -632,7 +637,7 @@ mod tests {
                 groups.len(),
                 if page == Page::General {
                     3
-                } else if page == Page::Tools {
+                } else if page == Page::Search {
                     2
                 } else {
                     0
@@ -670,14 +675,14 @@ mod tests {
                     layout.slots[i("general.backupImport")].rect[1]
                 );
             }
-            if page == Page::Tools {
+            if page == Page::Search {
                 for control in controls.iter().filter(|c| c.id.contains(".remove.")) {
                     assert!(control.row_label.is_some());
                     assert!(control.description.is_empty());
                 }
                 let status = controls
                     .iter()
-                    .position(|c| c.id == "tools.indexStatus")
+                    .position(|c| c.id == "search.indexStatus")
                     .unwrap();
                 assert!(!layout.slots[status].visible);
             }
@@ -751,11 +756,46 @@ mod tests {
         }
     }
     #[test]
+    fn search_owns_both_cards_and_tools_keeps_its_other_controls() {
+        let settings = Settings::default();
+        let tools = build(Page::Tools, &settings);
+        let ids: Vec<_> = tools.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["tools.shelf", "tools.copilot", "tools.contextMenu"]);
+        let search = build(Page::parse("search").unwrap(), &settings);
+        for id in [
+            "index",
+            "indexEnabled",
+            "indexRoots",
+            "indexRoots.add",
+            "indexExcluded",
+            "indexExcluded.add",
+            "indexRebuild",
+            "indexStatus",
+            "windowEnabled",
+            "windowShortcut",
+            "windowShortcutReset",
+            "windowShortcutWarning",
+            "windowIgnoreFullscreen",
+            "windowWeb",
+            "windowWebEdit",
+            "windowWebReset",
+            "windowWeb.0.left",
+            "windowWeb.0.right",
+        ] {
+            assert!(
+                search.iter().any(|c| c.id == format!("search.{id}")),
+                "{id}"
+            );
+        }
+        assert!(search.iter().all(|c| c.id.starts_with("search.")));
+        assert_eq!(cards(Page::Tools, &tools).len(), 0);
+    }
+    #[test]
     fn every_page_control_loads_the_schema_default_with_a_unique_stable_id() {
         let settings = Settings::default();
         let mut binding = Binding::default();
         let mut ids = std::collections::HashSet::new();
-        for page in [Page::General, Page::Browsing, Page::Tools] {
+        for page in [Page::General, Page::Browsing, Page::Search, Page::Tools] {
             let mut controls = build(page, &settings);
             binding.load(&mut controls, &settings);
             dependencies(&mut controls, &settings);

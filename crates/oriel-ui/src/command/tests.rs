@@ -12,6 +12,10 @@ fn settings_commands_and_palette_sections_are_enabled_without_changing_defaults(
             .id,
         settings.id
     );
+    assert_eq!(
+        EN.shortcut_name("span.settings.open.search"),
+        Some("Search settings")
+    );
     let sections = &Page::ALL[..Page::About as usize];
     for &page in sections {
         assert_eq!(
@@ -28,6 +32,9 @@ fn settings_commands_and_palette_sections_are_enabled_without_changing_defaults(
         .map(|i| i.command_id.as_str())
         .collect();
     assert_eq!(jumps.len(), sections.len());
+    for (id, page) in jumps.iter().zip(sections) {
+        assert_eq!(*id, format!("span.settings.open.{}", page.id()));
+    }
     assert_eq!(jumps[1], "span.settings.open.recommended");
     assert!(catalog
         .iter()
