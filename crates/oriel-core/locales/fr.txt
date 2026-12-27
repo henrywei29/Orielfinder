@@ -1293,3 +1293,86 @@ Settings_SidebarRestore	Rétablir l’ordre standard
 Settings_SidebarRestorePrompt	L’ordre actuel ne pourra pas être récupéré ensuite.
 Settings_SidebarRestoreConfirm	Rétablir
 Sidebar_MoveHome	Remettre dans le groupe d’origine
+Icon_Change	Changer l’icône…
+Icon_Pictures	Icônes
+Icon_Emoji	Émojis
+Icon_EmojiHint	Collez un émoji ou appuyez sur Win + .
+Icon_Usual	Rétablir
+Icon_UsualColor	Couleur par défaut
+Icon_Close	Fermer
+Icon_FileKinds	Icônes et programmes
+Icon_NoneInFile	Ce fichier ne contient aucune icône
+Icon_NoEmoji	Windows ne peut pas afficher cet émoji
+Icon_NotSaved	L’icône n’a pas été enregistrée : {0}
+IconName_Folder	Dossier
+IconName_FolderOpen	Dossier ouvert
+IconName_Archive	Boîte d’archives
+IconName_Inbox	Boîte de réception
+IconName_Home	Maison
+IconName_Building	Immeuble
+IconName_Store	Boutique
+IconName_Bank	Banque
+IconName_Briefcase	Mallette
+IconName_Document	Document
+IconName_Chart	Graphique à barres
+IconName_Calendar	Calendrier
+IconName_Mail	Enveloppe
+IconName_Money	Argent
+IconName_ShoppingCart	Chariot
+IconName_Printer	Imprimante
+IconName_Book	Livre
+IconName_GraduationCap	Toque universitaire
+IconName_Pencil	Crayon
+IconName_Flask	Fiole
+IconName_Microscope	Microscope
+IconName_Lightbulb	Ampoule
+IconName_Calculator	Calculatrice
+IconName_Draft	Brouillon
+IconName_Code	Code
+IconName_Terminal	Terminal
+IconName_Bug	Scarabée
+IconName_Database	Base de données
+IconName_Server	Serveur
+IconName_GitBranch	Branche
+IconName_Robot	Robot
+IconName_Cpu	Puce
+IconName_Music	Musique
+IconName_Image	Image
+IconName_Camera	Appareil photo
+IconName_Film	Pellicule
+IconName_Movie	Cinéma
+IconName_Microphone	Microphone
+IconName_Headphones	Casque
+IconName_Palette	Palette
+IconName_Gamepad	Manette de jeu
+IconName_Football	Football
+IconName_Trophy	Trophée
+IconName_Gift	Cadeau
+IconName_Cake	Gâteau
+IconName_Cup	Tasse
+IconName_Plane	Avion
+IconName_Map	Carte
+IconName_Heart	Cœur
+IconName_Star	Étoile
+IconName_User	Personne
+IconName_Group	Personnes
+IconName_Car	Voiture
+IconName_Restaurant	Couverts
+IconName_TShirt	T-shirt
+IconName_Plant	Plante
+IconName_Download	Téléchargement
+IconName_Upload	Envoi
+IconName_Cloud	Nuage
+IconName_Lock	Cadenas
+IconName_Key	Clé
+IconName_Shield	Bouclier
+IconName_Settings	Engrenage
+IconName_Tools	Outils
+IconName_Flag	Drapeau
+IconName_Bookmark	Signet
+IconName_Pushpin	Punaise
+IconName_Time	Horloge
+IconName_Sun	Soleil
+IconName_Moon	Lune
+IconName_Fire	Flamme
+IconName_Earth	Terre

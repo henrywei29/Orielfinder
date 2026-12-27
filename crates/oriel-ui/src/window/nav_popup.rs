@@ -17,6 +17,7 @@ pub(super) enum Delivery {
     Folders(crate::pane::subfolders::Reply),
     Address(super::address_commands::Result),
 }
+const FOLDER_ICON: f32 = 16.;
 struct Inbox {
     send: mpsc::Sender<Delivery>,
     recv: mpsc::Receiver<Delivery>,
@@ -243,7 +244,13 @@ impl State {
                 } else {
                     palette.text_disabled.rgb
                 };
-                if let Some(icon) = if row.checked {
+                let icon_rect = [r[0] + 4., r[1], r[0] + 28., r[3]];
+                let square = folder_icons::centered(icon_rect, FOLDER_ICON);
+                let has_chosen_icon = row.shows_folder()
+                    && folder_icons::draw(frame, &row.full_path, square, color, 1.).is_some();
+                let icon = if has_chosen_icon {
+                    None
+                } else if row.checked {
                     Some(&texts.check)
                 } else {
                     row.icon.and_then(|code| {
@@ -253,8 +260,9 @@ impl State {
                             .find(|(c, _)| *c == code)
                             .map(|(_, layout)| layout)
                     })
-                } {
-                    frame.text_layout(icon, [r[0] + 4., r[1], r[0] + 28., r[3]], color, 1.);
+                };
+                if let Some(icon) = icon {
+                    frame.text_layout(icon, icon_rect, color, 1.);
                 }
                 if let Some(label) = texts.labels.get(i).and_then(Option::as_ref) {
                     frame.text_layout(label, [r[0] + 30., r[1], r[2] - 6., r[3]], color, 1.);

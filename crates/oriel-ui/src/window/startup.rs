@@ -696,6 +696,10 @@ fn run_window(
         if cli.thumb_bench_ui.is_some() {
             placement::size_for_thumb_bench(hwnd)?;
         }
+        // This early, the icons are there before the first folder is drawn.
+        if let Err(e) = folder_icons::start(&shared.paths) {
+            error(&diag, &format!("folder icons: {e}"));
+        }
         if cli.mica {
             let backdrop = 2i32;
             // SAFETY: attribute reads a stack i32 of the specified size synchronously.
@@ -760,6 +764,7 @@ fn run_window(
             shortcuts: None,
             help: None,
             palette: Default::default(),
+            icon_picker: None,
             nav_popup: Default::default(),
             anim: Default::default(),
             g,

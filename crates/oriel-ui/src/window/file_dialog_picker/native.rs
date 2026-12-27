@@ -173,6 +173,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         | appearance::WM_PALETTE_CHANGED
         | appearance_assets::WM_APPEARANCE_ASSET_READY => SYNC.set(true),
         favorites::WM_FAVORITES | tags::WM_TAGS_CHANGED => SIDEBAR.set(true),
+        folder_icons::WM_FOLDER_ICONS => invalidate(hwnd),
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => {
             SYSTEM.set(true);
             let _ = platform::post(hwnd, WM_NULL);

@@ -1293,3 +1293,86 @@ Settings_SidebarRestore	표준 순서로 복원
 Settings_SidebarRestorePrompt	복원하면 현재 순서를 되돌릴 수 없습니다.
 Settings_SidebarRestoreConfirm	복원
 Sidebar_MoveHome	원래 그룹으로 되돌리기
+Icon_Change	아이콘 변경…
+Icon_Pictures	아이콘
+Icon_Emoji	이모지
+Icon_EmojiHint	이모지를 붙여넣거나 Win + . 누르기
+Icon_Usual	기본값 복원
+Icon_UsualColor	기본 색
+Icon_Close	닫기
+Icon_FileKinds	아이콘 및 프로그램
+Icon_NoneInFile	이 파일에는 아이콘이 없습니다
+Icon_NoEmoji	Windows에서 이 이모지를 표시할 수 없습니다
+Icon_NotSaved	아이콘을 저장하지 못했습니다: {0}
+IconName_Folder	폴더
+IconName_FolderOpen	열린 폴더
+IconName_Archive	보관함
+IconName_Inbox	받은 편지함
+IconName_Home	집
+IconName_Building	건물
+IconName_Store	상점
+IconName_Bank	은행
+IconName_Briefcase	서류 가방
+IconName_Document	문서
+IconName_Chart	막대그래프
+IconName_Calendar	달력
+IconName_Mail	봉투
+IconName_Money	돈
+IconName_ShoppingCart	쇼핑 카트
+IconName_Printer	프린터
+IconName_Book	책
+IconName_GraduationCap	학사모
+IconName_Pencil	연필
+IconName_Flask	플라스크
+IconName_Microscope	현미경
+IconName_Lightbulb	전구
+IconName_Calculator	계산기
+IconName_Draft	초안
+IconName_Code	코드
+IconName_Terminal	터미널
+IconName_Bug	벌레
+IconName_Database	데이터베이스
+IconName_Server	서버
+IconName_GitBranch	분기
+IconName_Robot	로봇
+IconName_Cpu	칩
+IconName_Music	음악
+IconName_Image	그림
+IconName_Camera	카메라
+IconName_Film	필름
+IconName_Movie	영화
+IconName_Microphone	마이크
+IconName_Headphones	헤드폰
+IconName_Palette	팔레트
+IconName_Gamepad	게임 컨트롤러
+IconName_Football	축구
+IconName_Trophy	트로피
+IconName_Gift	선물
+IconName_Cake	케이크
+IconName_Cup	컵
+IconName_Plane	비행기
+IconName_Map	지도
+IconName_Heart	하트
+IconName_Star	별
+IconName_User	사람
+IconName_Group	여러 사람
+IconName_Car	자동차
+IconName_Restaurant	식기
+IconName_TShirt	티셔츠
+IconName_Plant	식물
+IconName_Download	다운로드
+IconName_Upload	업로드
+IconName_Cloud	구름
+IconName_Lock	자물쇠
+IconName_Key	열쇠
+IconName_Shield	방패
+IconName_Settings	톱니바퀴
+IconName_Tools	공구
+IconName_Flag	깃발
+IconName_Bookmark	책갈피
+IconName_Pushpin	압정
+IconName_Time	시계
+IconName_Sun	해
+IconName_Moon	달
+IconName_Fire	불꽃
+IconName_Earth	지구

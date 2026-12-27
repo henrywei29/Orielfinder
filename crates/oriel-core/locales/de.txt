@@ -1293,3 +1293,86 @@ Settings_SidebarRestore	Standardreihenfolge wiederherstellen
 Settings_SidebarRestorePrompt	Die aktuelle Reihenfolge kann danach nicht zurückgeholt werden.
 Settings_SidebarRestoreConfirm	Wiederherstellen
 Sidebar_MoveHome	Zurück in die ursprüngliche Gruppe
+Icon_Change	Symbol ändern…
+Icon_Pictures	Symbole
+Icon_Emoji	Emojis
+Icon_EmojiHint	Emoji einfügen oder Win + . drücken
+Icon_Usual	Standard wiederherstellen
+Icon_UsualColor	Standardfarbe
+Icon_Close	Schließen
+Icon_FileKinds	Symbole und Programme
+Icon_NoneInFile	Diese Datei enthält kein Symbol
+Icon_NoEmoji	Windows kann dieses Emoji nicht anzeigen
+Icon_NotSaved	Das Symbol wurde nicht gespeichert: {0}
+IconName_Folder	Ordner
+IconName_FolderOpen	Offener Ordner
+IconName_Archive	Archivbox
+IconName_Inbox	Posteingang
+IconName_Home	Haus
+IconName_Building	Gebäude
+IconName_Store	Geschäft
+IconName_Bank	Bank
+IconName_Briefcase	Aktentasche
+IconName_Document	Dokument
+IconName_Chart	Balkendiagramm
+IconName_Calendar	Kalender
+IconName_Mail	Briefumschlag
+IconName_Money	Geld
+IconName_ShoppingCart	Einkaufswagen
+IconName_Printer	Drucker
+IconName_Book	Buch
+IconName_GraduationCap	Doktorhut
+IconName_Pencil	Bleistift
+IconName_Flask	Kolben
+IconName_Microscope	Mikroskop
+IconName_Lightbulb	Glühbirne
+IconName_Calculator	Taschenrechner
+IconName_Draft	Entwurf
+IconName_Code	Code
+IconName_Terminal	Terminal
+IconName_Bug	Käfer
+IconName_Database	Datenbank
+IconName_Server	Server
+IconName_GitBranch	Verzweigung
+IconName_Robot	Roboter
+IconName_Cpu	Chip
+IconName_Music	Musik
+IconName_Image	Bild
+IconName_Camera	Kamera
+IconName_Film	Filmstreifen
+IconName_Movie	Kino
+IconName_Microphone	Mikrofon
+IconName_Headphones	Kopfhörer
+IconName_Palette	Farbpalette
+IconName_Gamepad	Gamecontroller
+IconName_Football	Fußball
+IconName_Trophy	Pokal
+IconName_Gift	Geschenk
+IconName_Cake	Kuchen
+IconName_Cup	Tasse
+IconName_Plane	Flugzeug
+IconName_Map	Karte
+IconName_Heart	Herz
+IconName_Star	Stern
+IconName_User	Person
+IconName_Group	Personen
+IconName_Car	Auto
+IconName_Restaurant	Besteck
+IconName_TShirt	T-Shirt
+IconName_Plant	Pflanze
+IconName_Download	Herunterladen
+IconName_Upload	Hochladen
+IconName_Cloud	Wolke
+IconName_Lock	Schloss
+IconName_Key	Schlüssel
+IconName_Shield	Schild
+IconName_Settings	Zahnrad
+IconName_Tools	Werkzeug
+IconName_Flag	Flagge
+IconName_Bookmark	Lesezeichen
+IconName_Pushpin	Reißzwecke
+IconName_Time	Uhr
+IconName_Sun	Sonne
+IconName_Moon	Mond
+IconName_Fire	Flamme
+IconName_Earth	Erde

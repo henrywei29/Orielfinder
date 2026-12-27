@@ -55,6 +55,11 @@ impl Card {
     pub fn drive(&self) -> Option<&DriveInfo> {
         self.drive.as_ref()
     }
+    /// False if the user did not choose an icon for this folder or drive.
+    fn draw_chosen_icon(&self, frame: &Frame<'_>, rect: [f32; 4], ink: u32) -> bool {
+        use crate::window::folder_icons;
+        !self.file && folder_icons::draw(frame, &self.path, rect, ink, 1.).is_some()
+    }
 }
 struct CardText {
     name: TextLayout,
@@ -898,8 +903,9 @@ impl HomePage {
             } else {
                 self.favorites.icons.get(&c.path).and_then(Option::as_ref)
             };
-            if !bitmap
-                .is_some_and(|b| frame.bitmap(icon, b.width, b.height, b.stride, &b.pixels, 1.))
+            if !c.draw_chosen_icon(frame, icon, t.icon_color)
+                && !bitmap
+                    .is_some_and(|b| frame.bitmap(icon, b.width, b.height, b.stride, &b.pixels, 1.))
                 && (c.file
                     || !crate::window::appearance_assets::file_icon(
                         frame,
@@ -955,31 +961,29 @@ impl HomePage {
         }
         let (x, y) = (r[0], r[1]);
         if let Some(d) = &c.drive {
-            if !crate::window::appearance_assets::structural_icon(
-                frame,
-                |g| match d.kind {
-                    DriveKind::Removable => g.removable,
-                    DriveKind::CdRom => g.cd_rom,
-                    DriveKind::Network => g.network,
-                    _ => {
-                        if c.section == SectionKind::Cloud {
-                            g.cloud
-                        } else {
-                            g.drive
+            let icon = [x + 16., y + 26., x + 44., y + 54.];
+            if !c.draw_chosen_icon(frame, icon, t.icon_color)
+                && !crate::window::appearance_assets::structural_icon(
+                    frame,
+                    |g| match d.kind {
+                        DriveKind::Removable => g.removable,
+                        DriveKind::CdRom => g.cd_rom,
+                        DriveKind::Network => g.network,
+                        _ => {
+                            if c.section == SectionKind::Cloud {
+                                g.cloud
+                            } else {
+                                g.drive
+                            }
                         }
-                    }
-                },
-                28. + self.metrics.zoom,
-                [x + 16., y + 26., x + 44., y + 54.],
-                t.icon_color,
-                1.,
-            ) {
-                frame.text_layout(
-                    &t.icon,
-                    [x + 16., y + 26., x + 44., y + 54.],
+                    },
+                    28. + self.metrics.zoom,
+                    icon,
                     t.icon_color,
                     1.,
-                );
+                )
+            {
+                frame.text_layout(&t.icon, icon, t.icon_color, 1.);
             }
             frame.text_layout(
                 &t.name,
@@ -1026,12 +1030,11 @@ impl HomePage {
             }
         } else {
             let rect = [x + 48., y + 12., x + 72., y + 36.];
-            let drawn = self
-                .favorites
-                .icons
-                .get(&c.path)
-                .and_then(Option::as_ref)
-                .is_some_and(|b| frame.bitmap(rect, b.width, b.height, b.stride, &b.pixels, 1.));
+            let bitmap = self.favorites.icons.get(&c.path).and_then(Option::as_ref);
+            let drawn = c.draw_chosen_icon(frame, rect, t.icon_color)
+                || bitmap.is_some_and(|b| {
+                    frame.bitmap(rect, b.width, b.height, b.stride, &b.pixels, 1.)
+                });
             if !drawn
                 && !crate::window::appearance_assets::file_icon(
                     frame,

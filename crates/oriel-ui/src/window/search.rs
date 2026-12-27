@@ -167,8 +167,7 @@ impl App {
     fn search_enabled(&self) -> bool {
         let pane = self.win.active();
         self.tool.is_none()
-            && self.help.is_none()
-            && !self.palette.is_open()
+            && !self.overlay_open()
             && !self.closing
             && !pane.log_page.open
             && (pane.location == crate::pane::special::Location::RecycleBin
@@ -454,7 +453,7 @@ impl State {
 }
 pub(super) fn focus() {
     with_app(|a| {
-        if a.search_enabled() && a.first_frame && a.help.is_none() && !a.palette.is_open() {
+        if a.search_enabled() && a.first_frame {
             a.hide_search_tooltip();
             a.search.focus = true;
             a.schedule_search_sync();
@@ -639,7 +638,7 @@ fn sync() -> LRESULT {
         }
         let owner = a.win.panes.active_id();
         let text = a.win.active().search.text.clone();
-        let enabled = a.search_enabled() && a.help.is_none() && !a.palette.is_open() && !a.closing;
+        let enabled = a.search_enabled();
         let changed_owner = a.search.owner != Some(owner);
         if changed_owner {
             a.search.focused = false;

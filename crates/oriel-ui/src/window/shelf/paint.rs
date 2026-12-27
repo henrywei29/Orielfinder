@@ -259,14 +259,18 @@ impl ShelfState {
                     a,
                 );
             }
+            let icon_rect = [l + 12., y + 12., l + 28., y + 28.];
+            let ink = theme::palette().row_text(selected, hot).rgb;
+            let has_chosen_icon =
+                item.is_dir && folder_icons::draw(f, &item.path, icon_rect, ink, a).is_some();
             let icon = self
                 .icons
                 .get(&item.path)
                 .and_then(Option::as_ref)
                 .or_else(|| icons.shelf_icon(&item.path, item.is_dir));
-            if let Some(icon) = icon {
+            if let Some(icon) = icon.filter(|_| !has_chosen_icon) {
                 f.bitmap(
-                    [l + 12., y + 12., l + 28., y + 28.],
+                    icon_rect,
                     icon.width,
                     icon.height,
                     icon.stride,

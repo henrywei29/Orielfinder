@@ -87,6 +87,9 @@ fn run_initialized(req: PickerRequest) -> io::Result<PickerResponse> {
     let diag = Rc::new(RefCell::new(diag));
     let palette = appearance::current().unwrap_or_else(|| appearance::initialize(&settings, &diag));
     crate::theme::apply(palette.palette, palette.generation);
+    if let Err(e) = folder_icons::start(&paths) {
+        error(&diag, &format!("folder icons: {e}"));
+    }
     let labels = PickerText::current();
     let title = live::title(&req, &labels);
     let default = std::env::current_dir()?;

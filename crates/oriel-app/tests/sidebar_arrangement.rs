@@ -19,9 +19,9 @@ use std::{
     thread::sleep,
     time::{Duration, Instant},
 };
-use support::{count, Fixture, Run};
+use support::{Fixture, Run};
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
+    Foundation::HWND,
     UI::{
         Accessibility::{UIA_TabItemControlTypeId, UIA_TreeItemControlTypeId},
         WindowsAndMessaging::*,
@@ -116,32 +116,6 @@ fn drag(run: &mut Run, row: &str, gap: Gap) {
 fn menu_items(run: &mut Run, target: &str) -> String {
     let menu = run.event(&format!("side:menu:{target}"), "sidebar_menu");
     menu["items"].as_str().unwrap().to_owned()
-}
-
-/// Right-clicks a row and picks a command from the menu that really opens.
-fn pick_in_menu(run: &mut Run, row: &str, command: &str) {
-    let (x, y) = center(&cells(&state(run)), row);
-    let xy = LPARAM((y as isize) << 16 | x as isize);
-    let shown = count(&run.events(), "context_menu_app");
-    run.hook(&format!("menupick:{command}"));
-    // The menu loop runs inside the posted message, so do not wait for it here.
-    // SAFETY: integer-only messages posted to our own isolated child window.
-    unsafe {
-        PostMessageW(run.hwnd(), WM_RBUTTONDOWN, WPARAM(2), xy).unwrap();
-        PostMessageW(run.hwnd(), WM_RBUTTONUP, WPARAM(0), xy).unwrap();
-    }
-    run.wait(|events| count(events, "context_menu_app") > shown);
-}
-
-fn open_second_window(run: &mut Run) -> HWND {
-    run.hook("key:Ctrl+N");
-    let events = run.wait(|events| count(events, "first_frame") >= 2);
-    let second = |e: &&Value| e["event"] == "window_created" && e["window"] == "2";
-    let created = events.iter().find(second).unwrap();
-    let hwnd = created["hwnd"].as_str().unwrap().parse::<isize>().unwrap();
-    let hwnd = HWND(hwnd as _);
-    park(hwnd);
-    hwnd
 }
 
 /// Waits until the second window lists the same rows as the first one.

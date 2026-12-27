@@ -102,7 +102,7 @@ pub(super) fn update_edit_layout() {
 
 pub(super) fn sync_focus(select_all: bool) {
     let snapshot = with_app(|a| {
-        if a.help.is_some() || a.palette.is_open() {
+        if a.overlay_open() {
             return None;
         }
         let edit = a.edit.as_ref()?.hwnd;
@@ -513,6 +513,10 @@ pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, L
         }
         with_app(|a| queue_char(a, true));
         return true;
+    }
+    if let Some(handled) = icon_picker::key(hwnd, chord) {
+        with_app(|a| queue_char(a, handled));
+        return handled;
     }
     if password::key(hwnd, chord) {
         with_app(|a| queue_char(a, true));

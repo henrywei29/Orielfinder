@@ -7,6 +7,7 @@
 //! `+38` = close the open app menu (Dev hook); timer 21 = idle ShellNew scan.
 use super::*;
 use crate::pane::context_menu::{self as cm, Cmd, Node};
+use oriel_core::folder_icons::can_have_icon;
 use oriel_shell::home::DriveInfo;
 use oriel_shell::{
     context_menu::{Action, Event, Outcome, Request, ShellMenus, Target as ShellTarget, Terminal},
@@ -34,6 +35,7 @@ pub(crate) enum Origin {
         blank: bool,
         /// The items the menu acts on (the selection after the right-click rule).
         items: Vec<PathBuf>,
+        only_folders: bool,
         /// The clicked / focused item: (model id, path, is folder).
         clicked: Option<(u32, PathBuf, bool)>,
         folder: PathBuf,
@@ -45,7 +47,11 @@ pub(crate) enum Origin {
     Favorite {
         path: PathBuf,
     },
-    Recent(Option<PathBuf>),
+    /// A recent folder or file, or the heading above them all.
+    Recent {
+        path: Option<PathBuf>,
+        is_folder: bool,
+    },
     Toolbar {
         pane: crate::workspace::PaneId,
         folder: Option<PathBuf>,
@@ -56,6 +62,36 @@ pub(crate) enum Origin {
         folder: PathBuf,
         row: Box<oriel_fs::disk_usage::Row>,
     },
+}
+impl Origin {
+    /// The folders, drives and network places a menu was opened on. Empty if
+    /// it is about anything else as well.
+    fn places(&self) -> &[PathBuf] {
+        match self {
+            Origin::Folder {
+                only_folders: true,
+                items,
+                ..
+            } => items,
+            Origin::Drive { path, .. }
+            | Origin::Favorite { path }
+            | Origin::Recent {
+                path: Some(path),
+                is_folder: true,
+            } => std::slice::from_ref(path),
+            _ => &[],
+        }
+    }
+
+    /// The same, but empty if any of them cannot have an icon of its own.
+    pub(crate) fn places_with_icons(&self) -> &[PathBuf] {
+        let places = self.places();
+        if places.iter().all(|path| can_have_icon(path)) {
+            places
+        } else {
+            &[]
+        }
+    }
 }
 /// An app menu for the window layer to show (client px anchor).
 pub(crate) struct Popup {
@@ -580,6 +616,7 @@ impl Pane<'_> {
         let blank = clicked.is_none() || target.items.is_empty();
         Some(Origin::Folder {
             blank,
+            only_folders: target.items.iter().all(|item| item.is_dir),
             items: if blank { vec![] } else { target.paths() },
             clicked: if blank { None } else { clicked },
             folder: target.folder,
@@ -743,7 +780,10 @@ impl Pane<'_> {
             return Some(self.popup(
                 cm::recent_heading_menu(self.s.model.strings),
                 at,
-                Origin::Recent(None),
+                Origin::Recent {
+                    path: None,
+                    is_folder: false,
+                },
                 "recent_heading",
                 keyboard,
             ));
@@ -788,7 +828,10 @@ impl Pane<'_> {
                     cm::recent_file_menu(self.s.model.strings, keyboard)
                 },
                 at,
-                Origin::Recent(Some(path)),
+                Origin::Recent {
+                    path: Some(path),
+                    is_folder: card.is_dir(),
+                },
                 "recent",
                 keyboard,
             ),
@@ -914,7 +957,7 @@ impl Pane<'_> {
                 } => Some(folder),
                 Origin::Folder { clicked, .. } => clicked.map(|(_, path, _)| path),
                 Origin::Drive { path, .. } | Origin::Favorite { path } => Some(path),
-                Origin::Recent(path) => path,
+                Origin::Recent { path, .. } => path,
                 Origin::Toolbar { .. } | Origin::Bin | Origin::Disk { .. } => None,
             };
             if let Some(path) = path {
@@ -932,7 +975,7 @@ impl Pane<'_> {
             Origin::Drive { path, letter } => self.drive_command(ctx, &path, letter, cmd),
             Origin::Favorite { path } if cmd == Cmd::Open => self.open_favorite(path, false),
             Origin::Favorite { path } => self.place_command(ctx, &path, cmd),
-            Origin::Recent(path) => match (cmd, path) {
+            Origin::Recent { path, .. } => match (cmd, path) {
                 (Cmd::ClearRecent, _) => self.forget_recent(ctx, None),
                 (Cmd::RemoveRecent, Some(path)) => self.forget_recent(ctx, Some(&path)),
                 (Cmd::Open, Some(path)) => self.check_home_folder(path, false, true),
@@ -1420,6 +1463,7 @@ impl Pane<'_> {
             items,
             clicked,
             folder,
+            ..
         } = origin
         else {
             return;

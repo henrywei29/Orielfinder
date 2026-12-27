@@ -24,6 +24,7 @@ mod autostart_hook;
 mod batch;
 pub(crate) mod cloud;
 mod dialogs;
+pub(crate) mod folder_icons;
 pub(crate) mod git;
 mod nav_completion;
 pub(crate) mod nav_popup;
@@ -56,6 +57,7 @@ mod help;
 mod hold_bench;
 mod host;
 pub mod hub;
+mod icon_picker;
 mod index;
 mod jump_list;
 #[cfg(test)]
@@ -64,6 +66,7 @@ mod language;
 #[cfg(test)]
 pub(crate) mod marquee_tests;
 mod multi;
+mod overlay;
 mod palette;
 pub(crate) mod password;
 mod path_display;
@@ -193,6 +196,7 @@ struct App {
     shortcuts: Option<(Arc<crate::command::Bindings>, crate::command::ShortcutIndex)>,
     help: Option<Box<help::Overlay>>,
     palette: palette::State,
+    icon_picker: Option<Box<icon_picker::Picker>>,
     nav_popup: nav_popup::State,
     /// M9.13: the window's animation clock (timer 52).
     anim: anim_clock::State,
@@ -766,7 +770,9 @@ unsafe extern "system" fn dispatch_window_message(
         uia::chrome::clear_focus();
     }
     if !tool::TOOL_THREAD.get() {
-        if let Some(result) = palette::pointer(hwnd, msg, wp, lp) {
+        let answer =
+            palette::pointer(hwnd, msg, wp, lp).or_else(|| icon_picker::pointer(hwnd, msg, wp, lp));
+        if let Some(result) = answer {
             return result;
         }
     }
@@ -809,6 +815,10 @@ unsafe extern "system" fn dispatch_window_message(
     }
     if msg == tags::WM_TAGS_CHANGED {
         sidebar::tags_changed(hwnd, wp);
+        return LRESULT(0);
+    }
+    if msg == folder_icons::WM_FOLDER_ICONS {
+        folder_icons::changed(hwnd);
         return LRESULT(0);
     }
     if !tool::TOOL_THREAD.get() {
@@ -1122,10 +1132,18 @@ unsafe extern "system" fn dispatch_window_message(
         filter::WM_FILTER_SYNC => return filter::sync(),
         search::WM_SEARCH => return search::message(wp),
         palette::WM_PALETTE => return palette::message(wp),
+        icon_picker::WM_ICON_PICKER => {
+            icon_picker::message(hwnd, wp.0);
+            return LRESULT(0);
+        }
         WM_CTLCOLORSTATIC if password::disabled_edit(lp) => return appearance::edit_brush(wp),
         WM_CTLCOLOREDIT => return appearance::edit_brush(wp),
         WM_COMMAND if search::is_change(wp) => return search::changed_text(),
         WM_COMMAND if palette::is_change(wp) => return palette::changed_text(),
+        WM_COMMAND if icon_picker::is_typing(wp) => {
+            icon_picker::typed(hwnd);
+            return LRESULT(0);
+        }
         WM_TIMER if wp.0 == search::TIMER_TOOLTIP => {
             search::tooltip();
             return LRESULT(0);
@@ -1324,6 +1342,7 @@ unsafe extern "system" fn dispatch_window_message(
         WM_SETFOCUS => {
             set_active(true);
             sync_focus(false);
+            icon_picker::window_focused(hwnd);
             return LRESULT(0);
         }
         WM_KILLFOCUS => {
@@ -1332,7 +1351,7 @@ unsafe extern "system" fn dispatch_window_message(
         }
         WM_CHAR if tool::TOOL_THREAD.get() => return LRESULT(0),
         WM_CHAR | WM_SYSCHAR if suppress_char(hwnd, msg, wp, lp) => return LRESULT(0),
-        WM_CHAR if palette::is_open() => return LRESULT(0),
+        WM_CHAR if palette::is_open() || icon_picker::is_open() => return LRESULT(0),
         WM_CHAR
             if with_app(|a| a.with_pane(|p, ctx| p.list_character(ctx, wp.0))).unwrap_or(false) =>
         {

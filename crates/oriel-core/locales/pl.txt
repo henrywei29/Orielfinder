@@ -1293,3 +1293,86 @@ Settings_SidebarRestore	Przywróć kolejność standardową
 Settings_SidebarRestorePrompt	Potem nie będzie można odzyskać bieżącej kolejności.
 Settings_SidebarRestoreConfirm	Przywróć
 Sidebar_MoveHome	Przenieś z powrotem do pierwotnej grupy
+Icon_Change	Zmień ikonę…
+Icon_Pictures	Ikony
+Icon_Emoji	Emoji
+Icon_EmojiHint	Wklej emoji lub naciśnij Win + .
+Icon_Usual	Przywróć domyślną
+Icon_UsualColor	Kolor domyślny
+Icon_Close	Zamknij
+Icon_FileKinds	Ikony i programy
+Icon_NoneInFile	Ten plik nie zawiera ikony
+Icon_NoEmoji	System Windows nie może wyświetlić tego emoji
+Icon_NotSaved	Ikona nie została zapisana: {0}
+IconName_Folder	Folder
+IconName_FolderOpen	Otwarty folder
+IconName_Archive	Pudełko archiwum
+IconName_Inbox	Skrzynka odbiorcza
+IconName_Home	Dom
+IconName_Building	Budynek
+IconName_Store	Sklep
+IconName_Bank	Bank
+IconName_Briefcase	Teczka
+IconName_Document	Dokument
+IconName_Chart	Wykres słupkowy
+IconName_Calendar	Kalendarz
+IconName_Mail	Koperta
+IconName_Money	Pieniądze
+IconName_ShoppingCart	Wózek na zakupy
+IconName_Printer	Drukarka
+IconName_Book	Książka
+IconName_GraduationCap	Biret
+IconName_Pencil	Ołówek
+IconName_Flask	Kolba
+IconName_Microscope	Mikroskop
+IconName_Lightbulb	Żarówka
+IconName_Calculator	Kalkulator
+IconName_Draft	Szkic
+IconName_Code	Kod
+IconName_Terminal	Terminal
+IconName_Bug	Żuk
+IconName_Database	Baza danych
+IconName_Server	Serwer
+IconName_GitBranch	Gałąź
+IconName_Robot	Robot
+IconName_Cpu	Układ scalony
+IconName_Music	Muzyka
+IconName_Image	Obraz
+IconName_Camera	Aparat
+IconName_Film	Klisza
+IconName_Movie	Kino
+IconName_Microphone	Mikrofon
+IconName_Headphones	Słuchawki
+IconName_Palette	Paleta
+IconName_Gamepad	Kontroler do gier
+IconName_Football	Piłka nożna
+IconName_Trophy	Puchar
+IconName_Gift	Prezent
+IconName_Cake	Ciasto
+IconName_Cup	Filiżanka
+IconName_Plane	Samolot
+IconName_Map	Mapa
+IconName_Heart	Serce
+IconName_Star	Gwiazda
+IconName_User	Osoba
+IconName_Group	Osoby
+IconName_Car	Samochód
+IconName_Restaurant	Sztućce
+IconName_TShirt	T-shirt
+IconName_Plant	Roślina
+IconName_Download	Pobieranie
+IconName_Upload	Wysyłanie
+IconName_Cloud	Chmura
+IconName_Lock	Kłódka
+IconName_Key	Klucz
+IconName_Shield	Tarcza
+IconName_Settings	Koło zębate
+IconName_Tools	Narzędzia
+IconName_Flag	Flaga
+IconName_Bookmark	Zakładka
+IconName_Pushpin	Pinezka
+IconName_Time	Zegar
+IconName_Sun	Słońce
+IconName_Moon	Księżyc
+IconName_Fire	Płomień
+IconName_Earth	Ziemia

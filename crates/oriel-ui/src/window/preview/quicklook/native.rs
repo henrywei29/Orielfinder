@@ -591,6 +591,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             });
             return LRESULT(0);
         }
+        crate::window::folder_icons::WM_FOLDER_ICONS => {
+            invalidate(hwnd);
+            return LRESULT(0);
+        }
         appearance::WM_PALETTE_CHANGED => {
             if let Some(snapshot) = appearance::current() {
                 if let Some(no) = window(hwnd, |w| {

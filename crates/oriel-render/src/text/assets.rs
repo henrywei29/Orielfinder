@@ -2,7 +2,7 @@
 use super::*;
 use oriel_core::{
     fonts::{BundledFontSpec, ResolvedFontPlan},
-    iconpack::IconPack,
+    iconpack::{IconPack, IconPackId},
 };
 use std::{
     collections::HashMap,
@@ -174,7 +174,10 @@ unsafe impl Send for LoadedIconFont {}
 unsafe impl Sync for LoadedIconFont {}
 impl LoadedIconFont {
     pub fn load(pack: &IconPack) -> Result<Self> {
-        let id = pack.id;
+        Self::load_glyphs(pack.id, &pack.codepoints())
+    }
+    /// Only these characters of a pack's font can be drawn afterwards.
+    pub fn load_glyphs(id: IconPackId, codepoints: &[u16]) -> Result<Self> {
         let path = appearance_asset_path(&format!("iconpacks/{}/{}", id.as_str(), id.font_file()));
         let font = LoadedFontSet::from_path(&path, None)?;
         let face = font.face()?;
@@ -183,7 +186,7 @@ impl LoadedIconFont {
         // SAFETY: worker-local immutable face and initialized bounded output buffers.
         unsafe {
             face.GetMetrics(&mut metrics);
-            for codepoint in pack.codepoints() {
+            for &codepoint in codepoints {
                 let cp = u32::from(codepoint);
                 let mut glyph = 0;
                 face.GetGlyphIndices(&cp, 1, &mut glyph)?;

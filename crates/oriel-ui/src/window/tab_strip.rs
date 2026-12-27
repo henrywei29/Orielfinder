@@ -7,6 +7,7 @@ use crate::{
     workspace::tabs::{contains, StripHit, TabKind, TabSnapshot},
 };
 use oriel_render::{TextLayout, TextStyle};
+use std::path::Path;
 const BUTTON_RADIUS: f32 = theme::metrics::CONTROL_RADIUS;
 
 fn accessible_tab_rect(
@@ -377,11 +378,10 @@ pub(super) fn draw_tab_strip(
             frame.rounded_fill_alpha(card, 8.0, theme::palette().bg_hover, alpha);
             frame.rounded_outline_alpha(card, 8.0, 1.0, theme::palette().accent, alpha);
         }
-        let kind = tabs
-            .text
-            .iter()
-            .find(|t| t.index == i)
-            .map_or(active_kind, |t| t.snapshot.kind);
+        let text = tabs.text.iter().find(|t| t.index == i);
+        let snapshot = text.map(|t| &t.snapshot);
+        let kind = snapshot.map_or(active_kind, |s| s.kind);
+        let path = snapshot.and_then(|s| s.path.as_deref()).map(Path::new);
         let color = if kind == TabKind::Folder {
             theme::palette().tab_folder_icon.rgb
         } else {
@@ -394,21 +394,17 @@ pub(super) fn draw_tab_strip(
                 TabKind::Bin => 2,
                 TabKind::Disk => 3,
             };
-            if kind != TabKind::Folder
-                || !appearance_assets::folder_icon(
-                    frame,
-                    appearance_assets::chrome_font(14.),
-                    [r[0] + 12., r[1] + dy, r[0] + 32., r[3] + dy],
-                    color,
-                    alpha,
-                )
-            {
-                frame.text_layout(
-                    &g.kinds[k],
-                    [r[0] + 12.0, r[1] + dy, r[0] + 32.0, r[3] + dy],
-                    color,
-                    alpha,
-                );
+            let icon = [r[0] + 12.0, r[1] + dy, r[0] + 32.0, r[3] + dy];
+            let size = appearance_assets::chrome_font(14.0);
+            let draw_chosen_icon = || {
+                let square = folder_icons::centered(icon, size);
+                folder_icons::draw(frame, path?, square, color, alpha)
+            };
+            let drawn = kind == TabKind::Folder
+                && (draw_chosen_icon().is_some()
+                    || appearance_assets::folder_icon(frame, size, icon, color, alpha));
+            if !drawn {
+                frame.text_layout(&g.kinds[k], icon, color, alpha);
             }
             if active || hot {
                 let mut close = l.closes[i];
@@ -556,6 +552,7 @@ impl App {
             || self.win.active().bin.dialog_open
             || self.win.services.ops.dialog.is_some()
             || self.win.services.ops.batch.is_some()
+            || self.icon_picker.is_some()
     }
     pub(super) fn strip_hover(&mut self, hit: Option<StripHit>) {
         if self.tabs.hover != hit {

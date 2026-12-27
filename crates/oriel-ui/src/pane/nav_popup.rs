@@ -59,6 +59,10 @@ impl Row {
             history_index: None,
         }
     }
+    /// Rows with an icon show a folder, unless a check mark takes its place.
+    pub fn shows_folder(&self) -> bool {
+        self.icon.is_some() && !self.checked
+    }
     pub fn height(&self) -> f32 {
         if self.separator {
             9.

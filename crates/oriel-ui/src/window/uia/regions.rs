@@ -58,8 +58,7 @@ fn next(order: &[Region], current: Region, reverse: bool) -> Option<Region> {
     )
 }
 pub(in crate::window) fn cycle(app: &mut App, reverse: bool) -> bool {
-    if app.palette.is_open()
-        || app.help.is_some()
+    if app.overlay_open()
         || app.nav_popup.popup.is_open()
         || app.win.active().git_bar.open
         || app.with_pane(|p, _| p.overlay_modal() || p.s.menu.is_open())

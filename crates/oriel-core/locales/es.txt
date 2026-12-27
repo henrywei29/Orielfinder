@@ -1293,3 +1293,86 @@ Settings_SidebarRestore	Restaurar el orden estándar
 Settings_SidebarRestorePrompt	Después no podrás recuperar el orden actual.
 Settings_SidebarRestoreConfirm	Restaurar
 Sidebar_MoveHome	Devolver a su grupo original
+Icon_Change	Cambiar icono…
+Icon_Pictures	Iconos
+Icon_Emoji	Emojis
+Icon_EmojiHint	Pega un emoji o pulsa Win + .
+Icon_Usual	Restaurar
+Icon_UsualColor	Color predeterminado
+Icon_Close	Cerrar
+Icon_FileKinds	Iconos y programas
+Icon_NoneInFile	Este archivo no tiene ningún icono
+Icon_NoEmoji	Windows no puede mostrar este emoji
+Icon_NotSaved	No se guardó el icono: {0}
+IconName_Folder	Carpeta
+IconName_FolderOpen	Carpeta abierta
+IconName_Archive	Archivador
+IconName_Inbox	Bandeja de entrada
+IconName_Home	Casa
+IconName_Building	Edificio
+IconName_Store	Tienda
+IconName_Bank	Banco
+IconName_Briefcase	Maletín
+IconName_Document	Documento
+IconName_Chart	Gráfico de barras
+IconName_Calendar	Calendario
+IconName_Mail	Sobre
+IconName_Money	Dinero
+IconName_ShoppingCart	Carrito de compra
+IconName_Printer	Impresora
+IconName_Book	Libro
+IconName_GraduationCap	Birrete
+IconName_Pencil	Lápiz
+IconName_Flask	Matraz
+IconName_Microscope	Microscopio
+IconName_Lightbulb	Bombilla
+IconName_Calculator	Calculadora
+IconName_Draft	Borrador
+IconName_Code	Código
+IconName_Terminal	Terminal
+IconName_Bug	Escarabajo
+IconName_Database	Base de datos
+IconName_Server	Servidor
+IconName_GitBranch	Rama
+IconName_Robot	Robot
+IconName_Cpu	Chip
+IconName_Music	Música
+IconName_Image	Imagen
+IconName_Camera	Cámara
+IconName_Film	Película
+IconName_Movie	Cine
+IconName_Microphone	Micrófono
+IconName_Headphones	Auriculares
+IconName_Palette	Paleta
+IconName_Gamepad	Mando de juego
+IconName_Football	Fútbol
+IconName_Trophy	Trofeo
+IconName_Gift	Regalo
+IconName_Cake	Tarta
+IconName_Cup	Taza
+IconName_Plane	Avión
+IconName_Map	Mapa
+IconName_Heart	Corazón
+IconName_Star	Estrella
+IconName_User	Persona
+IconName_Group	Personas
+IconName_Car	Coche
+IconName_Restaurant	Cubiertos
+IconName_TShirt	Camiseta
+IconName_Plant	Planta
+IconName_Download	Descarga
+IconName_Upload	Subida
+IconName_Cloud	Nube
+IconName_Lock	Candado
+IconName_Key	Llave
+IconName_Shield	Escudo
+IconName_Settings	Engranaje
+IconName_Tools	Herramientas
+IconName_Flag	Bandera
+IconName_Bookmark	Marcador
+IconName_Pushpin	Chincheta
+IconName_Time	Reloj
+IconName_Sun	Sol
+IconName_Moon	Luna
+IconName_Fire	Llama
+IconName_Earth	Tierra

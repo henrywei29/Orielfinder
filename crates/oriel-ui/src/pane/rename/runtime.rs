@@ -310,10 +310,9 @@ impl Pane<'_> {
             match outcome {
                 Ok(RenameOutcome::Renamed(record_)) => {
                     crate::window::git::invalidate(std::slice::from_ref(&job.target.folder));
-                    crate::window::tags::relocate_paths(vec![(
-                        record_.old_path.clone(),
-                        record_.new_path.clone(),
-                    )]);
+                    let moved = vec![(record_.old_path.clone(), record_.new_path.clone())];
+                    crate::window::folder_icons::relocate_paths(moved.clone());
+                    crate::window::tags::relocate_paths(moved);
                     record(ctx.diag, "rename_done", &[("name", &job.name)]);
                     let unchanged = self.s.rename.interaction == job.interaction;
                     let uia = crate::window::uia::active();

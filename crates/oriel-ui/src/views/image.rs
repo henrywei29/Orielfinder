@@ -1,4 +1,5 @@
 //! Shared thumbnail → system-icon drawing, with a cached icon while upload waits.
+use crate::window::folder_icons;
 use oriel_render::Frame;
 use oriel_shell::{thumbs::ThumbBitmap, IconBitmap};
 
@@ -90,7 +91,8 @@ fn draw_in_order(
 ) -> Option<[f32; 4]> {
     preferred().or_else(|| if pack() { None } else { shell() })
 }
-/// A thumbnail or per-file/custom folder bitmap always wins over a pack glyph.
+/// The icon the user chose wins over everything else. After it, a thumbnail or
+/// per-file/custom folder bitmap wins over a pack glyph.
 pub(crate) fn draw_entry_icon(
     frame: &Frame<'_>,
     rect: [f32; 4],
@@ -101,6 +103,13 @@ pub(crate) fn draw_entry_icon(
 ) -> Option<[f32; 4]> {
     let entry = model.entry(id)?;
     let (open, ink, opacity) = style;
+    if entry.is_dir() && folder_icons::any() {
+        let path = model.path_of(id)?;
+        let chosen = folder_icons::draw(frame, &path, rect, ink, opacity);
+        if chosen.is_some() {
+            return chosen;
+        }
+    }
     let thumb = model.thumbs.bitmap(id);
     let custom = model.icons.per_file_icon(id);
     draw_in_order(

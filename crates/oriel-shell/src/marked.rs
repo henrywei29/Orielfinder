@@ -1,7 +1,11 @@
 //! Annotation exports and "copy image" (M6.8, 08 §6.5): full-resolution image decode,
 //! the never-overwrite writer for `marked-files`, and the clipboard image (PNG + DIB).
 //! Worker threads only; every call initialises and releases its own COM apartment.
-use crate::{clipboard::hglobal_with, native::Apartment, thumbs, PreviewImage};
+use crate::{
+    clipboard::hglobal_with,
+    native::{self, Apartment},
+    thumbs, PreviewImage,
+};
 use oriel_preview::annotate::naming;
 use std::{
     fs::{self, OpenOptions},
@@ -16,9 +20,8 @@ use windows::{
         Graphics::Imaging::*,
         System::{
             Com::{
-                CoCreateInstance, StructuredStorage::CreateStreamOnHGlobal,
-                StructuredStorage::GetHGlobalFromStream, CLSCTX_INPROC_SERVER, STATFLAG_NONAME,
-                STATSTG,
+                StructuredStorage::CreateStreamOnHGlobal, StructuredStorage::GetHGlobalFromStream,
+                STATFLAG_NONAME, STATSTG,
             },
             DataExchange::{
                 CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard,
@@ -57,8 +60,7 @@ pub fn decode_icon_largest(path: &Path, max_pixels: u64) -> Result<PreviewImage>
     // SAFETY: local COM apartment and immutable file; bounded output copied out
     // before releasing the decoder, converter and apartment on this worker.
     unsafe {
-        let wic: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let wic = native::wic_factory()?;
         let name = windows::core::HSTRING::from(path.as_os_str());
         let decoder = wic.CreateDecoderFromFilename(
             &name,
@@ -75,30 +77,19 @@ pub fn decode_icon_largest(path: &Path, max_pixels: u64) -> Result<PreviewImage>
             let pixels = u64::from(width) * u64::from(height);
             if pixels > area && pixels <= max_pixels && width <= 16384 && height <= 16384 {
                 area = pixels;
-                best = Some((frame, width, height));
+                best = Some(frame);
             }
         }
-        let (frame, width, height) = best.ok_or_else(|| {
+        let frame = best.ok_or_else(|| {
             windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL)
         })?;
-        let converter = wic.CreateFormatConverter()?;
-        converter.Initialize(
-            &frame,
-            &GUID_WICPixelFormat32bppPBGRA,
-            WICBitmapDitherTypeNone,
-            None::<&IWICPalette>,
-            0.,
-            WICBitmapPaletteTypeMedianCut,
-        )?;
-        let stride = width * 4;
-        let mut pixels = vec![0; stride as usize * height as usize];
-        converter.CopyPixels(std::ptr::null(), stride, &mut pixels)?;
+        let bitmap = native::copy_bitmap(&native::premultiplied(&wic, &frame.cast()?)?)?;
         Ok(PreviewImage {
-            width,
-            height,
-            stride,
-            pixels: pixels.into(),
-            original: [width, height],
+            width: bitmap.width,
+            height: bitmap.height,
+            stride: bitmap.stride,
+            pixels: bitmap.pixels,
+            original: [bitmap.width, bitmap.height],
             orientation: 1,
         })
     }
@@ -135,8 +126,7 @@ fn png(pixels: &[u8], size: [u32; 2]) -> Result<Vec<u8>> {
     // SAFETY: COM objects and the memory stream live in this apartment and function;
     // the pixel slice outlives the synchronous WritePixels call.
     unsafe {
-        let wic: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let wic = native::wic_factory()?;
         let stream = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
         let encoder = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
         encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;

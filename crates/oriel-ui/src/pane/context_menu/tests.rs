@@ -34,6 +34,10 @@ fn uia_native_menu_access_keys_cover_labels_and_reserve_preferred_keys() {
         check(&file_menu(labels, &info("exe", 1, true)));
         check(&folder_menu(labels, &info("", 1, true), Some(false)));
         check(&favorite_menu(labels, true, false));
+        let folder = folder_menu(labels, &info("", 1, true), Some(false));
+        check(&with_change_icon(folder, labels));
+        let drive = drive_menu(labels, DriveKind::Fixed, false, None);
+        check(&with_change_icon(drive, labels));
         check(&blank_menu(
             labels,
             &BlankInfo {
@@ -78,6 +82,21 @@ fn copilot_setting_adds_only_the_requested_menu_item() {
             ..
         }
     )));
+}
+
+#[test]
+fn change_icon_comes_after_the_ways_to_open_and_the_color_label() {
+    let mut info = info("", 1, true);
+    info.tag = Some(oriel_core::tags::FolderTagColor::Red);
+    let folder = folder_menu(&ZH, &info, Some(false));
+    let folder = rows(&with_change_icon(folder, &ZH));
+    assert_eq!(folder[..2], ["Open(O)", "OpenInNewTab"]);
+    let label = folder.iter().position(|row| row.starts_with("ColorTag>"));
+    assert_eq!(folder[label.unwrap() + 1], "ChangeIcon");
+
+    let drive = drive_menu(&ZH, DriveKind::Fixed, false, Some("10 GB".into()));
+    let drive = rows(&with_change_icon(drive, &ZH));
+    assert_eq!(drive[..3], ["Open(O)", "OpenInNewTab", "ChangeIcon"]);
 }
 
 /// (command, access key, enabled, radio-checked) of the top level; `Sub` / separator

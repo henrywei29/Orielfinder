@@ -964,6 +964,10 @@ impl App {
                     changed(self, true);
                 } else if let Some(step) = step.strip_prefix("tags:") {
                     self.test_tag_step(step);
+                } else if let Some(step) = step.strip_prefix("icon:") {
+                    folder_icons::test_hook::run(self.hwnd, step);
+                } else if let Some(step) = step.strip_prefix("picker:") {
+                    icon_picker::test_hook::schedule(self.hwnd, step);
                 } else if let Some(step) = step.strip_prefix("fav:") {
                     self.test_favorite_step(step);
                 } else if let Some(step) = step.strip_prefix("side:") {

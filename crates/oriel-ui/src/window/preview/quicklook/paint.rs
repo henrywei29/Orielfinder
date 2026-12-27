@@ -781,9 +781,15 @@ impl Visuals<'_> {
         let y = self.card_top;
         frame.clip(self.rect);
         let result = self.state.result.as_ref().unwrap();
-        let icon_drawn = if let Some(icon) = &result.icon {
+        let icon_rect = [x - 36.0, y + 4.0, x + 36.0, y + 76.0];
+        let target = &result.request.target;
+        let has_chosen_icon = target.folder
+            && folder_icons::draw(frame, &target.path, icon_rect, self.palette.ink, 1.0).is_some();
+        let icon_drawn = if has_chosen_icon {
+            true
+        } else if let Some(icon) = &result.icon {
             frame.bitmap(
-                [x - 36.0, y + 4.0, x + 36.0, y + 76.0],
+                icon_rect,
                 icon.width,
                 icon.height,
                 icon.stride,

@@ -561,16 +561,7 @@ impl App {
         self.palette.opened_at = Some((started, self.palette.results.len()));
         self.palette.query_paint = None;
 
-        // Release focus from address/search/filter editors so no background caret remains lit.
-        self.search.release_focus();
-        self.hide_search_tooltip();
-        self.win.active_mut().filter_bar.focus = None;
-        if self.ui.input.focused == Some(self.ui.path) {
-            self.ui
-                .input
-                .focus(&self.ui.tree, Some(self.ui.content), false);
-        }
-
+        self.leave_text_boxes();
         self.update_palette_geometry();
         changed(self, true);
     }
@@ -810,14 +801,10 @@ pub(super) fn close_and_focus_main() -> bool {
         a.palette.results.clear();
         a.palette.query.clear();
         changed(a, true);
-        Some((
-            a.hwnd,
-            a.palette.edit.as_ref().map(|e| e.hwnd),
-            a.win.active().filter_bar.open,
-        ))
+        Some((a.hwnd, a.palette.edit.as_ref().map(|e| e.hwnd)))
     })
     .flatten();
-    let Some((main, edit_hwnd, filter_open)) = closed else {
+    let Some((main, edit_hwnd)) = closed else {
         return false;
     };
     if let Some(edit_hwnd) = edit_hwnd {
@@ -828,11 +815,7 @@ pub(super) fn close_and_focus_main() -> bool {
             let _ = ShowWindow(edit_hwnd, SW_HIDE);
         }
     }
-    edit::focus(main, false);
-    if filter_open {
-        let _ = platform::post(main, filter::WM_FILTER_SYNC);
-    }
-    with_app(|a| a.schedule_search_sync());
+    overlay::return_to_window(main);
     true
 }
 
@@ -985,16 +968,6 @@ pub(super) fn sync() -> LRESULT {
         if !a.palette.open || !a.first_frame || a.closing {
             return None;
         }
-        let hide_others: Vec<HWND> = [
-            a.edit.as_ref().map(|e| e.hwnd),
-            a.filter_edit.as_ref().map(|e| e.hwnd),
-            a.password.hwnd(),
-            a.rename_edit.as_ref().map(|e| e.hwnd),
-            a.search.edit_hwnd(),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
         let dpi = a.g.dpi() as u32;
         let placeholder = a.win.active().model.strings.palette_placeholder();
         let need_cue = a.palette.cue_banner != placeholder;
@@ -1013,7 +986,6 @@ pub(super) fn sync() -> LRESULT {
             placeholder,
             need_cue,
             need_layout,
-            hide_others,
             a.diag.clone(),
             a.win
                 .active()
@@ -1034,7 +1006,6 @@ pub(super) fn sync() -> LRESULT {
         placeholder,
         need_cue,
         need_layout,
-        hide_others,
         diag,
         name,
     )) = state
@@ -1042,15 +1013,7 @@ pub(super) fn sync() -> LRESULT {
         return LRESULT(0);
     };
 
-    for hwnd in hide_others {
-        // SAFETY: UI-owned child EDITs; APP borrow is released.
-        unsafe {
-            if IsWindow(hwnd).as_bool() && IsWindowVisible(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_HIDE);
-            }
-        }
-    }
-
+    overlay::hide_text_boxes();
     let [l, t, r, b] = rect_arr;
     let rect = Rect {
         left: l,

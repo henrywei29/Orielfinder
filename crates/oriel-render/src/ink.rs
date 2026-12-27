@@ -4,11 +4,8 @@
 //! widths, radii and text sizes are page-width fractions too, so one uniform scale maps
 //! a page to pixels and strokes never distort.
 use super::*;
-use std::sync::OnceLock;
+use crate::offscreen::{d2d_factory, software_target, wic, write_factory, Com};
 use windows::Win32::Graphics::Imaging::*;
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
-};
 
 const FONT: PCWSTR = w!("Microsoft YaHei");
 
@@ -143,11 +140,6 @@ fn text_layout(write: &IDWriteFactory, text: &str, size: f32) -> Result<IDWriteT
     }
 }
 
-fn shared_write() -> Result<IDWriteFactory> {
-    // SAFETY: the shared factory is free-threaded and process-wide.
-    unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }
-}
-
 fn rgba(color: u32, alpha: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         a: alpha.clamp(0.0, 1.0),
@@ -172,7 +164,7 @@ fn draw_marks(
             cache.stroke = Some(round_stroke(&factory)?);
         }
         let stroke = cache.stroke.clone();
-        let write = shared_write()?;
+        let write = write_factory()?;
         if cache.entries.len() < marks.len() {
             cache.entries.resize_with(marks.len(), || None);
         }
@@ -554,50 +546,6 @@ fn icon_geometry(factory: &ID2D1Factory, commands: &[IconCommand]) -> Result<ID2
     }
 }
 
-struct Com(bool);
-
-impl Com {
-    fn init() -> Self {
-        // SAFETY: balanced below; an apartment of another kind is kept (no uninit).
-        Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() })
-    }
-}
-
-impl Drop for Com {
-    fn drop(&mut self) {
-        if self.0 {
-            // SAFETY: matches the successful CoInitializeEx on this thread.
-            unsafe { CoUninitialize() };
-        }
-    }
-}
-
-fn wic() -> Result<IWICImagingFactory> {
-    // SAFETY: COM is initialised on this thread by the caller's guard.
-    unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
-}
-
-fn d2d_factory() -> Result<ID2D1Factory> {
-    static MULTI: OnceLock<Option<ID2D1Factory1Holder>> = OnceLock::new();
-    let holder = MULTI.get_or_init(|| {
-        // SAFETY: a multithreaded factory may be used from every burn worker.
-        unsafe { D2D1CreateFactory::<ID2D1Factory1>(D2D1_FACTORY_TYPE_MULTI_THREADED, None) }
-            .ok()
-            .map(ID2D1Factory1Holder)
-    });
-    holder
-        .as_ref()
-        .map(|h| h.0.clone().into())
-        .ok_or_else(|| Error::from(E_FAIL))
-}
-
-/// The multithreaded factory is free-threaded by contract.
-struct ID2D1Factory1Holder(ID2D1Factory1);
-// SAFETY: D2D1_FACTORY_TYPE_MULTI_THREADED factories serialise access internally.
-unsafe impl Send for ID2D1Factory1Holder {}
-// SAFETY: as above.
-unsafe impl Sync for ID2D1Factory1Holder {}
-
 const PREVIEW_MAX_SIDE: u32 = 1600;
 
 fn preview_size(size: [u32; 2]) -> [u32; 2] {
@@ -692,18 +640,7 @@ fn burn_with_block(pixels: &mut [u8], size: [u32; 2], marks: &[InkMark], block: 
     unsafe {
         let bitmap =
             wic.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat32bppPBGRA, stride, pixels)?;
-        let props = D2D1_RENDER_TARGET_PROPERTIES {
-            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-            },
-            dpiX: 96.0,
-            dpiY: 96.0,
-            usage: D2D1_RENDER_TARGET_USAGE_NONE,
-            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
-        };
-        let target = factory.CreateWicBitmapRenderTarget(&bitmap, &props)?;
+        let target = software_target(&factory, &bitmap)?;
         target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         let brush = target.CreateSolidColorBrush(&rgb(0), None)?;
         let transform = windows::Foundation::Numerics::Matrix3x2 {
@@ -835,18 +772,7 @@ unsafe fn shape_mask(
             &GUID_WICPixelFormat32bppPBGRA,
             WICBitmapCacheOnDemand,
         )?;
-        let props = D2D1_RENDER_TARGET_PROPERTIES {
-            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-            },
-            dpiX: 96.0,
-            dpiY: 96.0,
-            usage: D2D1_RENDER_TARGET_USAGE_NONE,
-            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
-        };
-        let target = factory.CreateWicBitmapRenderTarget(&bitmap, &props)?;
+        let target = software_target(factory, &bitmap)?;
         let brush = target.CreateSolidColorBrush(
             &D2D1_COLOR_F {
                 r: 1.,

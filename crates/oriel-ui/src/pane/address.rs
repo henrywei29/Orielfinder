@@ -542,6 +542,20 @@ impl AddressBar {
             .then(|| self.segments.get(index).map(|s| s.path.clone()))
             .flatten()
     }
+    /// Only where a folder is shown as an icon anyway, others show their name.
+    /// False if the user did not choose an icon for it.
+    fn draw_chosen_icon(&self, frame: &Frame<'_>, segment: usize, rect: [f32; 4]) -> bool {
+        use crate::window::{appearance_assets, folder_icons};
+        let shows_icon =
+            self.segment_icons[segment].is_some() || appearance_assets::has_icon_pack();
+        if self.location != Location::Folder || !shows_icon {
+            return false;
+        }
+        let path = &self.segments[segment].path;
+        let size = appearance_assets::metrics().address_icon_font();
+        let ink = theme::palette().text_primary.rgb;
+        folder_icons::draw(frame, path, folder_icons::centered(rect, size), ink, 1.).is_some()
+    }
     pub fn draw(&self, frame: &Frame<'_>, ui: &Demo, bank: &crate::demo::Bank, editing: bool) {
         let scale = self.dpi.max(96) as f32 / 96.0;
         for (i, id) in bank.nav().into_iter().chain(bank.copy).enumerate() {
@@ -608,11 +622,15 @@ impl AddressBar {
                 );
             }
             let icon = p.segment.and_then(|i| self.segment_icons[i].as_ref());
-            if let Some(icon) = icon {
+            let has_chosen_icon = p
+                .segment
+                .is_some_and(|i| self.draw_chosen_icon(frame, i, p.rect));
+            if let Some(icon) = icon.filter(|_| !has_chosen_icon) {
                 frame.text_layout(icon, p.rect, theme::palette().accent.rgb, 1.);
             }
             let packed_icon = icon.is_none()
                 && p.segment.is_some()
+                && !has_chosen_icon
                 && crate::window::appearance_assets::structural_icon(
                     frame,
                     |g| {
@@ -633,7 +651,7 @@ impl AddressBar {
                     theme::palette().text_secondary.rgb,
                     1.,
                 );
-            if icon.is_none() && !packed_icon {
+            if icon.is_none() && !packed_icon && !has_chosen_icon {
                 frame.text_layout(
                     &p.text,
                     [

@@ -921,6 +921,7 @@ impl Pane<'_> {
             self.w.ops.shelf_done.push((job, pairs.clone()));
         }
         if !pairs.is_empty() {
+            crate::window::folder_icons::relocate_paths(pairs.clone());
             crate::window::tags::relocate_paths(pairs);
         } else if !outcome.affected_paths.is_empty() {
             crate::window::tags::files_changed();

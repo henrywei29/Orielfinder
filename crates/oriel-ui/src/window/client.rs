@@ -291,8 +291,18 @@ pub(super) fn keyboard_menu(hwnd: HWND) -> LRESULT {
     }
     LRESULT(0)
 }
-pub(super) fn show_menu(hwnd: HWND, popup: crate::pane::menus::Popup, started: std::time::Instant) {
-    use crate::pane::{context_menu::Cmd, menus::Origin};
+pub(super) fn show_menu(
+    hwnd: HWND,
+    mut popup: crate::pane::menus::Popup,
+    started: std::time::Instant,
+) {
+    use crate::pane::{
+        context_menu::{with_change_icon, Cmd},
+        menus::Origin,
+    };
+    if !popup.origin.places_with_icons().is_empty() {
+        popup.nodes = with_change_icon(popup.nodes, platform::strings());
+    }
     let owner = with_app(|a| {
         let pane = match &popup.origin {
             Origin::Toolbar { pane, .. } => *pane,
@@ -325,6 +335,10 @@ pub(super) fn show_menu(hwnd: HWND, popup: crate::pane::menus::Popup, started: s
         }
         if cmd == Some(Cmd::RestoreSidebarOrder) {
             restore_prompt = Some(a.restore_sidebar_order_dialog());
+            return;
+        }
+        if cmd == Some(Cmd::ChangeIcon) {
+            a.open_icon_picker(origin.places_with_icons().to_vec());
             return;
         }
         if a.network_menu(&origin, cmd.as_ref())
@@ -387,7 +401,7 @@ pub(super) fn content_focused() -> bool {
     with_app(|a| a.ui.input.focused == Some(a.ui.content)).unwrap_or(false)
 }
 pub(super) fn edit_blur() -> LRESULT {
-    if with_app(|a| a.help.is_some() || a.palette.is_open()).unwrap_or(false) {
+    if with_app(|a| a.overlay_open()).unwrap_or(false) {
         return LRESULT(0);
     }
     let session = with_app(|a| Some((a.edit.as_ref()?.hwnd, a.edit_owner?))).flatten();

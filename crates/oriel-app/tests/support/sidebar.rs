@@ -2,7 +2,7 @@
 #![allow(dead_code)] // Each test file uses only some of these.
 use crate::{
     client::Client,
-    support::{Fixture, Run},
+    support::{count, Fixture, Run},
 };
 use oriel_core::json::Value;
 use std::{
@@ -222,24 +222,70 @@ pub fn hover_files(run: &mut Run, cell: &str, path: &Path, wanted: &[&str]) {
     }
 }
 
+/// Right-clicks a row and picks a command from the menu that really opens.
+pub fn pick_in_menu(run: &mut Run, row: &str, command: &str) {
+    let (x, y) = center(&cells(&state(run)), row);
+    let xy = LPARAM((y as isize) << 16 | x as isize);
+    // The menu loop runs inside the posted message, so nobody waits for it here.
+    // SAFETY: integer-only messages posted to our own isolated child window.
+    pick(run, command, |run| unsafe {
+        PostMessageW(run.hwnd(), WM_RBUTTONDOWN, WPARAM(2), xy).unwrap();
+        PostMessageW(run.hwnd(), WM_RBUTTONUP, WPARAM(0), xy).unwrap();
+    });
+}
+
+/// Right-clicks an entry of the open folder and picks a command.
+pub fn pick_in_file_menu(run: &mut Run, name: &str, command: &str) {
+    pick(run, command, |run| run.hook(&format!("menu:item={name}")));
+}
+
+/// Windows closes a menu when another window comes to the front, and the other
+/// tests open theirs at the same time. Then the menu has to be opened again.
+fn pick(run: &mut Run, command: &str, open_menu: impl Fn(&Run)) {
+    const ATTEMPTS: usize = 5;
+    let before = count(&run.events(), "context_menu_app");
+    for _ in 0..ATTEMPTS {
+        run.hook(&format!("menupick:{command}"));
+        open_menu(run);
+        let until = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < until {
+            if count(&run.events(), "context_menu_app") > before {
+                return;
+            }
+            sleep(Duration::from_millis(20));
+        }
+    }
+    panic!("no menu stayed open for {command}");
+}
+
+/// Off the screen as well.
+pub fn open_second_window(run: &mut Run) -> HWND {
+    run.hook("key:Ctrl+N");
+    let events = run.wait(|events| count(events, "first_frame") >= 2);
+    let second = |e: &&Value| e["event"] == "window_created" && e["window"] == "2";
+    let created = events.iter().find(second).unwrap();
+    let hwnd = created["hwnd"].as_str().unwrap().parse::<isize>().unwrap();
+    let hwnd = HWND(hwnd as _);
+    park(hwnd);
+    hwnd
+}
+
 #[link(name = "user32")]
 unsafe extern "system" {
     fn PrintWindow(hwnd: HWND, dc: HDC, flags: u32) -> BOOL;
 }
 
+// The UIA client holds the COM apartment.
+fn imaging_factory() -> IWICImagingFactory {
+    // SAFETY: plain COM activation without shared state.
+    unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap() }
+}
+
 // PW_RENDERFULLCONTENT captures only the test window, even when partially obscured.
-pub fn capture(hwnd: HWND, output: &Path) {
-    use std::os::windows::ffi::OsStrExt;
-    let path = output
-        .as_os_str()
-        .encode_wide()
-        .chain([0])
-        .collect::<Vec<_>>();
-    // SAFETY: the UIA client holds the COM apartment. Each GDI handle is released
-    // once after the bitmap is deselected. WIC copies its pixels before deletion.
+fn picture_of(factory: &IWICImagingFactory, hwnd: HWND) -> IWICBitmap {
+    // SAFETY: each GDI handle is released once after the bitmap is deselected.
+    // WIC copies its pixels before deletion.
     unsafe {
-        let factory: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
         let mut r = RECT::default();
         GetWindowRect(hwnd, &mut r).unwrap();
         let src = GetWindowDC(hwnd);
@@ -254,6 +300,51 @@ pub fn capture(hwnd: HWND, output: &Path) {
             factory.CreateBitmapFromHBITMAP(bitmap, HPALETTE::default(), WICBitmapIgnoreAlpha);
         let _ = DeleteObject(bitmap);
         assert!(printed.as_bool());
+        image.unwrap()
+    }
+}
+
+/// What a window shows, from its top left corner including the frame.
+pub struct Pixels {
+    pub width: usize,
+    /// Blue, green, red and an unused byte each, row by row.
+    pub values: Vec<[u8; 4]>,
+}
+
+pub fn pixels(hwnd: HWND) -> Pixels {
+    let picture = picture_of(&imaging_factory(), hwnd);
+    let (mut width, mut height) = (0, 0);
+    // SAFETY: the buffer holds exactly the rows WIC is asked to copy.
+    let bytes = unsafe {
+        picture.GetSize(&mut width, &mut height).unwrap();
+        assert_eq!(
+            picture.GetPixelFormat().unwrap(),
+            GUID_WICPixelFormat32bppBGR
+        );
+        let mut bytes = vec![0; (width * height * 4) as usize];
+        let everything = std::ptr::null();
+        picture
+            .CopyPixels(everything, width * 4, &mut bytes)
+            .unwrap();
+        bytes
+    };
+    Pixels {
+        width: width as usize,
+        values: bytes.as_chunks::<4>().0.to_vec(),
+    }
+}
+
+pub fn capture(hwnd: HWND, output: &Path) {
+    use std::os::windows::ffi::OsStrExt;
+    let path = output
+        .as_os_str()
+        .encode_wide()
+        .chain([0])
+        .collect::<Vec<_>>();
+    let factory = imaging_factory();
+    let picture = picture_of(&factory, hwnd);
+    // SAFETY: the path outlives the call that opens it.
+    unsafe {
         let stream = factory.CreateStream().unwrap();
         stream
             .InitializeFromFilename(windows::core::PCWSTR(path.as_ptr()), 0x4000_0000)
@@ -268,9 +359,7 @@ pub fn capture(hwnd: HWND, output: &Path) {
         encoder.CreateNewFrame(&mut frame, &mut bag).unwrap();
         let frame = frame.unwrap();
         frame.Initialize(bag.as_ref()).unwrap();
-        frame
-            .WriteSource(&image.unwrap(), std::ptr::null())
-            .unwrap();
+        frame.WriteSource(&picture, std::ptr::null()).unwrap();
         frame.Commit().unwrap();
         encoder.Commit().unwrap();
     }

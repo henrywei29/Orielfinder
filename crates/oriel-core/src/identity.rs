@@ -28,6 +28,9 @@ pub struct Identity {
     pub connections_file_name: &'static str,
     pub credentials_file_name: &'static str,
     pub folder_tags_file_name: &'static str,
+    pub folder_icons_file_name: &'static str,
+    /// Icons taken from other files, beside `folder_icons_file_name`.
+    pub folder_icon_images_dir_name: &'static str,
     pub favorites_snapshot_file_name: &'static str,
     pub data_dir_name: &'static str,
     pub mutex_name: &'static str,
@@ -59,6 +62,8 @@ pub const DEV: Identity = Identity {
     connections_file_name: "connections.json",
     credentials_file_name: "credentials.dat",
     folder_tags_file_name: "folder-tags.json",
+    folder_icons_file_name: "folder-icons.json",
+    folder_icon_images_dir_name: "folder-icons",
     favorites_snapshot_file_name: "favorites-snapshot.json",
     archive_staging_prefix: "OrielFolderDevArchive_",
     archive_open_dir: "OrielFolderDev_Archive",
@@ -91,6 +96,8 @@ pub const RELEASE: Identity = Identity {
     connections_file_name: "connections.json",
     credentials_file_name: "credentials.dat",
     folder_tags_file_name: "folder-tags.json",
+    folder_icons_file_name: "folder-icons.json",
+    folder_icon_images_dir_name: "folder-icons",
     favorites_snapshot_file_name: "favorites-snapshot.json",
     archive_staging_prefix: "OrielFolderArchive_",
     archive_open_dir: "OrielFolder_Archive",
@@ -309,6 +316,10 @@ mod tests {
         assert_eq!(RELEASE.name_index_file_name, DEV.name_index_file_name);
         assert_eq!(DEV.folder_tags_file_name, "folder-tags.json");
         assert_eq!(RELEASE.folder_tags_file_name, "folder-tags.json");
+        for identity in [DEV, RELEASE] {
+            assert_eq!(identity.folder_icons_file_name, "folder-icons.json");
+            assert_eq!(identity.folder_icon_images_dir_name, "folder-icons");
+        }
         assert_ne!(DEV.data_dir_name, RELEASE.data_dir_name);
     }
     #[test]

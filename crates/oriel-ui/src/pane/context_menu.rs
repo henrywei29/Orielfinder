@@ -14,6 +14,7 @@ pub enum Cmd {
     ClearRecent,
     Favorite(bool),
     ColorTag(oriel_core::tags::FolderTagColor),
+    ChangeIcon,
     OpenContainingFolder,
     OpenInNewTab,
     DiskUsage,
@@ -131,6 +132,7 @@ pub mod glyph {
     pub const EJECT: u16 = 0xF847;
     pub const DISCONNECT: u16 = 0xE8CD;
     pub const DRIVE: u16 = 0xEDA2;
+    pub const PERSONALIZE: u16 = 0xE771;
 }
 
 /// Labels the model needs (the UI language's strings; tests pass their own).
@@ -361,6 +363,27 @@ pub fn with_disk_usage(mut nodes: Vec<Node>, labels: &dyn Labels) -> Vec<Node> {
         .or_else(|| at(Cmd::OpenTerminal))
         .unwrap_or(0);
     nodes.insert(index, item(labels, Cmd::DiskUsage, None, Some(0xEB05)));
+    nodes
+}
+/// Adds "change icon" to a menu of folders, drives or network places, behind
+/// the ways to open them and the color label.
+pub fn with_change_icon(mut nodes: Vec<Node>, labels: &dyn Labels) -> Vec<Node> {
+    let opens_or_labels = |node: &&Node| match node {
+        Node::Item { cmd, .. } => matches!(
+            cmd,
+            Cmd::Open
+                | Cmd::OpenInNewTab
+                | Cmd::OpenContainingFolder
+                | Cmd::OpenTerminal
+                | Cmd::DiskUsage
+                | Cmd::Copilot
+        ),
+        Node::Sub { kind, .. } => *kind == SubKind::ColorTag,
+        Node::Loading(_) | Node::Separator => false,
+    };
+    let index = nodes.iter().take_while(opens_or_labels).count();
+    let change_icon = item(labels, Cmd::ChangeIcon, None, Some(glyph::PERSONALIZE));
+    nodes.insert(index, change_icon);
     nodes
 }
 /// One item of the disk usage page.

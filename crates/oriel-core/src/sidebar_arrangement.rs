@@ -117,7 +117,8 @@ impl Hash for EntryId {
     }
 }
 
-fn without_user_name(root: &str, connection: Option<&str>) -> String {
+/// The one rule for keeping user names out of the files OrielFolder saves.
+pub(crate) fn without_user_name(root: &str, connection: Option<&str>) -> String {
     if let Some((scheme, rest)) = root.split_once("://") {
         let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
         if let Some((_, host)) = rest[..end].rsplit_once('@') {

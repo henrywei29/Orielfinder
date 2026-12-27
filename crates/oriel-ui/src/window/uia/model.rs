@@ -985,7 +985,17 @@ pub(super) fn act(app: &mut App, id: Node, action: Action) -> Result<()> {
                 return Ok(());
             }
         }
-        chrome::focus(app, id)?;
+        if let Kind::Chrome {
+            surface: node::Surface::IconPicker,
+            index,
+            sub,
+        } = id.kind
+        {
+            chrome::element(app, id)?;
+            app.focus_icon_picker_element(index, sub);
+        } else {
+            chrome::focus(app, id)?;
+        }
         if matches!(action, Action::Select | Action::Add) {
             let link = LINK
                 .with(|s| s.borrow().clone())

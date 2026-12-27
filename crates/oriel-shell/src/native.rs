@@ -47,6 +47,69 @@ impl Drop for Apartment {
     }
 }
 
+/// Call on a thread with an initialized apartment.
+pub(crate) fn wic_factory() -> Result<IWICImagingFactory> {
+    // SAFETY: plain in-process activation; the factory stays on this thread.
+    unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
+}
+
+/// The image as premultiplied BGRA, the format Direct2D draws.
+pub(crate) fn premultiplied(
+    wic: &IWICImagingFactory,
+    source: &IWICBitmapSource,
+) -> Result<IWICBitmapSource> {
+    // SAFETY: all objects belong to the calling thread; no palette is needed.
+    unsafe {
+        let converter = wic.CreateFormatConverter()?;
+        converter.Initialize(
+            source,
+            &GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapDitherTypeNone,
+            None::<&IWICPalette>,
+            0.,
+            WICBitmapPaletteTypeMedianCut,
+        )?;
+        converter.cast()
+    }
+}
+
+/// Only for making images smaller: this filter blurs what it enlarges.
+pub(crate) fn scaled_down(
+    wic: &IWICImagingFactory,
+    source: &IWICBitmapSource,
+    [width, height]: [u32; 2],
+) -> Result<IWICBitmapSource> {
+    // SAFETY: all objects belong to the calling thread; the size is not zero.
+    unsafe {
+        let scaler = wic.CreateBitmapScaler()?;
+        scaler.Initialize(source, width, height, WICBitmapInterpolationModeFant)?;
+        scaler.cast()
+    }
+}
+
+pub(crate) fn image_size(source: &IWICBitmapSource) -> Result<[u32; 2]> {
+    let (mut width, mut height) = (0, 0);
+    // SAFETY: live source and output pointers.
+    unsafe { source.GetSize(&mut width, &mut height)? };
+    Ok([width, height])
+}
+
+/// Copies a premultiplied image out, so that no COM object leaves its thread.
+/// The caller has already limited the size.
+pub(crate) fn copy_bitmap(source: &IWICBitmapSource) -> Result<IconBitmap> {
+    let [width, height] = image_size(source)?;
+    let stride = width * 4;
+    let mut pixels = vec![0; stride as usize * height as usize];
+    // SAFETY: the buffer holds exactly stride * height bytes.
+    unsafe { source.CopyPixels(std::ptr::null(), stride, &mut pixels)? };
+    Ok(IconBitmap {
+        width,
+        height,
+        stride,
+        pixels: pixels.into(),
+    })
+}
+
 struct OwnedIcon(HICON);
 
 impl Drop for OwnedIcon {
@@ -214,18 +277,9 @@ fn initialize_system_lists() -> Result<()> {
 impl Native {
     pub(crate) fn new() -> Result<Self> {
         initialize_system_lists()?;
-        // SAFETY: worker's apartment was successfully initialized; factory remains
-        // on that thread and is dropped before CoUninitialize.
-        let wic = unsafe {
-            CoCreateInstance(
-                &CLSID_WICImagingFactory,
-                None::<&windows::core::IUnknown>,
-                CLSCTX_INPROC_SERVER,
-            )?
-        };
         Ok(Self {
             lists: HashMap::new(),
-            wic,
+            wic: wic_factory()?,
         })
     }
 
@@ -276,26 +330,8 @@ impl Native {
         // SAFETY: icon lives through conversion; WIC object stays on the worker STA.
         let bitmap = unsafe { self.wic.CreateBitmapFromHICON(icon.0) }
             .map_err(|e| Error::new(e.code(), "CreateBitmapFromHICON failed"))?;
-        let source: IWICBitmapSource = bitmap.cast()?;
-        // SAFETY: live factory on its creating STA.
-        let converter = unsafe { self.wic.CreateFormatConverter()? };
-        // SAFETY: valid source, standard destination format, no palette required.
-        unsafe {
-            converter.Initialize(
-                &source,
-                &GUID_WICPixelFormat32bppPBGRA,
-                WICBitmapDitherTypeNone,
-                None::<&IWICPalette>,
-                0.0,
-                WICBitmapPaletteTypeMedianCut,
-            )?;
-        }
-        let mut output: IWICBitmapSource = converter.cast()?;
-        let (mut width, mut height) = (0, 0);
-        // SAFETY: valid WIC source and live output pointers.
-        unsafe {
-            output.GetSize(&mut width, &mut height)?;
-        }
+        let mut output = premultiplied(&self.wic, &bitmap.cast()?)?;
+        let [width, height] = image_size(&output)?;
         if width < px || height < px {
             return Err(Error::new(
                 E_FAIL,
@@ -303,27 +339,9 @@ impl Native {
             ));
         }
         if width != px || height != px {
-            // SAFETY: live factory in its STA; scaler remains local.
-            let scaler = unsafe { self.wic.CreateBitmapScaler()? };
-            // SAFETY: valid premultiplied source and positive, bounded dimensions.
-            // Fant only downsamples here; never enlarge a small-list icon.
-            unsafe {
-                scaler.Initialize(&output, px, px, WICBitmapInterpolationModeFant)?;
-            }
-            output = scaler.cast()?;
+            output = scaled_down(&self.wic, &output, [px, px])?;
         }
-        let stride = px * 4;
-        let mut pixels = vec![0; (stride * px) as usize];
-        // SAFETY: whole image fits the exact allocated stride*height buffer; px<=256.
-        unsafe {
-            output.CopyPixels(std::ptr::null(), stride, &mut pixels)?;
-        }
-        Ok(IconBitmap {
-            width: px,
-            height: px,
-            stride,
-            pixels: pixels.into(),
-        })
+        copy_bitmap(&output)
     }
 }
 

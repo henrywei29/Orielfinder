@@ -314,7 +314,11 @@ impl App {
                         };
                         (Some(card.path.clone()), cmd)
                     };
-                    p.menu_command(ctx, Origin::Recent(path), [0, 0], Some(cmd));
+                    let origin = Origin::Recent {
+                        path,
+                        is_folder: false,
+                    };
+                    p.menu_command(ctx, origin, [0, 0], Some(cmd));
                 });
                 return true;
             }

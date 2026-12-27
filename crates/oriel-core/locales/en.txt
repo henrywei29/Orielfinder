@@ -1294,3 +1294,86 @@ Settings_SidebarRestore	Restore standard order
 Settings_SidebarRestorePrompt	Your current order cannot be recovered afterwards.
 Settings_SidebarRestoreConfirm	Restore
 Sidebar_MoveHome	Move back to original group
+Icon_Change	Change icon…
+Icon_Pictures	Icons
+Icon_Emoji	Emoji
+Icon_EmojiHint	Paste an emoji, or press Win + .
+Icon_Usual	Restore default
+Icon_UsualColor	Default color
+Icon_Close	Close
+Icon_FileKinds	Icons and programs
+Icon_NoneInFile	This file has no icon
+Icon_NoEmoji	Windows cannot show this emoji
+Icon_NotSaved	The icon was not saved: {0}
+IconName_Folder	Folder
+IconName_FolderOpen	Open folder
+IconName_Archive	Archive box
+IconName_Inbox	Inbox
+IconName_Home	House
+IconName_Building	Building
+IconName_Store	Shop
+IconName_Bank	Bank
+IconName_Briefcase	Briefcase
+IconName_Document	Document
+IconName_Chart	Bar chart
+IconName_Calendar	Calendar
+IconName_Mail	Envelope
+IconName_Money	Money
+IconName_ShoppingCart	Shopping cart
+IconName_Printer	Printer
+IconName_Book	Book
+IconName_GraduationCap	Graduation cap
+IconName_Pencil	Pencil
+IconName_Flask	Flask
+IconName_Microscope	Microscope
+IconName_Lightbulb	Light bulb
+IconName_Calculator	Calculator
+IconName_Draft	Draft
+IconName_Code	Code
+IconName_Terminal	Terminal
+IconName_Bug	Beetle
+IconName_Database	Database
+IconName_Server	Server
+IconName_GitBranch	Branch
+IconName_Robot	Robot
+IconName_Cpu	Chip
+IconName_Music	Music
+IconName_Image	Picture
+IconName_Camera	Camera
+IconName_Film	Film strip
+IconName_Movie	Movie
+IconName_Microphone	Microphone
+IconName_Headphones	Headphones
+IconName_Palette	Palette
+IconName_Gamepad	Game controller
+IconName_Football	Football
+IconName_Trophy	Trophy
+IconName_Gift	Gift
+IconName_Cake	Cake
+IconName_Cup	Cup
+IconName_Plane	Airplane
+IconName_Map	Map
+IconName_Heart	Heart
+IconName_Star	Star
+IconName_User	Person
+IconName_Group	People
+IconName_Car	Car
+IconName_Restaurant	Cutlery
+IconName_TShirt	T-shirt
+IconName_Plant	Plant
+IconName_Download	Download
+IconName_Upload	Upload
+IconName_Cloud	Cloud
+IconName_Lock	Lock
+IconName_Key	Key
+IconName_Shield	Shield
+IconName_Settings	Gear
+IconName_Tools	Tools
+IconName_Flag	Flag
+IconName_Bookmark	Bookmark
+IconName_Pushpin	Pushpin
+IconName_Time	Clock
+IconName_Sun	Sun
+IconName_Moon	Moon
+IconName_Fire	Flame
+IconName_Earth	Globe

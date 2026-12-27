@@ -19,14 +19,14 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::{
-    core::{implement, Interface, HRESULT, PCWSTR},
+    core::{implement, Interface, HRESULT, HSTRING, PCWSTR},
     Win32::{
         Foundation::{ERROR_CLOUD_FILE_NOT_SUPPORTED, E_ABORT, E_FAIL},
         System::{
             Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER},
             Threading::GetCurrentThreadId,
         },
-        UI::Shell::*,
+        UI::Shell::{Common::COMDLG_FILTERSPEC, *},
     },
 };
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +56,30 @@ pub fn pick_folder_from_desktop(
 ) -> windows::core::Result<Option<PathBuf>> {
     pick_folder_at(owner, true)
 }
+/// Lets the user pick one file. `patterns` such as `*.ico;*.exe` say which
+/// files are listed, and `kinds` is what these are called.
+pub fn pick_file(
+    owner: windows::Win32::Foundation::HWND,
+    kinds: &str,
+    patterns: &str,
+) -> windows::core::Result<Option<PathBuf>> {
+    let _language = crate::ui_language::SystemUiLanguage::enter();
+    let (kinds, patterns) = (HSTRING::from(kinds), HSTRING::from(patterns));
+    // SAFETY: the dialog and its shell item stay on this STA. The owner is
+    // live throughout Show, and the strings outlive the call that copies them.
+    unsafe {
+        let picker: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        picker.SetOptions(
+            picker.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR,
+        )?;
+        picker.SetFileTypes(&[COMDLG_FILTERSPEC {
+            pszName: PCWSTR(kinds.as_ptr()),
+            pszSpec: PCWSTR(patterns.as_ptr()),
+        }])?;
+        show(&picker, owner)
+    }
+}
 fn pick_folder_at(
     owner: windows::Win32::Foundation::HWND,
     desktop: bool,
@@ -72,16 +96,25 @@ fn pick_folder_at(
             let item: IShellItem = SHGetKnownFolderItem(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None)?;
             picker.SetFolder(&item)?;
         }
+        show(&picker, owner)
+    }
+}
+/// `None` if the user cancelled.
+fn show(
+    picker: &IFileOpenDialog,
+    owner: windows::Win32::Foundation::HWND,
+) -> windows::core::Result<Option<PathBuf>> {
+    // SAFETY: the dialog and its results stay on the STA that created it, and
+    // the owner is a live window of the caller.
+    unsafe {
         if let Err(e) = picker.Show(owner) {
             if code(&e) == 1223 {
                 return Ok(None);
             }
             return Err(e);
         }
-        Ok(Some(PathBuf::from(display(
-            &picker.GetResult()?,
-            SIGDN_FILESYSPATH,
-        )?)))
+        let chosen = picker.GetResult()?;
+        Ok(Some(PathBuf::from(display(&chosen, SIGDN_FILESYSPATH)?)))
     }
 }
 fn code(e: &windows::core::Error) -> u32 {

@@ -924,6 +924,16 @@ pub(super) fn tags_changed() {
         }
     }
 }
+/// Every kind of window can show a folder, also the preview in its own window.
+pub(super) fn folder_icons_changed() {
+    let message = super::folder_icons::WM_FOLDER_ICONS;
+    notify_pickers(message);
+    with_settings_targets(|windows| {
+        for (_, hwnd) in windows {
+            let _ = platform::post(HWND(hwnd as _), message);
+        }
+    });
+}
 pub(super) fn git_invalidated() {
     git_broadcast(2);
 }
@@ -979,6 +989,9 @@ pub(crate) fn closed(no: WindowNo) {
             super::tags::stop();
             #[cfg(not(feature = "release"))]
             step("tags");
+            super::folder_icons::stop();
+            #[cfg(not(feature = "release"))]
+            step("folder_icons");
         }
         report_session_owner_transfer(no, successor);
         refresh_settings_owner();

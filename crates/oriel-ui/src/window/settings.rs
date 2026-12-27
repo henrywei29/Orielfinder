@@ -568,6 +568,8 @@ fn run_window_test_step(op: &str) -> bool {
         "focus:",
         "checkbox:",
         "tags:",
+        "icon:",
+        "picker:",
         "theme:",
         "appearance:",
         "iconpack:",

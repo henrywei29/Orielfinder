@@ -2285,16 +2285,23 @@ impl State {
     ) {
         let s = self.scale();
         let icon_top = header_top + 5.0 * s;
-        if let Some(icon) = &result.icon {
+        let icon_rect = [l, icon_top, l + 16.0 * s, icon_top + 16.0 * s];
+        let ink = theme::palette().text_primary.rgb;
+        let target = &result.request.target;
+        let has_chosen_icon =
+            target.folder && folder_icons::draw(frame, &target.path, icon_rect, ink, 1.0).is_some();
+        let usual_icon = result.icon.as_ref().filter(|_| !has_chosen_icon);
+        let usual_glyph = layout.icon.as_ref().filter(|_| !has_chosen_icon);
+        if let Some(icon) = usual_icon {
             frame.bitmap(
-                [l, icon_top, l + 16.0 * s, icon_top + 16.0 * s],
+                icon_rect,
                 icon.width,
                 icon.height,
                 icon.stride,
                 &icon.pixels,
                 1.0,
             );
-        } else if let Some(glyph) = &layout.icon {
+        } else if let Some(glyph) = usual_glyph {
             frame.text_layout(
                 glyph,
                 [l, header_top, l + 22.0 * s, header_top + 26.0 * s],

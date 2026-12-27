@@ -16,6 +16,7 @@ pub mod file_dialog_reg;
 pub mod fileops;
 pub mod folder_window;
 pub mod home;
+pub mod icon_files;
 mod logic;
 pub mod marked;
 mod media;

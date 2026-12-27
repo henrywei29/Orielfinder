@@ -3,6 +3,7 @@ use oriel_core::{
     catalogue::{self, Key},
     language::Lang,
 };
+mod icons;
 mod ink;
 mod menu;
 mod ocr;

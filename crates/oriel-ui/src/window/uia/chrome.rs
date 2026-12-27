@@ -196,7 +196,7 @@ pub(super) fn snapshot(app: &App) -> Vec<Arc<ElementInfo>> {
     if app.tool.is_some() {
         return Vec::new();
     }
-    debug_assert_eq!(Surface::ALL.len(), 20);
+    debug_assert_eq!(Surface::ALL.len(), 21);
     let surfaces = [
         Surface::Tabs,
         Surface::AddressBar,
@@ -211,6 +211,7 @@ pub(super) fn snapshot(app: &App) -> Vec<Arc<ElementInfo>> {
         Surface::Toast,
         Surface::NavPopup,
         Surface::Palette,
+        Surface::IconPicker,
         Surface::Help,
         Surface::Dialog,
         Surface::ArchivePassword,
@@ -234,6 +235,7 @@ pub(super) fn snapshot(app: &App) -> Vec<Arc<ElementInfo>> {
             Surface::GitBar => app.git_elements(),
             Surface::Preview => app.preview_elements(),
             Surface::Palette => app.palette_elements(),
+            Surface::IconPicker => app.icon_picker_elements(),
             Surface::Help => app.help_elements(),
             Surface::NavPopup => app.nav_popup_elements(),
             Surface::Shelf => app.shelf_elements(),
@@ -270,7 +272,7 @@ pub(super) fn snapshot(app: &App) -> Vec<Arc<ElementInfo>> {
         FOCUS.set(current.map(|e| e.node));
         RING.set(
             current
-                .filter(|_| !app.nav_popup.popup.is_open() && !app.palette.is_open())
+                .filter(|_| !app.nav_popup.popup.is_open() && !has_own_focus(app))
                 .map(|e| e.rect),
         );
     }
@@ -680,7 +682,7 @@ pub(super) fn element(app: &App, node: Node) -> Result<ElementInfo> {
         .map(|e| {
             let mut e = (*e).clone();
             e.focused |= !app.nav_popup.popup.is_open()
-                && !app.palette.is_open()
+                && !has_own_focus(app)
                 && FOCUS.get() == Some(e.node);
             e
         })
@@ -832,7 +834,7 @@ pub(super) fn focus(app: &mut App, node: Node) -> Result<()> {
     Ok(())
 }
 pub(super) fn current_focus(app: &App) -> Option<Node> {
-    if app.palette.is_open()
+    if has_own_focus(app)
         || app.nav_popup.popup.is_open()
         || app.help.is_some()
         || app.ui.input.focused == Some(app.ui.sidebar)
@@ -849,7 +851,11 @@ pub(super) fn current_focus(app: &App) -> Option<Node> {
 }
 pub(super) fn is_focused(app: &App, e: &ElementInfo) -> bool {
     e.focused
-        || !app.nav_popup.popup.is_open() && !app.palette.is_open() && FOCUS.get() == Some(e.node)
+        || !app.nav_popup.popup.is_open() && !has_own_focus(app) && FOCUS.get() == Some(e.node)
+}
+/// A card is open that keeps track itself of what is focused on it.
+fn has_own_focus(app: &App) -> bool {
+    app.palette.is_open() || app.icon_picker.is_some()
 }
 pub(super) fn selection_container(app: &App, node: Node) -> Result<Node> {
     let elements = snapshot(app);
@@ -1183,6 +1189,7 @@ pub(super) fn run_deferred(node: Node, action: Deferred) -> bool {
         Surface::Palette => {
             super::super::palette::execute_accessible_row(index as usize);
         }
+        Surface::IconPicker => super::super::icon_picker::invoke(index, sub),
         Surface::NavPopup => {
             super::super::with_app(|a| a.activate_nav_popup_element(index as usize));
         }

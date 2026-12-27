@@ -1,15 +1,11 @@
 //! Identity-scoped colour labels. Only load, lookup and mutation perform I/O.
+use crate::path_records::{self, is_at_or_below, MovedFolder, PathRecords};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    fs::{self, OpenOptions},
-    io::{self, Write},
-    os::windows::fs::OpenOptionsExt,
+    fs, io,
     path::{Component, Path, PathBuf, Prefix},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Mutex, MutexGuard,
-    },
+    sync::{Mutex, MutexGuard},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -158,7 +154,7 @@ pub fn is_taggable(path: &Path) -> bool {
         .is_some_and(|m| m.is_file() || m.is_dir())
 }
 
-type Tags = BTreeMap<String, (PathBuf, FolderTagColor)>;
+type Tags = PathRecords<FolderTagColor>;
 #[derive(Default)]
 struct Index {
     tags: Tags,
@@ -184,21 +180,7 @@ impl Index {
             .get("Names")
             .and_then(Value::as_object)
             .ok_or(invalid)?;
-        // Value coalesces identical JSON keys. In this validated three-object
-        // schema every member has exactly one colon outside string literals.
-        let (mut quoted, mut escaped, mut members) = (false, false, 0);
-        for &b in bytes {
-            if escaped {
-                escaped = false;
-            } else if quoted && b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                quoted = !quoted;
-            } else if !quoted && b == b':' {
-                members += 1;
-            }
-        }
-        if members != 3 + tags.len() + names.len() {
+        if path_records::json_member_count(bytes) != 3 + tags.len() + names.len() {
             return Err(invalid.into());
         }
         let mut result = Self::default();
@@ -228,36 +210,7 @@ impl Index {
         let tags: BTreeMap<_, _> = self.tags.values().map(|(p, c)| (p, c.as_str())).collect();
         let names: BTreeMap<_, _> = self.names.iter().map(|(c, n)| (c.as_str(), n)).collect();
         let bytes = serde_json::to_vec_pretty(&json!({"Version":1,"Tags":tags,"Names":names}))?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let (temp, mut file) = loop {
-            let mut name = path.as_os_str().to_owned();
-            name.push(format!(
-                ".{}.{}.tmp",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            let temp = PathBuf::from(name);
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .share_mode(0)
-                .open(&temp)
-            {
-                Ok(f) => break (temp, f),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e),
-            }
-        };
-        let written = file.write_all(&bytes).and_then(|()| file.sync_all());
-        drop(file);
-        let result = written.and_then(|()| crate::settings::replace_file(&temp, path));
-        if result.is_err() {
-            let _ = fs::remove_file(temp);
-        }
-        result
+        path_records::replace_contents(path, &bytes)
     }
 }
 #[derive(Default)]
@@ -399,7 +352,7 @@ impl FolderTagStore {
         s.index = index;
         if !clear.is_empty() {
             s.cache
-                .retain(|k, _| !clear.iter().any(|old| below(k, old)));
+                .retain(|k, _| !clear.iter().any(|old| is_at_or_below(k, old)));
         }
         Ok(changed)
     }
@@ -448,8 +401,7 @@ impl FolderTagStore {
         if let Some(error) = self.load_error() {
             return Err(error);
         }
-        let mut roots = Vec::with_capacity(pairs.len());
-        let mut keys = Vec::with_capacity(pairs.len());
+        let mut folders = Vec::with_capacity(pairs.len());
         for (old, new) in pairs {
             let old = old
                 .to_str()
@@ -461,49 +413,41 @@ impl FolderTagStore {
                 .and_then(normalize_path)
                 .filter(|p| is_taggable(p))
                 .ok_or("Path not found")?;
-            keys.push(old.to_string_lossy().to_lowercase());
-            roots.push((old.components().count(), new));
+            folders.push(MovedFolder {
+                old_key: old.to_string_lossy().to_lowercase(),
+                old_depth: old.components().count(),
+                new_path: new,
+            });
         }
+        let old_keys: Vec<_> = folders.iter().map(|f| f.old_key.clone()).collect();
         self.change(
             |idx| {
                 let mut moved = Vec::new();
-                for (key, (depth, new)) in keys.iter().zip(roots) {
+                for folder in &folders {
+                    let key = &folder.old_key;
                     let state = lock(&self.state);
                     for (k, v) in state
                         .cache
                         .range(key.clone()..)
                         .take_while(|(k, _)| k.starts_with(key))
                     {
-                        if below(k, key) && v.1 != FolderTagColor::None {
+                        if is_at_or_below(k, key) && v.1 != FolderTagColor::None {
                             idx.tags.entry(k.clone()).or_insert_with(|| v.clone());
                         }
                     }
                     drop(state);
-                    let sources: Vec<_> = idx
-                        .tags
-                        .range(key.clone()..)
-                        .take_while(|(k, _)| k.starts_with(key))
-                        .filter(|(k, _)| below(k, key))
-                        .map(|(k, _)| k.clone())
-                        .collect();
-                    for source in sources {
-                        if let Some((path, c)) = idx.tags.remove(&source) {
-                            let mut dest = new.clone();
-                            dest.extend(path.components().skip(depth));
-                            moved.push((dest.to_string_lossy().to_lowercase(), (dest, c)));
-                        }
-                    }
+                    moved.extend(path_records::take_moved(&mut idx.tags, folder));
                 }
                 let changed = !moved.is_empty();
-                idx.tags.extend(moved);
+                for (path, color) in moved {
+                    idx.tags
+                        .insert(path.to_string_lossy().to_lowercase(), (path, color));
+                }
                 Ok(changed)
             },
-            &keys,
+            &old_keys,
         )
     }
-}
-fn below(key: &str, root: &str) -> bool {
-    key == root || key.strip_prefix(root).is_some_and(|s| s.starts_with('\\'))
 }
 fn ini_color(bytes: &[u8]) -> Option<FolderTagColor> {
     let text = if let Some(bytes) = bytes.strip_prefix(&[0xff, 0xfe]) {

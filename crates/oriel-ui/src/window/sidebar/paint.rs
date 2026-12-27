@@ -8,7 +8,7 @@ use crate::{
 use oriel_core::catalogue::Key;
 use oriel_core::view_mode::ViewMode;
 use oriel_render::{TextLayout, TextStyle};
-use std::collections::HashMap;
+use std::{collections::HashMap, path::Path};
 
 /// The arrow in front of a favorite and one level of folders below it.
 const TREE_ARROW: f32 = 16.;
@@ -27,6 +27,7 @@ struct RowText {
 #[derive(PartialEq)]
 struct PanelKey {
     palette_generation: u64,
+    folder_icons: u64,
     size: [u32; 2],
     dpi: f32,
     width: f32,
@@ -848,6 +849,34 @@ impl SidebarState {
         Some((icon, color))
     }
 
+    /// The folder, drive or server an entry leads to.
+    fn path_of(&self, hit: SideHit) -> Option<&Path> {
+        let drive = match hit {
+            SideHit::Favorite(i) => return Some(&self.favorites.rows.get(i)?.folder.path),
+            SideHit::Drive(i) => self.drives.get(i),
+            SideHit::Cloud(i) => self.cloud_drives.get(i),
+            SideHit::Network(i) => self.network_drives.get(i),
+            _ => None,
+        };
+        Some(&drive?.root)
+    }
+
+    /// False if the user did not choose an icon for this entry.
+    fn draw_chosen_icon(
+        &self,
+        frame: &Frame<'_>,
+        hit: SideHit,
+        rect: [f32; 4],
+        size: f32,
+        ink: u32,
+    ) -> bool {
+        let Some(path) = self.path_of(hit) else {
+            return false;
+        };
+        let square = folder_icons::centered(rect, appearance_assets::chrome_font(size));
+        folder_icons::draw(frame, path, square, ink, 1.).is_some()
+    }
+
     fn draw_favorite_icon(
         frame: &Frame<'_>,
         icon: FavoriteIcon<'_>,
@@ -911,6 +940,7 @@ impl SidebarState {
         let size = [columns.main_left_px.min(g.width) as u32, g.height as u32];
         let key = PanelKey {
             palette_generation: crate::theme::generation(),
+            folder_icons: folder_icons::generation(),
             size,
             dpi,
             width: self.width,
@@ -1038,6 +1068,10 @@ impl SidebarState {
         let half = size * 0.5;
         let pack_rect = [x - half, top, x + half, bottom];
         let glyph_rect = [x - 12., top, x + 12., bottom];
+        let ink = self.rail_ink(hit, theme::palette().text_primary.rgb);
+        if self.draw_chosen_icon(frame, hit, glyph_rect, RAIL_ICON, ink) {
+            return;
+        }
         if let SideHit::Favorite(i) = hit {
             let Some((favorite_icon, favorite_color)) = self.favorite_icon(i) else {
                 return;
@@ -1417,6 +1451,52 @@ impl SidebarState {
         );
     }
 
+    fn draw_row_icon(
+        &self,
+        frame: &Frame<'_>,
+        item: SideHit,
+        glyph: &TextLayout,
+        rect: [f32; 4],
+        color: u32,
+    ) {
+        if self.draw_chosen_icon(frame, item, rect, 16., color) {
+            return;
+        }
+        if let SideHit::Favorite(i) = item {
+            let Some((favorite_icon, _)) = self.favorite_icon(i) else {
+                return;
+            };
+            let [x, top, ..] = rect;
+            Self::draw_favorite_icon(
+                frame,
+                favorite_icon,
+                glyph,
+                FavoriteIconBounds {
+                    bitmap: [x, top + 5., x + 16., top + 21.],
+                    pack_size: appearance_assets::chrome_font(16.),
+                    pack: rect,
+                    glyph: rect,
+                },
+                color,
+            );
+            return;
+        }
+        let packed = matches!(
+            item,
+            SideHit::Drive(_) | SideHit::Cloud(_) | SideHit::Network(_) | SideHit::Bin
+        ) && appearance_assets::structural_icon(
+            frame,
+            |g| self.structural_glyph(item, g),
+            appearance_assets::chrome_font(16.),
+            rect,
+            color,
+            1.,
+        );
+        if !packed {
+            frame.text_layout(glyph, rect, color, 1.0);
+        }
+    }
+
     fn draw_sidebar_row(
         &self,
         frame: &Frame<'_>,
@@ -1447,38 +1527,7 @@ impl SidebarState {
         } else {
             text.color
         };
-        if let SideHit::Favorite(i) = item {
-            let Some((favorite_icon, _)) = self.favorite_icon(i) else {
-                return;
-            };
-            Self::draw_favorite_icon(
-                frame,
-                favorite_icon,
-                &text.glyph,
-                FavoriteIconBounds {
-                    bitmap: [x, top + 5., x + 16., top + 21.],
-                    pack_size: appearance_assets::chrome_font(16.),
-                    pack: icon_rect,
-                    glyph: icon_rect,
-                },
-                color,
-            );
-        } else {
-            let packed = matches!(
-                item,
-                SideHit::Drive(_) | SideHit::Cloud(_) | SideHit::Network(_) | SideHit::Bin
-            ) && appearance_assets::structural_icon(
-                frame,
-                |g| self.structural_glyph(item, g),
-                appearance_assets::chrome_font(16.),
-                icon_rect,
-                color,
-                1.,
-            );
-            if !packed {
-                frame.text_layout(&text.glyph, icon_rect, color, 1.0);
-            }
-        }
+        self.draw_row_icon(frame, item, &text.glyph, icon_rect, color);
         let mut label_right = right - 8.0;
         if let SideHit::Network(i) = item {
             if self

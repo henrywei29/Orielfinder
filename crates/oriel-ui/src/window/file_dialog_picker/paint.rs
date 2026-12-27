@@ -136,6 +136,10 @@ impl Canvas<'_, '_> {
             Style::Centered,
         );
     }
+    /// False if the user did not choose an icon for this place.
+    fn chosen_icon(&self, r: BoxDip, path: &Path, ink: PaintColor) -> bool {
+        folder_icons::draw(self.frame, path, r, ink.rgb, 1.).is_some()
+    }
     fn folder(&mut self, r: BoxDip, kind: Group, ink: PaintColor) {
         let p = crate::theme::palette();
         let size = self.metrics.chrome_font(16.);
@@ -176,11 +180,11 @@ impl Canvas<'_, '_> {
     fn crumbs(&mut self, r: BoxDip, path: &Path) {
         let p = crate::theme::palette();
         self.cache.crumbs.clear();
-        self.folder(
-            [r[0] + 4., r[1], r[0] + 31., r[3]],
-            Group::Favorite,
-            p.text_primary,
-        );
+        let icon = [r[0] + 4., r[1], r[0] + 31., r[3]];
+        let size = self.metrics.chrome_font(16.);
+        if !self.chosen_icon(folder_icons::centered(icon, size), path, p.text_primary) {
+            self.folder(icon, Group::Favorite, p.text_primary);
+        }
         let mut x = r[0] + 32.;
         let mut room = (r[2] - x - 10.).max(0.);
         let mut visible = Vec::new();
@@ -424,10 +428,11 @@ impl Picker {
                     let ink = p.row_text(selected, hot);
                     let size = c.metrics.chrome_font(16.);
                     let icon = [15., mid - size / 2., 15. + size, mid + size / 2.];
-                    if !self
-                        .custom
-                        .get(&item.path)
-                        .is_some_and(|b| f.bitmap(icon, b.width, b.height, b.stride, &b.pixels, 1.))
+                    let custom = self.custom.get(&item.path);
+                    if !c.chosen_icon(icon, &item.path, ink)
+                        && !custom.is_some_and(|b| {
+                            f.bitmap(icon, b.width, b.height, b.stride, &b.pixels, 1.)
+                        })
                     {
                         c.folder([12., y, 18. + size, y + g.row], kind, ink);
                     }
@@ -515,15 +520,22 @@ impl Picker {
                     let sz = c.metrics.icon_font;
                     let iy = y + (g.row - sz) / 2.;
                     let icon = [left + 9., iy, left + 9. + sz, iy + sz];
-                    if !appearance_assets::file_icon(
-                        f,
-                        entry.extension(),
-                        entry.is_dir(),
-                        false,
-                        icon,
-                        ink.rgb,
-                        entry.opacity(),
-                    ) {
+                    let has_chosen_icon = entry.is_dir()
+                        && folder_icons::any()
+                        && m.entry_path(row).is_some_and(|path| {
+                            folder_icons::draw(f, &path, icon, ink.rgb, entry.opacity()).is_some()
+                        });
+                    if !has_chosen_icon
+                        && !appearance_assets::file_icon(
+                            f,
+                            entry.extension(),
+                            entry.is_dir(),
+                            false,
+                            icon,
+                            ink.rgb,
+                            entry.opacity(),
+                        )
+                    {
                         let (glyph, color) = if entry.is_dir() {
                             (
                                 "\u{e8b7}",
@@ -721,6 +733,10 @@ impl Picker {
         REPAINT.set(false);
         // SAFETY: direct D2D paint covers the client, avoid a second WM_PAINT.
         let _ = unsafe { ValidateRect(self.hwnd, None) };
+        if self.g.upload_deferred() {
+            // The pictures that did not fit into this frame come with the next.
+            invalidate(self.hwnd);
+        }
         Ok(())
     }
 }

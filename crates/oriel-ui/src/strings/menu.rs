@@ -11,6 +11,7 @@ impl Labels for Strings {
     fn cmd(&self, cmd: &Cmd) -> String {
         let text = match cmd {
             Cmd::ColorTag(c) => return crate::window::tags::display_name(self, *c),
+            Cmd::ChangeIcon => self.t(Key::Icon_Change),
             Cmd::Favorite(true) => self.t(Key::DragAddToFavorites),
             Cmd::RemoveRecent => self.t(Key::Home_RemoveRecent),
             Cmd::ClearRecent => self.t(Key::Home_ClearRecent),

@@ -898,6 +898,13 @@ mod tests {
         }
     }
     #[test]
+    fn every_folder_icon_preset_has_a_glyph_in_its_font() {
+        use oriel_core::folder_icons::presets;
+        let glyphs = presets::PRESETS.each_ref().map(|preset| preset.glyph);
+        let font = LoadedIconFont::load_glyphs(presets::FONT, &glyphs).unwrap();
+        assert_eq!(font.glyph_count(), presets::PRESETS.len());
+    }
+    #[test]
     fn monochrome_archive_layout_keeps_its_visible_glyphs() {
         let engine = TextEngine::new().unwrap();
         let units: Vec<_> = "📄 a long archive name "

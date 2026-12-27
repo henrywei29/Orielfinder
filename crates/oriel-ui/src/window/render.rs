@@ -153,6 +153,7 @@ impl App {
             self.prepare_preview();
             self.prepare_shelf();
             self.prepare_palette();
+            self.prepare_icon_picker();
             self.prepare_help();
             if let Some(engine) = &self.text {
                 let scale = self.g.dpi().max(96.) / 96.;
@@ -187,6 +188,7 @@ impl App {
         let active_index = self.win.panes.active_tab;
         let active_kind = self.win.active().tab_kind();
         let sidebar_tooltip = self.tool.is_none() && !self.strip_blocked();
+        let covered = self.overlay_open();
         let sidebar = &self.sidebar;
         let command_bar = &self.command_bar;
         let search = &self.search;
@@ -279,14 +281,13 @@ impl App {
                     sidebar.draw_tooltip(frame, client);
                 }
                 self.nav_popup.draw(frame, client);
-                if ui.input.keyboard_cues
-                    && !self.nav_popup.popup.is_open()
-                    && !self.palette.is_open()
-                    && self.help.is_none()
-                {
+                if ui.input.keyboard_cues && !self.nav_popup.popup.is_open() && !covered {
                     uia::chrome::draw_focus(frame);
                 }
                 self.palette.draw(frame, client);
+                if let Some(picker) = &self.icon_picker {
+                    picker.draw(frame, client);
+                }
                 if let Some(help) = &self.help {
                     help.draw(frame, client);
                 }

@@ -62,9 +62,10 @@ pub(in crate::window) enum Surface {
     QuickLook,
     ArchivePassword,
     DiskUsage,
+    IconPicker,
 }
 impl Surface {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Tabs,
         Self::CommandBar,
         Self::AddressBar,
@@ -85,6 +86,7 @@ impl Surface {
         Self::QuickLook,
         Self::ArchivePassword,
         Self::DiskUsage,
+        Self::IconPicker,
     ];
 }
 

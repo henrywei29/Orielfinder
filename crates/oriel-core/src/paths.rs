@@ -48,6 +48,17 @@ impl AppPaths {
     pub fn folder_tags(&self) -> PathBuf {
         self.data.join(identity::CURRENT.folder_tags_file_name)
     }
+
+    pub fn folder_icons(&self) -> PathBuf {
+        self.data.join(identity::CURRENT.folder_icons_file_name)
+    }
+
+    /// Icons taken from `.ico`, `.exe` and `.dll` files for `folder_icons`.
+    pub fn folder_icon_images(&self) -> PathBuf {
+        self.data
+            .join(identity::CURRENT.folder_icon_images_dir_name)
+    }
+
     pub fn connections(&self) -> PathBuf {
         self.data
             .join("RemoteV2")
@@ -99,6 +110,8 @@ mod tests {
                 .join("favorites-snapshot.json")
         );
         assert_eq!(paths.folder_tags(), paths.data.join("folder-tags.json"));
+        assert_eq!(paths.folder_icons(), paths.data.join("folder-icons.json"));
+        assert_eq!(paths.folder_icon_images(), paths.data.join("folder-icons"));
         assert_eq!(paths.name_index(), paths.data.join("name-index.bin"));
         assert_eq!(
             paths.connections(),
