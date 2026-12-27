@@ -1,5 +1,5 @@
-//! Opens OrielFolder's own open dialog the way it does for other programs.
-// Each test program needs only one of the two ways.
+//! Opens OrielFolder's own open and save dialogs the way it does for other programs.
+// Each test program needs only a part of it.
 #![allow(dead_code)]
 use crate::support::Fixture;
 use oriel_core::{
@@ -12,6 +12,7 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle},
     path::Path,
     process::{Child, Command, Stdio},
+    sync::atomic::{AtomicU32, Ordering},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -22,21 +23,30 @@ use windows::{
         Storage::FileSystem::PIPE_ACCESS_DUPLEX,
         System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS},
         UI::WindowsAndMessaging::{
-            FindWindowExW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+            FindWindowExW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, PostMessageW,
+            WM_CLOSE,
         },
     },
 };
 
+const TIMEOUT: Duration = Duration::from_secs(10);
+
 pub struct Picker {
     /// Only if the dialog has a process of its own.
     process: Option<Child>,
-    pipe: File,
+    /// The end of the program that asked for the dialog, until that program is gone.
+    pipe: Option<File>,
     pub hwnd: HWND,
 }
 
 impl Picker {
     /// In a process of its own, as if the program was not running yet.
     pub fn open(fixture: &Fixture, folder: &Path) -> Self {
+        Self::open_for(fixture, &open_file_in(folder))
+    }
+
+    /// Like `open`, for a request of any kind.
+    pub fn open_for(fixture: &Fixture, request: &PickerRequest) -> Self {
         let name = pipe_name();
         let pipe = listen(&name);
         let process = Command::new(env!("CARGO_BIN_EXE_OrielFolderDev"))
@@ -47,10 +57,10 @@ impl Picker {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let hwnd = answer(&pipe, folder, process.id());
+        let hwnd = answer(&pipe, request, process.id());
         Self {
             process: Some(process),
-            pipe,
+            pipe: Some(pipe),
             hwnd,
         }
     }
@@ -60,12 +70,11 @@ impl Picker {
         let name = pipe_name();
         let pipe = listen(&name);
         let hub = scoped(CURRENT.filedlg_pipe_name, Some(scope));
-        let hub = format!(r"\\.\pipe\{hub}.hub");
-        send_frame(&OpenOptions::new().write(true).open(hub).unwrap(), &name);
-        let hwnd = answer(&pipe, folder, process);
+        send_frame(&connect(&format!(r"\\.\pipe\{hub}.hub")), &name);
+        let hwnd = answer(&pipe, &open_file_in(folder), process);
         Self {
             process: None,
-            pipe,
+            pipe: Some(pipe),
             hwnd,
         }
     }
@@ -73,10 +82,28 @@ impl Picker {
     pub fn cancel(mut self) {
         // SAFETY: an integer-only message to this test's own dialog.
         unsafe { PostMessageW(self.hwnd, WM_CLOSE, WPARAM(0), LPARAM(0)) }.unwrap();
-        let answer = PickerResponse::from_json_str(&read_frame(&self.pipe)).unwrap();
+        let answer = read_frame(self.pipe.as_ref().unwrap());
+        let answer = PickerResponse::from_json_str(&answer).unwrap();
         assert_eq!(answer, PickerResponse::Cancelled);
         if let Some(process) = &mut self.process {
             assert!(process.wait().unwrap().success());
+        }
+    }
+
+    /// The program that asked for the dialog ends without waiting for an answer.
+    pub fn end_caller(&mut self) {
+        self.pipe = None;
+    }
+
+    /// A process of its own has to end by itself, and without an error.
+    pub fn wait_until_closed(&mut self) {
+        let hwnd = self.hwnd;
+        // SAFETY: a query that also takes the handle of a window that is gone.
+        wait("the dialog closes", || !unsafe { IsWindow(hwnd) }.as_bool());
+        if let Some(process) = &mut self.process {
+            wait("the process ends", || process.try_wait().unwrap().is_some());
+            let status = process.wait().unwrap();
+            assert!(status.success(), "exit: {status}");
         }
     }
 }
@@ -91,19 +118,41 @@ impl Drop for Picker {
     }
 }
 
+fn wait(what: &str, mut is_done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !is_done() {
+        assert!(started.elapsed() < TIMEOUT, "waited too long: {what}");
+        sleep(Duration::from_millis(5));
+    }
+}
+
+/// One test can have several dialogs, and several tests run at the same time.
 fn pipe_name() -> String {
-    format!(r"\\.\pipe\oriel-test-picker-{}", std::process::id())
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let process = std::process::id();
+    format!(r"\\.\pipe\oriel-test-picker-{process}-{number}")
+}
+
+/// The program takes only one caller at a time, so the pipe can be busy for a moment.
+fn connect(pipe: &str) -> File {
+    let mut connected = None;
+    wait("the running program answers", || {
+        connected = OpenOptions::new().write(true).open(pipe).ok();
+        connected.is_some()
+    });
+    connected.unwrap()
 }
 
 /// Tells the program at the other end what the dialog is for, and waits for the dialog.
-fn answer(mut pipe: &File, folder: &Path, process: u32) -> HWND {
+fn answer(mut pipe: &File, request: &PickerRequest, process: u32) -> HWND {
     // SAFETY: a live pipe without overlapped calls. An error only means
     // that the dialog was faster and is connected already.
     let _ = unsafe { ConnectNamedPipe(HANDLE(pipe.as_raw_handle()), None) };
     let mut ready = [0];
     pipe.read_exact(&mut ready).unwrap();
     assert_eq!(ready, [PICKER_READY]);
-    send_frame(pipe, &open_file_in(folder).to_json_string());
+    send_frame(pipe, &request.to_json_string());
     wait_for_window(process)
 }
 
@@ -127,7 +176,7 @@ fn listen(name: &str) -> File {
     }
 }
 
-fn open_file_in(folder: &Path) -> PickerRequest {
+pub fn open_file_in(folder: &Path) -> PickerRequest {
     PickerRequest {
         mode: PickerMode::OpenSingle,
         options: 0,
@@ -158,7 +207,7 @@ fn read_frame(mut pipe: &File) -> String {
 
 fn wait_for_window(process: u32) -> HWND {
     let class = HSTRING::from(format!("{}.FilePicker", CURRENT.window_class));
-    let until = Instant::now() + Duration::from_secs(10);
+    let until = Instant::now() + TIMEOUT;
     let mut hwnd = HWND::default();
     loop {
         // SAFETY: read-only queries of top-level windows.

@@ -2,6 +2,7 @@
 //! No references to it cross DispatchMessage, modal menus, prompts or teardown.
 use super::*;
 use crate::views::scroll;
+use caller::Caller;
 pub(in crate::window) use found::FoundItem;
 pub(super) use layout::frame_geometry;
 use layout::{BoxDip, Layout};
@@ -18,6 +19,7 @@ use std::{
 };
 use worker::{Jobs, Update};
 
+mod caller;
 mod folders;
 mod found;
 mod input;
@@ -34,6 +36,8 @@ mod worker;
 
 // These messages/timers belong exclusively to the picker class.
 const WAKE: u32 = WM_APP + 1;
+/// Nobody waits for the answer any more. Unlike `WAKE`, this also ends an open menu or prompt.
+const CALLER_GONE: u32 = WM_APP + 120;
 const SCROLL: usize = 1;
 const NOTICE: usize = 2;
 thread_local! {
@@ -57,18 +61,18 @@ pub fn run_file_dialog_picker(session_pipe: &str) -> io::Result<u8> {
     Ok(0)
 }
 
-fn show(req: PickerRequest) -> io::Result<PickerResponse> {
+fn show(req: PickerRequest, caller: &Caller) -> io::Result<PickerResponse> {
     // SAFETY: cold main thread or a fresh dedicated UI thread, no prior COM apartment.
     unsafe { OleInitialize(None) }.map_err(io::Error::other)?;
     THREAD.set(true);
-    let result = run_initialized(req);
+    let result = run_initialized(req, caller);
     THREAD.set(false);
     // SAFETY: the picker, native editors, HWND and graphics have already been released.
     unsafe { OleUninitialize() };
     result
 }
 
-fn run_initialized(req: PickerRequest) -> io::Result<PickerResponse> {
+fn run_initialized(req: PickerRequest, caller: &Caller) -> io::Result<PickerResponse> {
     let (paths, store, diag) = if let Some(shared) = hub::shared() {
         (
             shared.paths,
@@ -108,7 +112,15 @@ fn run_initialized(req: PickerRequest) -> io::Result<PickerResponse> {
     };
     let send = picker.jobs.sender();
     registration.takes_found_items(move |item| send(Update::Found(item)));
+    let window = hwnd.0 as isize;
+    let tell_dialog = move || {
+        let _ = platform::post(HWND(window as _), CALLER_GONE);
+    };
+    // Without the watch, the dialog only stays open until the user closes it.
+    let watch = caller.watch(tell_dialog).ok();
     let response = picker.run(store, paths);
+    // It must not post to the window once that is destroyed.
+    drop(watch);
     drop(registration);
     picker.icons.detach(hwnd);
     picker.stop();

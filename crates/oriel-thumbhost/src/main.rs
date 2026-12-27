@@ -46,7 +46,7 @@ impl Worker {
         let _guard = lock(&self.write);
         if let Err(e) = self
             .pipe
-            .write_all(protocol::encode(message).as_bytes(), WRITE_TIMEOUT)
+            .write_all(protocol::encode(message).as_bytes(), Some(WRITE_TIMEOUT))
         {
             self.log.line(&format!("write failed: {e}"));
         }

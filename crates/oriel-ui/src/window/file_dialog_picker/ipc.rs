@@ -1,5 +1,5 @@
 //! Stage A byte pipes. All blocking operations stay off the main window thread.
-use super::*;
+use super::{caller::Caller, *};
 use oriel_core::{
     file_dialog::{MAX_FRAME, PICKER_READY},
     identity::{instance_scope, scoped},
@@ -53,23 +53,20 @@ pub(super) fn serve_session_pipe(name: &str) -> io::Result<()> {
     if !valid_name(name) {
         return Err(invalid());
     }
-    // SAFETY: local pipe only, anonymous SQOS, synchronous handle transferred once to File.
-    let mut pipe = unsafe {
-        let handle = CreateFileW(
-            &HSTRING::from(name),
-            GENERIC_READ.0 | GENERIC_WRITE.0,
-            FILE_SHARE_NONE,
-            None,
-            OPEN_EXISTING,
-            SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS,
-            None,
-        )
-        .map_err(io::Error::other)?;
-        File::from_raw_handle(handle.0)
-    };
-    exchange(&mut pipe, super::show)?;
-    // SAFETY: File owns this synchronous pipe until the peer has read the response.
-    unsafe { FlushFileBuffers(HANDLE(pipe.as_raw_handle())) }.map_err(io::Error::other)
+    let caller = Caller::connect(name)?;
+    answer(&caller, |request| super::show(request, &caller))
+}
+
+/// Returns when the caller has read the answer.
+pub(super) fn answer(
+    mut caller: &Caller,
+    show: impl FnOnce(PickerRequest) -> io::Result<PickerResponse>,
+) -> io::Result<()> {
+    match exchange(&mut caller, show).and_then(|()| caller.flush()) {
+        // The program was closed, so nobody waits for the answer.
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        answered => answered,
+    }
 }
 
 pub(super) fn exchange(

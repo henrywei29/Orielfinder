@@ -13,6 +13,10 @@ pub(super) fn filter_name(f: &oriel_core::file_dialog::FileTypeFilter) -> String
         format!("{} {suffix}", f.label)
     }
 }
+/// The dialog ends an open prompt when it closes. One that opens later would keep it alive.
+pub(super) fn ask_unless_closing(ask: impl FnOnce() -> bool) -> bool {
+    !CLOSE.get() && ask() && !CLOSE.get()
+}
 impl Picker {
     pub(super) fn point(&self, lp: LPARAM) -> [f32; 2] {
         [lp.0 as i16, (lp.0 >> 16) as i16].map(|v| v as f32 * 96. / self.dpi as f32)
@@ -137,20 +141,7 @@ impl Picker {
                         Action::Accept(paths, ask) => {
                             if ask {
                                 let Some(first) = paths.first() else { continue };
-                                let body = self
-                                    .labels
-                                    .overwrite_body
-                                    .replace("{0}", &first.to_string_lossy());
-                                // SAFETY: modal warning owned by this picker. Strings live until dismissal.
-                                let answer = unsafe {
-                                    MessageBoxW(
-                                        self.hwnd,
-                                        &HSTRING::from(body),
-                                        &HSTRING::from(self.labels.overwrite_title),
-                                        MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2,
-                                    )
-                                };
-                                if answer != IDYES || CLOSE.get() {
+                                if !ask_unless_closing(|| self.may_overwrite(first)) {
                                     continue;
                                 }
                             }
@@ -172,6 +163,20 @@ impl Picker {
                 break;
             }
         }
+    }
+    fn may_overwrite(&self, path: &Path) -> bool {
+        let text = self.labels.overwrite_body;
+        let text = text.replace("{0}", &path.to_string_lossy());
+        // SAFETY: modal warning owned by this picker. Strings live until dismissal.
+        let answer = unsafe {
+            MessageBoxW(
+                self.hwnd,
+                &HSTRING::from(text),
+                &HSTRING::from(self.labels.overwrite_title),
+                MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2,
+            )
+        };
+        answer == IDYES
     }
     pub(super) fn address(&mut self, mode: Address) {
         self.mode = mode;

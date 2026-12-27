@@ -254,7 +254,9 @@ struct Wire {
 
 impl Wire {
     fn send_raw(&self, bytes: &[u8]) {
-        self.pipe.write_all(bytes, Duration::from_secs(5)).unwrap();
+        self.pipe
+            .write_all(bytes, Some(Duration::from_secs(5)))
+            .unwrap();
     }
     fn send(&self, m: &Message) {
         self.send_raw(protocol::encode(m).as_bytes());

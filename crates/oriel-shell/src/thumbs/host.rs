@@ -189,7 +189,7 @@ impl Worker {
     fn send(&self, message: &Message) -> std::io::Result<()> {
         let _guard = self.write.lock().unwrap_or_else(|p| p.into_inner());
         self.pipe
-            .write_all(protocol::encode(message).as_bytes(), WRITE_TIMEOUT)
+            .write_all(protocol::encode(message).as_bytes(), Some(WRITE_TIMEOUT))
     }
     fn kill(&self) {
         // SAFETY: owned process handle; terminating an exited process just fails.

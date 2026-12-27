@@ -1,5 +1,5 @@
 use super::*;
-use windows::Win32::UI::Shell::DefSubclassProc;
+use windows::Win32::{System::Threading::GetCurrentThreadId, UI::Shell::DefSubclassProc};
 
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_OVERLAPPEDWINDOW.0 | WS_CLIPCHILDREN.0);
 
@@ -228,17 +228,69 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             // SAFETY: our outer loop paints the entire client after queued input.
             let _ = unsafe { ValidateRect(hwnd, None) };
         }
-        WM_CLOSE | WM_DESTROY => {
-            CLOSE.set(true);
-            // SAFETY: wake GetMessage even for a sent WM_CLOSE. No borrowed payload.
-            let _ = unsafe { PostMessageW(hwnd, WM_NULL, WPARAM(0), LPARAM(0)) };
+        CALLER_GONE => {
+            close(hwnd);
+            end_menu_and_prompt(hwnd);
         }
+        WM_CLOSE | WM_DESTROY => close(hwnd),
         _ => {
             // SAFETY: original arguments forwarded unchanged.
             return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
         }
     }
     LRESULT(0)
+}
+
+fn close(hwnd: HWND) {
+    CLOSE.set(true);
+    // Wakes GetMessage even for a sent WM_CLOSE.
+    let _ = platform::post(hwnd, WM_NULL);
+}
+
+/// Both have message loops of their own, and the dialog can only close after them.
+fn end_menu_and_prompt(hwnd: HWND) {
+    // SAFETY: the menu and the prompt belong to this thread.
+    unsafe {
+        let _ = EndMenu();
+        if let Some(prompt) = prompt_of(hwnd) {
+            let _ = EndDialog(prompt, IDNO.0 as isize);
+        }
+    }
+}
+
+/// The message box that is open above this dialog.
+pub(super) fn prompt_of(picker: HWND) -> Option<HWND> {
+    let mut search = PromptSearch {
+        picker,
+        found: None,
+    };
+    // SAFETY: the callback only uses `search`, and only until this call returns.
+    unsafe {
+        let search = LPARAM(&raw mut search as isize);
+        let _ = EnumThreadWindows(GetCurrentThreadId(), Some(look_at_window), search);
+    }
+    search.found
+}
+
+struct PromptSearch {
+    picker: HWND,
+    found: Option<HWND>,
+}
+
+/// Returns false to end the search.
+unsafe extern "system" fn look_at_window(window: HWND, search: LPARAM) -> BOOL {
+    // SAFETY: `prompt_of` passes its own search. The class name goes into a stack buffer.
+    unsafe {
+        let search = &mut *(search.0 as *mut PromptSearch);
+        let mut class = [0; 16];
+        let length = GetClassNameW(window, &mut class) as usize;
+        let is_message_box = class[..length] == *w!("#32770").as_wide();
+        let is_above = GetWindow(window, GW_OWNER).is_ok_and(|owner| owner == search.picker);
+        if is_message_box && is_above {
+            search.found = Some(window);
+        }
+        BOOL::from(search.found.is_none())
+    }
 }
 
 unsafe extern "system" fn child(
@@ -317,5 +369,68 @@ pub(super) fn menu(
         );
         let _ = DestroyMenu(menu);
         (id.0 as usize).checked_sub(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message_box_above(owner: HWND) -> HWND {
+        // SAFETY: a window of the class that Windows has for message boxes. It is never shown.
+        unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("#32770"),
+                None,
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                owner,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap()
+    }
+
+    #[test]
+    fn a_dialog_closes_when_its_caller_is_gone() {
+        let dialog = create(0, "Picker test").unwrap();
+        CLOSE.set(false);
+        // SAFETY: an integer-only message to the window of this thread.
+        unsafe { SendMessageW(dialog, CALLER_GONE, WPARAM(0), LPARAM(0)) };
+        assert!(CLOSE.get());
+        destroy(dialog);
+    }
+
+    #[test]
+    fn a_dialog_only_finds_its_own_prompt() {
+        let (dialog, other) = (create(0, "One").unwrap(), create(0, "Two").unwrap());
+        let prompt_of_other = message_box_above(other);
+        assert_eq!(prompt_of(dialog), None);
+        let prompt = message_box_above(dialog);
+        assert_eq!(prompt_of(dialog), Some(prompt));
+        assert_eq!(prompt_of(other), Some(prompt_of_other));
+        destroy(dialog);
+        destroy(other);
+    }
+
+    #[test]
+    fn a_closing_dialog_asks_nothing_and_does_not_count_the_answer() {
+        CLOSE.set(false);
+        assert!(input::ask_unless_closing(|| true));
+        assert!(!input::ask_unless_closing(|| false));
+        let closes_meanwhile = || {
+            CLOSE.set(true);
+            true
+        };
+        assert!(!input::ask_unless_closing(closes_meanwhile));
+        assert!(!input::ask_unless_closing(|| panic!(
+            "no prompt may open now"
+        )));
     }
 }
