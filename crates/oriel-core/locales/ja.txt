@@ -1287,7 +1287,9 @@ Settings_UpdateErrSigInvalid	インストーラーの署名が無効です。
 Settings_UpdateErrUntrustedSigner	インストーラーの署名者が一致しません。
 Settings_UpdateErrIo	インストーラーの保存または起動に失敗しました。
 Settings_UpdateNotifyTitle	{0} のアップデートがあります
-Settings_UpdateNotifyBody	バージョン {0} が利用可能です。クリックしてバージョン情報を開きます。
+Settings_UpdateNotifyBody	バージョン {0} が利用可能です。クリックしてダウンロードします。
+Settings_UpdateNow	更新
+Settings_UpdateInstall	インストール
 Settings_UpdateCompletedTitle	{0} をアップデートしました
 Settings_UpdateCompletedBody	バージョン {0} にアップデートしました。
 FileDialog_TitleSave	名前を付けて保存

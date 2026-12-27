@@ -407,7 +407,14 @@ impl State {
         }
     }
     pub(super) fn about_updater_changed(&mut self) {
+        let was_confirming = matches!(self.about.update, updater::Status::ConfirmingInstall { .. });
         self.about.update = updater::snapshot();
+        if !was_confirming
+            && matches!(self.about.update, updater::Status::ConfirmingInstall { .. })
+            && self.navigation.page != Page::About
+        {
+            self.visit(Page::About);
+        }
         self.refresh_about();
         self.dirty = true;
     }

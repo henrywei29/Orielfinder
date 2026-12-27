@@ -2,7 +2,7 @@
 //! as content. Snapshots are plain owned data; they never own COM interfaces.
 pub(in crate::window) use super::node::Surface;
 use super::*;
-use crate::pane::toast::ToastAction;
+use crate::pane::toast::{ToastAction, ToastButton};
 use node::Kind;
 use oriel_core::catalogue::Key;
 pub(in crate::window) fn accelerator(bindings: &crate::command::Bindings, id: &str) -> String {
@@ -573,21 +573,37 @@ fn toast_elements(app: &App) -> Vec<ElementInfo> {
                 rect,
             )];
             if let Some(action) = &app.win.services.ops.toast.action {
+                let buttons = app.win.services.ops.toast.button_rects(rect);
                 let mut button = ElementInfo::new(
                     Surface::Toast,
                     1,
                     0,
                     UIA_ButtonControlTypeId,
                     app.win.active().model.strings.t(match action {
+                        ToastAction::Update(notice) => notice.label(),
                         ToastAction::OpenFolder(_) => Key::Settings_OpenFolder,
                         ToastAction::ChangeSearchShortcut => Key::Text_OpenSettings,
                     }),
-                    rect,
+                    buttons.map_or(rect, |pair| pair[0]),
                 )
                 .parent(Surface::Toast, 0, 0);
                 button.focusable = true;
                 button.invoke = true;
                 out.push(button);
+                if let Some([_, close]) = buttons {
+                    let mut button = ElementInfo::new(
+                        Surface::Toast,
+                        2,
+                        0,
+                        UIA_ButtonControlTypeId,
+                        app.win.active().model.strings.t(Key::Icon_Close),
+                        close,
+                    )
+                    .parent(Surface::Toast, 0, 0);
+                    button.focusable = true;
+                    button.invoke = true;
+                    out.push(button);
+                }
             }
             out
         })
@@ -1234,7 +1250,12 @@ pub(super) fn run_deferred(node: Node, action: Deferred) -> bool {
             }
         }
         Surface::Toast => {
-            super::super::crash_notice::activate_toast();
+            let button = if index == 2 {
+                ToastButton::Close
+            } else {
+                ToastButton::Action
+            };
+            super::super::crash_notice::activate_toast(button);
         }
         Surface::Preview => {
             if sub == 101 {

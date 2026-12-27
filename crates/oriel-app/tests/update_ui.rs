@@ -2,6 +2,9 @@
 //! All network traffic stays on 127.0.0.1; no real system dialogs or installers run.
 #![cfg(not(feature = "release"))]
 
+#[allow(dead_code)]
+#[path = "../../oriel-ui/src/window/uia/client_test.rs"]
+mod client;
 #[path = "support/m99.rs"]
 mod m99;
 #[path = "support/update_server.rs"]
@@ -443,6 +446,107 @@ fn about_check_failure_and_download_interruption_retry_to_installed_stub_launch(
     assert_eq!(pending["sha256"], sha);
     assert_eq!(pending["size"], payload.len() as u64);
 
+    run.close();
+}
+
+fn invoke_notice(client: &client::Client, text: &str, action: &str) {
+    use windows::Win32::UI::Accessibility::{UIA_ButtonControlTypeId, UIA_TextControlTypeId};
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(toast) = client.find(&client.root(), UIA_TextControlTypeId, Some(text)) {
+            if let Ok(button) = client.find(&toast, UIA_ButtonControlTypeId, Some(action)) {
+                button.invoke().unwrap();
+                return;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing toast action {action}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[test]
+fn update_notice_downloads_once_and_waits_for_confirmation() {
+    check_update_notice(false);
+}
+
+#[test]
+fn closing_settings_during_download_offers_install_without_launching() {
+    check_update_notice(true);
+}
+
+fn check_update_notice(close_settings: bool) {
+    use std::sync::{atomic::AtomicBool, Arc};
+    let server = LocalUpdateServer::start();
+    let next = next_version();
+    let body = b"not an executable".to_vec();
+    let release = Arc::new(AtomicBool::new(false));
+    server.set_default(
+        "/update.json",
+        Reply::Ok {
+            body: manifest_bytes(
+                &server.url("/setup.exe"),
+                &next,
+                body.len() as u64,
+                &sha256_hex(&body),
+            ),
+            content_type: "application/json",
+        },
+    );
+    server.set_default(
+        "/setup.exe",
+        Reply::Held {
+            body,
+            release: release.clone(),
+        },
+    );
+    let fixture =
+        UpdateFixture::new(json!({"UpdateAutoCheck": true, "UpdateNotifiedVersion": next.clone()}));
+    let stub = fixture.root.join("stub.txt");
+    let mut run = fixture.start(
+        "uia:state",
+        &[
+            ("ORIEL_TEST_UPDATE_URL", &server.url("/update.json")),
+            ("ORIEL_TEST_UPDATE_INSTALL_DIR", "SELF"),
+            ("ORIEL_TEST_UPDATE_FIRST_DELAY_MS", "150"),
+            ("ORIEL_TEST_UPDATE_LAUNCH_STUB", stub.to_str().unwrap()),
+        ],
+    );
+    let client = client::Client::new(run.hwnd().0 as isize, run.child.id()).unwrap();
+    run.wait(|e| count(e, "update_toast") == 1);
+    assert_eq!(server.hits_for("/setup.exe"), 0);
+    invoke_notice(&client, &format!("Version {next} is available."), "Update");
+    run.wait(|e| count(e, "about_icon") == 1 && server.hits_for("/setup.exe") == 1);
+    assert_eq!(
+        object(&run.state(), "about")["update"]["state"],
+        "downloading"
+    );
+    if close_settings {
+        run.hook("settings:close");
+        run.wait(|e| count(e, "settings_window_closed") == 1);
+    }
+    release.store(true, Ordering::Release);
+    if close_settings {
+        let events = run.wait(|e| count(e, "update_toast") == 2);
+        assert_eq!(count(&events, "update_confirm_shown"), 0);
+        invoke_notice(
+            &client,
+            &format!("Version {next} has been downloaded."),
+            "Install",
+        );
+    }
+    let events = run.wait(|e| {
+        count(e, "update_confirm_shown") == 1
+            && count(e, "about_icon") == if close_settings { 2 } else { 1 }
+    });
+    assert_eq!(count(&events, "update_launch"), 0);
+    assert_eq!(count(&events, "update_balloon"), 0);
+    assert_eq!(server.hits_for("/setup.exe"), 1);
+    assert!(control_ids(&run.state()).contains(&"about.update.confirm".to_owned()));
+    assert!(!stub.exists());
+    drop(client);
     run.close();
 }
 

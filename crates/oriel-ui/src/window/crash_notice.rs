@@ -1,7 +1,7 @@
 //! M9.9 WM_APP+91: wParam=0 drains owned notices/folder actions; 1 is the
 //! watchdog ping. No HWND timer and no work before the primary first_frame.
 use super::*;
-use crate::pane::toast::ToastAction;
+use crate::pane::toast::{ToastAction, ToastButton};
 use oriel_core::{
     catalogue::Key,
     crash_session::{self, Notice, Reason},
@@ -12,6 +12,7 @@ use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCES
 pub(super) const WM_CRASH_NOTICE: u32 = WM_APP + 91;
 pub(super) enum Message {
     Notice(Notice),
+    UpdateChanged,
     Open {
         path: PathBuf,
         target: &'static str,
@@ -69,6 +70,7 @@ pub(super) fn receive(hwnd: HWND, _wp: WPARAM) {
         }
         for message in hub::take_crash_messages(a.no) {
             match message {
+                Message::UpdateChanged => updater::sync_toast(a),
                 Message::Notice(notice) => {
                     let folder = if notice.dump.is_some() {
                         a.paths.dumps()
@@ -162,15 +164,17 @@ pub(super) fn toast_pointer(hwnd: HWND, msg: u32, lp: LPARAM) -> bool {
         let p = screen_point(lp);
         let toast = &mut a.win.services.ops.toast;
         let hit = toast.action_hit([p.x as f32 / scale, p.y as f32 / scale], Instant::now());
-        if msg == WM_LBUTTONDOWN && hit {
-            toast.action_pressed = true;
+        if msg == WM_LBUTTONDOWN && hit.is_some() {
+            toast.action_pressed = hit;
             return true;
         }
-        if msg == WM_LBUTTONUP && std::mem::take(&mut toast.action_pressed) {
-            if hit {
-                action = take_action(a);
+        if msg == WM_LBUTTONUP {
+            if let Some(pressed) = toast.action_pressed.take() {
+                if hit == Some(pressed) {
+                    action = take_action(a).map(|pair| (pair, pressed));
+                }
+                return true;
             }
-            return true;
         }
         false
     })
@@ -186,34 +190,55 @@ pub(super) fn toast_pointer(hwnd: HWND, msg: u32, lp: LPARAM) -> bool {
         }
         invalidate(hwnd);
     }
-    if let Some((owner, action)) = action {
-        run_action(hwnd, owner, action);
+    if let Some(((owner, action), button)) = action {
+        run_action(hwnd, owner, action, button);
     }
     used
 }
 
-pub(super) fn activate_toast() {
+pub(super) fn activate_toast(button: ToastButton) {
     let action = with_app(|a| {
+        if button == ToastButton::Close
+            && !matches!(
+                a.win.services.ops.toast.action,
+                Some(ToastAction::Update(_))
+            )
+        {
+            return None;
+        }
         let action = take_action(a)?;
         changed(a, true);
         Some((a.hwnd, action))
     })
     .flatten();
     if let Some((hwnd, (owner, action))) = action {
-        run_action(hwnd, owner, action);
+        run_action(hwnd, owner, action, button);
     }
 }
 
 /// The toast has done its work, so it goes away.
 fn take_action(a: &mut App) -> Option<(registry::WindowNo, ToastAction)> {
     let toast = &mut a.win.services.ops.toast;
-    let action = toast.action.take()?;
-    toast.clear();
+    let action = toast.action.clone()?;
+    if matches!(action, ToastAction::Update(_)) {
+        toast.set_update(None);
+    } else {
+        toast.clear();
+    }
+    if matches!(
+        uia::chrome::focused(),
+        Some((uia::chrome::Surface::Toast, ..))
+    ) {
+        uia::chrome::clear_focus();
+    }
     Some((a.no, action))
 }
 
-fn run_action(hwnd: HWND, owner: registry::WindowNo, action: ToastAction) {
+fn run_action(hwnd: HWND, owner: registry::WindowNo, action: ToastAction, button: ToastButton) {
     match action {
+        ToastAction::Update(notice) => {
+            updater::activate_notice(hwnd, notice, button == ToastButton::Close)
+        }
         ToastAction::OpenFolder(path) => open_folder(owner, path, "crash_notice"),
         ToastAction::ChangeSearchShortcut => search_window::notice::open_setting(hwnd),
     }
@@ -228,7 +253,7 @@ pub(super) fn test_hook(a: &mut App, op: &str) -> bool {
     }
     if op == "crash:open" {
         if let Some((owner, action)) = take_action(a) {
-            run_action(a.hwnd, owner, action);
+            run_action(a.hwnd, owner, action, ToastButton::Action);
         }
         return true;
     }

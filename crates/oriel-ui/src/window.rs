@@ -103,6 +103,7 @@ mod tray;
 mod tray_tests;
 pub(crate) mod uia;
 mod updater;
+pub(crate) use updater::Transfer;
 mod workspaces;
 pub(crate) use platform::{close_pane_forced, invalidate_pane};
 use state::WindowState;

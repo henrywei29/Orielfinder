@@ -1287,7 +1287,9 @@ Settings_UpdateErrSigInvalid	Signatur der Installationsdatei ist ungültig.
 Settings_UpdateErrUntrustedSigner	Signierer der Installationsdatei ist nicht vertrauenswürdig.
 Settings_UpdateErrIo	Installationsdatei konnte nicht gespeichert oder gestartet werden.
 Settings_UpdateNotifyTitle	Update für {0} verfügbar
-Settings_UpdateNotifyBody	Version {0} ist verfügbar. Klicken Sie, um „Über“ zu öffnen.
+Settings_UpdateNotifyBody	Version {0} ist verfügbar. Zum Herunterladen klicken.
+Settings_UpdateNow	Aktualisieren
+Settings_UpdateInstall	Installieren
 Settings_UpdateCompletedTitle	{0} aktualisiert
 Settings_UpdateCompletedBody	Auf Version {0} aktualisiert.
 FileDialog_TitleSave	Speichern unter

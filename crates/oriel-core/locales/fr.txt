@@ -1287,7 +1287,9 @@ Settings_UpdateErrSigInvalid	La signature du programme d’installation est inva
 Settings_UpdateErrUntrustedSigner	Le signataire du programme d’installation n’est pas approuvé.
 Settings_UpdateErrIo	Impossible d’enregistrer ou de lancer le programme d’installation.
 Settings_UpdateNotifyTitle	Mise à jour disponible pour {0}
-Settings_UpdateNotifyBody	La version {0} est disponible. Cliquez pour ouvrir À propos.
+Settings_UpdateNotifyBody	Version {0} disponible. Cliquez pour la télécharger.
+Settings_UpdateNow	Mettre à jour
+Settings_UpdateInstall	Installer
 Settings_UpdateCompletedTitle	{0} mis à jour
 Settings_UpdateCompletedBody	Mis à jour vers la version {0}.
 FileDialog_TitleSave	Enregistrer sous

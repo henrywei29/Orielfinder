@@ -1287,7 +1287,9 @@ Settings_UpdateErrSigInvalid	설치 파일 서명이 유효하지 않습니다.
 Settings_UpdateErrUntrustedSigner	설치 파일 서명자가 일치하지 않습니다.
 Settings_UpdateErrIo	설치 파일을 저장하거나 실행할 수 없습니다.
 Settings_UpdateNotifyTitle	{0} 업데이트 가능
-Settings_UpdateNotifyBody	새 버전 {0}을(를) 사용할 수 있습니다. 클릭하여 정보 페이지를 엽니다.
+Settings_UpdateNotifyBody	새 버전 {0}을(를) 사용할 수 있습니다. 클릭하여 다운로드하세요.
+Settings_UpdateNow	업데이트
+Settings_UpdateInstall	설치
 Settings_UpdateCompletedTitle	{0} 업데이트 완료
 Settings_UpdateCompletedBody	버전 {0}(으)로 업데이트되었습니다.
 FileDialog_TitleSave	다른 이름으로 저장

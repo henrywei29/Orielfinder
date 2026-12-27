@@ -29,6 +29,7 @@ thread_local! {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Balloon {
     Update,
+    UpdatePrompt(crate::pane::toast::UpdateNotice),
     SearchShortcutTaken,
 }
 
@@ -36,6 +37,7 @@ fn open_balloon(balloon: Balloon) {
     let opener = hub::main_window_from_tray();
     match balloon {
         Balloon::Update => hub::open_settings(opener, Some(Page::About)),
+        Balloon::UpdatePrompt(notice) => updater::activate_notice(opener, notice, false),
         Balloon::SearchShortcutTaken => search_window::notice::open_setting(opener),
     }
 }

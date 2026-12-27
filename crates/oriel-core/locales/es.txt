@@ -1287,7 +1287,9 @@ Settings_UpdateErrSigInvalid	La firma del instalador no es válida.
 Settings_UpdateErrUntrustedSigner	El firmante del instalador no coincide.
 Settings_UpdateErrIo	No se pudo guardar o iniciar el instalador.
 Settings_UpdateNotifyTitle	Actualización disponible para {0}
-Settings_UpdateNotifyBody	La versión {0} está disponible. Haz clic para abrir Acerca de.
+Settings_UpdateNotifyBody	Versión {0} disponible. Haz clic para descargarla.
+Settings_UpdateNow	Actualizar
+Settings_UpdateInstall	Instalar
 Settings_UpdateCompletedTitle	{0} actualizado
 Settings_UpdateCompletedBody	Actualizado a la versión {0}.
 FileDialog_TitleSave	Guardar como

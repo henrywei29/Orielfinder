@@ -1391,7 +1391,7 @@ pub(super) fn start_updater() {
     }
 }
 
-pub(super) fn post_update_balloon() {
+pub(super) fn post_update_notice() {
     let Some(h) = HUB.get() else { return };
     let raw = h.hwnd.load(Ordering::Acquire);
     if raw > 0 {

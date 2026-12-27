@@ -1288,7 +1288,9 @@ Settings_UpdateErrSigInvalid	Installer signature is invalid.
 Settings_UpdateErrUntrustedSigner	Installer signer is not trusted.
 Settings_UpdateErrIo	Could not save or launch the installer.
 Settings_UpdateNotifyTitle	{0} update available
-Settings_UpdateNotifyBody	Version {0} is available. Click to open About.
+Settings_UpdateNotifyBody	Version {0} is available. Click to download.
+Settings_UpdateNow	Update
+Settings_UpdateInstall	Install
 Settings_UpdateCompletedTitle	{0} updated
 Settings_UpdateCompletedBody	Updated to version {0}.
 FileDialog_TitleSave	Save As

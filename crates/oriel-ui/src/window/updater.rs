@@ -26,8 +26,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod notice;
+pub(crate) use notice::Transfer;
+use notice::*;
+pub(super) use notice::{activate_notice, sync_toast};
+
 /// Posted to the hub window: `wParam = 1` starts post-first-frame init + hourly timer;
-/// `wParam = 2` drains a pending tray balloon notification on the hub thread.
+/// `wParam = 2` routes pending update notifications on the hub thread.
 pub(super) const WM_UPDATE_HUB: u32 = WM_APP + 97;
 pub(super) const TIMER_HUB_UPDATE: usize = 2;
 
@@ -214,6 +219,7 @@ struct SharedState {
     status: Status,
     cancel: Option<CancelToken>,
     pending_balloon: Option<(String, String)>,
+    notices: Notices,
     started: bool,
 }
 
@@ -221,6 +227,7 @@ static STATE: Mutex<SharedState> = Mutex::new(SharedState {
     status: Status::Unchecked,
     cancel: None,
     pending_balloon: None,
+    notices: Notices::new(),
     started: false,
 });
 
@@ -385,7 +392,7 @@ fn notify_settings() {
 
 fn queue_balloon(title: String, body: String) {
     lock_state().pending_balloon = Some((title, body));
-    hub::post_update_balloon();
+    hub::post_update_notice();
 }
 
 pub(super) fn snapshot() -> Status {
@@ -405,7 +412,9 @@ pub(super) fn on_hub_message(hwnd: HWND, action: usize) {
     match action {
         1 => start_on_hub(hwnd),
         2 => {
-            if let Some((title, body)) = lock_state().pending_balloon.take() {
+            dispatch_notice();
+            let completed = lock_state().pending_balloon.take();
+            if let Some((title, body)) = completed {
                 let shown = tray::show_balloon(tray::Balloon::Update, &title, &body);
                 hub::hub_event("update_balloon", &[("shown", &shown.to_string())]);
             }
@@ -616,6 +625,8 @@ fn start_check(auto: bool) {
         if !auto {
             s.cancel = Some(cancel.clone());
             s.status = Status::Checking;
+            s.notices.pending = None;
+            hub::post_update_notice();
         }
     }
     if !auto {
@@ -683,44 +694,14 @@ fn start_check(auto: bool) {
                                 }
                             };
                             if update_status {
+                                s.notices.available(manifest.version, auto);
                                 s.status = Status::Available {
                                     manifest,
                                     can_install,
                                 };
                             }
                         }
-                        if auto {
-                            let prev = shared
-                                .store
-                                .snapshot()
-                                .get_string("UpdateNotifiedVersion")
-                                .unwrap_or_default();
-                            if prev != ver_str {
-                                let _ = shared
-                                    .store
-                                    .set("UpdateNotifiedVersion", ver_str.clone().into());
-                                let tray_ok = tray::available();
-                                hub::hub_event(
-                                    "update_notify",
-                                    &[("version", &ver_str), ("tray", &tray_ok.to_string())],
-                                );
-                                if tray_ok {
-                                    let title = format_pattern(
-                                        oriel_core::catalogue::current(
-                                            TextKey::Settings_UpdateNotifyTitle,
-                                        ),
-                                        &[&CURRENT.display_name],
-                                    );
-                                    let body = format_pattern(
-                                        oriel_core::catalogue::current(
-                                            TextKey::Settings_UpdateNotifyBody,
-                                        ),
-                                        &[&ver_str],
-                                    );
-                                    queue_balloon(title, body);
-                                }
-                            }
-                        }
+                        hub::post_update_notice();
                     } else {
                         let cur_str = cur_ver.to_string();
                         hub::hub_event(
@@ -746,6 +727,8 @@ fn start_check(auto: bool) {
                             );
                         if update_status {
                             s.status = Status::UpToDate { current: cur_str };
+                            s.notices.pending = None;
+                            hub::post_update_notice();
                         }
                     }
                 }
@@ -808,11 +791,18 @@ fn start_check(auto: bool) {
 }
 
 pub(super) fn start_download_or_install() {
-    let Some(shared) = hub::shared() else {
-        return;
-    };
+    start_download(None);
+}
+
+fn start_download(from_notice: Option<Version>) {
     let (manifest, can_install, already_path) = {
         let s = lock_state();
+        if let Some(version) = from_notice {
+            if !matches!(&s.status, Status::Available { manifest, .. } if manifest.version == version)
+            {
+                return;
+            }
+        }
         match &s.status {
             Status::Available {
                 manifest,
@@ -839,6 +829,8 @@ pub(super) fn start_download_or_install() {
 
     if let Some(path) = already_path {
         if path.is_file() {
+            // The About button replaces any deferred automatic prompt for this download.
+            lock_state().notices.pending = None;
             begin_install_confirm_or_launch(
                 manifest.version.to_string(),
                 manifest.installer.size,
@@ -850,14 +842,22 @@ pub(super) fn start_download_or_install() {
         }
     }
 
+    let Some(shared) = hub::shared() else {
+        return;
+    };
     let cancel = CancelToken::new();
     let total = manifest.installer.size;
     let ver_str = manifest.version.to_string();
     {
         let mut s = lock_state();
-        if s.status.is_busy() {
+        if s.status.is_busy()
+            || (from_notice.is_some()
+                && !matches!(&s.status, Status::Available { manifest: current, .. } if current == &manifest))
+        {
             return;
         }
+        s.notices.pending = None;
+        hub::post_update_notice();
         s.cancel = Some(cancel.clone());
         s.status = Status::Downloading {
             manifest: manifest.clone(),
@@ -927,16 +927,21 @@ pub(super) fn start_download_or_install() {
                         "update_verify_ok",
                         &[("version", &ver_bg), ("signed", &signed.to_string())],
                     );
+                    let auto_launch = can_install && from_notice.is_none() && dev_auto_confirm();
                     {
                         let mut s = lock_state();
                         s.cancel = None;
+                        if can_install && !auto_launch {
+                            s.notices.pending = Some(UpdateNotice::Downloaded(manifest_bg.version));
+                        }
                         s.status = Status::Downloaded {
                             manifest: manifest_bg.clone(),
                             path: path.clone(),
                             can_install,
                         };
                     }
-                    if can_install {
+                    if auto_launch {
+                        // Existing Dev-only installer tests explicitly request this path.
                         begin_install_confirm_or_launch(
                             ver_bg,
                             manifest_bg.installer.size,
@@ -944,6 +949,8 @@ pub(super) fn start_download_or_install() {
                             path,
                             Some(manifest_bg),
                         );
+                    } else if can_install {
+                        hub::post_update_notice();
                     } else {
                         notify_settings();
                     }
@@ -1037,6 +1044,7 @@ fn begin_install_confirm_or_launch(
             path,
             manifest,
         };
+        hub::post_update_notice();
         notify_settings();
     }
 }
@@ -1371,3 +1379,6 @@ pub(super) fn state_json() -> oriel_core::json::Value {
         }),
     }
 }
+
+#[cfg(test)]
+mod tests;

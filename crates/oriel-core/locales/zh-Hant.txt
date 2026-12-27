@@ -1287,7 +1287,9 @@ Settings_UpdateErrSigInvalid	安裝程式簽章無效。
 Settings_UpdateErrUntrustedSigner	安裝程式簽署者不受信任。
 Settings_UpdateErrIo	無法儲存或啟動安裝程式。
 Settings_UpdateNotifyTitle	{0} 有可用更新
-Settings_UpdateNotifyBody	已有新版本 {0}，按一下以開啟關於頁面。
+Settings_UpdateNotifyBody	有新版本 {0}，按一下即可下載。
+Settings_UpdateNow	更新
+Settings_UpdateInstall	安裝
 Settings_UpdateCompletedTitle	{0} 已更新
 Settings_UpdateCompletedBody	已更新至版本 {0}。
 FileDialog_TitleSave	另存新檔

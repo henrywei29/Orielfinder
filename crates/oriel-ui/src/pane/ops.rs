@@ -104,6 +104,7 @@ pub(crate) struct Info {
     native_extract: bool,
     remote: bool,
     extract: Option<ExtractBatch>,
+    _transfer: Option<crate::window::Transfer>,
 }
 
 /// `(dialog serial, fold_key of every name in the folder)` from the name reader.
@@ -620,6 +621,7 @@ impl Pane<'_> {
             }
             _ => None,
         };
+        let transfer = crate::window::Transfer::track(source_spec);
         match self.w.ops.manager().start(spec, options, texts) {
             Ok(id) => {
                 record(ctx.diag, "op_started", &[("job", &id.to_string())]);
@@ -632,6 +634,7 @@ impl Pane<'_> {
                         native_extract,
                         remote,
                         extract,
+                        _transfer: transfer,
                     },
                 );
                 if remote {
@@ -2090,6 +2093,7 @@ mod tests {
                     native_extract: false,
                     remote: false,
                     extract: Some(batch(owner)),
+                    _transfer: None,
                 },
             );
             ops.locked.push_back(batch(owner));

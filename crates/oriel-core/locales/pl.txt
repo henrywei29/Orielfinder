@@ -1287,7 +1287,9 @@ Settings_UpdateErrSigInvalid	Podpis instalatora jest nieprawidłowy.
 Settings_UpdateErrUntrustedSigner	Podpisujący instalator nie jest zaufany.
 Settings_UpdateErrIo	Nie udało się zapisać lub uruchomić instalatora.
 Settings_UpdateNotifyTitle	Dostępna aktualizacja {0}
-Settings_UpdateNotifyBody	Dostępna jest wersja {0}. Kliknij, aby otworzyć stronę O programie.
+Settings_UpdateNotifyBody	Dostępna jest wersja {0}. Kliknij, aby pobrać.
+Settings_UpdateNow	Aktualizuj
+Settings_UpdateInstall	Zainstaluj
 Settings_UpdateCompletedTitle	Zaktualizowano {0}
 Settings_UpdateCompletedBody	Zaktualizowano do wersji {0}.
 FileDialog_TitleSave	Zapisz jako

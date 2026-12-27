@@ -23,6 +23,10 @@ pub enum Reply {
         partial: Vec<u8>,
         declared_len: u64,
     },
+    Held {
+        body: Vec<u8>,
+        release: Arc<AtomicBool>,
+    },
     Status(u16),
 }
 
@@ -87,7 +91,26 @@ impl LocalUpdateServer {
                                 .and_then(VecDeque::pop_front)
                                 .or_else(|| defaults.lock().unwrap().get(&path).cloned());
 
+                            // Let a test close Settings while a real request is in flight.
+                            let reply = match reply {
+                                Some(Reply::Held { body, release }) => {
+                                    let deadline =
+                                        std::time::Instant::now() + Duration::from_secs(20);
+                                    while !release.load(Ordering::Acquire) {
+                                        if std::time::Instant::now() >= deadline {
+                                            return;
+                                        }
+                                        thread::sleep(Duration::from_millis(10));
+                                    }
+                                    Some(Reply::Ok {
+                                        body,
+                                        content_type: "application/octet-stream",
+                                    })
+                                }
+                                other => other,
+                            };
                             match reply {
+                                Some(Reply::Held { .. }) => unreachable!(),
                                 Some(Reply::Ok { body, content_type }) => {
                                     let hdr = format!(
                                         "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
