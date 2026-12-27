@@ -1519,6 +1519,8 @@ impl Pane<'_> {
             target,
             point: (point[0], point[1]),
             extended,
+            can_rename: true,
+            return_focus: None,
             requested: Instant::now(),
             pick,
             before_invoke: archive.then_some(crate::window::explorer::allow_explicit_explorer),

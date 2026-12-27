@@ -96,6 +96,9 @@ pub(super) fn drain_forwarded(hwnd: HWND) {
             hub::Forward::SearchPreview(preview) => {
                 preview::quicklook::answer_search_window(hwnd, preview);
             }
+            hub::Forward::SearchDelete(request) => {
+                with_app(|a| a.with_pane(|p, ctx| p.delete_from_search(ctx, request)));
+            }
             // The dragging thread already brought this window to the front.
             hub::Forward::Dock { tab, point } => {
                 with_app(|a| a.receive_dock(tab, point));

@@ -85,13 +85,6 @@ impl SearchBox {
     }
 
     pub fn state(&self) -> TextBox {
-        TextBox {
-            composing: edit::composing(self.hwnd()),
-            caret_at_end: self.caret_at_end(),
-        }
-    }
-
-    fn caret_at_end(&self) -> bool {
         let (mut start, mut end) = (0u32, 0u32);
         // SAFETY: the text box writes both numbers on the stack before the call returns.
         unsafe {
@@ -102,7 +95,11 @@ impl SearchBox {
                 LPARAM(&raw mut end as isize),
             );
         }
-        start == end && end as usize == self.text().encode_utf16().count()
+        TextBox {
+            composing: edit::composing(self.hwnd()),
+            caret_at_end: start == end && end as usize == self.text().encode_utf16().count(),
+            has_selection: start != end,
+        }
     }
 }
 

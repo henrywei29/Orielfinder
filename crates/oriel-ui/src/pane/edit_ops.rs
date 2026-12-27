@@ -3,10 +3,12 @@
 //! confirmation and smart selection, new folder + rename editor, duplicate, select
 //! none / invert, properties. `WM_APP+31` = clipboard worker done, `+32` = delete
 //! confirmation (shown by the window layer outside the App borrow).
+mod search_delete;
 use super::*;
 use crate::views::ViewMode;
 use oriel_core::catalogue::{current as current_text, Key};
 use oriel_ops::jobs::JobSpec;
+pub(crate) use search_delete::{DeleteAnswer, SearchDelete};
 use std::{
     cell::RefCell,
     collections::HashSet,
@@ -351,6 +353,7 @@ pub(crate) struct Confirm {
     pub texts: [String; 5],
     pub target: Target,
     pub permanent: bool,
+    pub search: Option<SearchDelete>,
 }
 #[derive(Default)]
 pub(crate) struct EditState {
@@ -360,6 +363,7 @@ pub(crate) struct EditState {
     pub dialog_open: bool,
     /// Job → what to select when it finishes (new folder, delete).
     pub after_job: std::collections::HashMap<oriel_ops::manager::JobId, PendingSelect>,
+    search_jobs: std::collections::HashMap<oriel_ops::manager::JobId, SearchDelete>,
 }
 
 impl EditState {
@@ -965,9 +969,16 @@ impl Pane<'_> {
             self.start_delete(ctx, t, permanent);
             return;
         }
-        self.ask_delete(ctx, t, permanent, false);
+        self.ask_delete(ctx, t, permanent, false, None);
     }
-    fn ask_delete(&mut self, ctx: &mut PaneContext<'_>, t: Target, permanent: bool, refused: bool) {
+    fn ask_delete(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        t: Target,
+        permanent: bool,
+        refused: bool,
+        search: Option<SearchDelete>,
+    ) {
         let strings = self.edit_strings();
         let name = t
             .items
@@ -982,6 +993,7 @@ impl Pane<'_> {
             texts: strings.delete_prompt(permanent, refused, t.items.len(), &name),
             target: t,
             permanent,
+            search,
         };
         if oriel_ops::remote::is_remote(&confirm.target.folder) {
             record(
@@ -1076,6 +1088,12 @@ impl Pane<'_> {
             }
         }
     }
+    pub(crate) fn delete_from_search(&mut self, ctx: &mut PaneContext<'_>, request: SearchDelete) {
+        if let Some((job, request)) = request.start(|spec| self.start_job(ctx, spec)) {
+            self.w.edit.search_jobs.insert(job, request);
+        }
+    }
+
     /// A finished job's follow-up selection (called from the job runner).
     pub(crate) fn job_follow_up(
         &mut self,
@@ -1083,6 +1101,19 @@ impl Pane<'_> {
         job: oriel_ops::manager::JobId,
         outcome: &oriel_ops::jobs::Outcome,
     ) {
+        if let Some(request) = self.w.edit.search_jobs.remove(&job) {
+            let retry = request.finish(
+                self.s.id,
+                self.s.views.mode,
+                outcome.success,
+                outcome.cancelled,
+                &outcome.errors,
+            );
+            if let Some((target, request)) = retry {
+                self.ask_delete(ctx, target, true, true, Some(request));
+            }
+            return;
+        }
         let Some(mut p) = self.w.edit.after_job.remove(&job) else {
             return;
         };
@@ -1091,7 +1122,7 @@ impl Pane<'_> {
         }
         if let Want::Position { target, .. } = &mut p.want {
             if let Some(retry) = target.take_refused(&outcome.errors) {
-                self.ask_delete(ctx, retry, true, true);
+                self.ask_delete(ctx, retry, true, true, None);
             }
         }
         if !outcome.success {

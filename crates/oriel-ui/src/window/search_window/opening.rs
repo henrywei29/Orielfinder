@@ -147,8 +147,10 @@ impl SearchWindow {
             return;
         }
         self.phase = Phase::Hidden;
+        self.actions.cancel_menu();
         control::set_open(false);
         self.engine.closed();
+        self.deleted = Default::default();
         self.stop_scrolling();
         self.pending.cancel();
         platform::kill_timer(self.hwnd, SHOW_AT_LAST);

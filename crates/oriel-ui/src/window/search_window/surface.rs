@@ -28,6 +28,7 @@ use windows::{
 /// What is on the screen right now.
 pub(super) struct Content<'a> {
     pub rows: &'a [Row],
+    pub cut: Option<&'a std::path::Path>,
     pub list: &'a List,
     pub icons: &'a RowIcons,
     /// Where the mouse is, in device-independent units.
@@ -175,6 +176,7 @@ impl Surface {
     fn draw(&mut self, content: &Content<'_>) -> std::result::Result<(), DrawError> {
         let Content {
             rows,
+            cut,
             list,
             icons,
             pointer,
@@ -186,6 +188,7 @@ impl Surface {
         let scene = Scene {
             layout: &self.layout,
             rows,
+            cut,
             selected: list.selected,
             hover,
             pointer,

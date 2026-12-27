@@ -543,6 +543,15 @@ mod tests {
     }
 
     #[test]
+    fn forwarding_still_targets_a_main_window_in_the_tray() {
+        let mut registry = Registry::<()>::default();
+        let no = registry.reserve();
+        registry.register(no, 7, 1, true, Kind::Main);
+        registry.set_hidden(no, true);
+        assert_eq!(registry.targets()[0].no, no);
+    }
+
+    #[test]
     fn activation_queue_keeps_order_until_ready_then_dispatches_directly() {
         let mut r = Registry::<u32>::default();
         assert_eq!(r.submit(1), None);

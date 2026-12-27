@@ -12,6 +12,7 @@ mod choosing;
 mod commands;
 mod control;
 mod custom_actions;
+mod deletion;
 pub(super) mod double_ctrl;
 mod engine;
 mod footer;
@@ -35,6 +36,7 @@ mod raw_input;
 mod recent;
 mod rows;
 mod search_box;
+mod shell_menu;
 pub(super) mod shortcut;
 mod surface;
 mod system_items;
@@ -44,6 +46,7 @@ mod website;
 mod worker;
 
 pub(super) use actions::show_in_folder;
+pub(super) use control::visible_window;
 
 use super::{hub::hub_event, preview::quicklook::Answer};
 use control::Request;

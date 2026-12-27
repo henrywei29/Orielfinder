@@ -6,7 +6,9 @@
 
 use super::{
     actions::Actions,
+    choosing::CutFile,
     control::{self, Request},
+    deletion::Deleted,
     engine::Engine,
     icons::{RowIcons, RowSource},
     list::List,
@@ -93,6 +95,8 @@ pub(super) struct SearchWindow {
     pub surface: Surface,
     icons: RowIcons,
     pub actions: Actions,
+    pub cut_file: CutFile,
+    pub deleted: Deleted,
     shell_answers: mpsc::Receiver<ShellResult>,
     shell_wake: Poster,
 
@@ -161,6 +165,8 @@ impl SearchWindow {
             surface: Surface::new(hwnd)?,
             icons: RowIcons::new(service.clone()),
             actions: Actions::new(store.clone(), service, shell_wake.clone()),
+            cut_file: CutFile::default(),
+            deleted: Deleted::default(),
             shell_answers,
             shell_wake,
             slot,
@@ -190,6 +196,7 @@ impl SearchWindow {
     }
 
     pub fn destroy(mut self) {
+        self.actions.cancel_menu();
         self.scroll_frames.stop(self.hwnd);
         frame_pump::forget(self.hwnd);
         self.slot.store(0, Ordering::Release);
@@ -317,6 +324,9 @@ impl SearchWindow {
                 Request::Toggle(_) if self.phase != Phase::Hidden => self.close(Closing::Dismissed),
                 Request::Toggle(asked_at) => self.open(asked_at)?,
                 Request::IndexChanged => self.engine.index_changed(),
+                Request::DeleteAnswered { ticket, answer } => {
+                    self.delete_answered(ticket, answer);
+                }
                 Request::Preview { ticket, answer } => self.preview_answered(ticket, answer),
                 Request::Quit => {
                     self.close(Closing::Dismissed);
@@ -343,22 +353,15 @@ impl SearchWindow {
     }
 
     fn take_results(&mut self) {
-        let Some(results) = self.engine.take() else {
+        let Some(mut results) = self.engine.take() else {
             return;
         };
         if results.generation < self.query.first_generation {
             return;
         }
-        let source = if is_blank_query(&results.text) {
-            RowSource::Recent
-        } else {
-            RowSource::Index
-        };
-        self.icons.show(&results.rows, source);
+        self.deleted.remove_from(&mut results);
         self.list.show(&results.rows, &self.surface.layout);
-        self.results = Some(results);
-        self.shown_results += 1;
-        self.dirty = true;
+        self.display_results(results);
         let (scroll, count) = (self.list.scroll(), self.list.count());
         let numbered_rows = self.surface.layout.numbered_rows(scroll, count);
         let current = self.query.generation;
@@ -368,6 +371,18 @@ impl SearchWindow {
         if let Some(action) = action {
             self.act(action);
         }
+    }
+
+    pub fn display_results(&mut self, results: Results) {
+        let source = if is_blank_query(&results.text) {
+            RowSource::Recent
+        } else {
+            RowSource::Index
+        };
+        self.icons.show(&results.rows, source);
+        self.results = Some(results);
+        self.shown_results += 1;
+        self.dirty = true;
     }
 
     pub fn forget_results(&mut self) {
@@ -404,7 +419,11 @@ impl SearchWindow {
                 ShellResult::TypeName { .. } | ShellResult::WorkerError { .. } => {}
             }
         }
-        if let Some(text) = self.actions.answers().or(failure) {
+        let answers = self.actions.answers();
+        if let Some(outcome) = answers.menu_closed {
+            self.menu_closed(outcome);
+        }
+        if let Some(text) = answers.failure.or(failure) {
             self.show_failure(text);
         }
     }
@@ -425,6 +444,9 @@ impl SearchWindow {
         let nothing_to_list = self.results.as_ref().and_then(text_without_rows);
         let content = Content {
             rows,
+            cut: self
+                .cut_file
+                .path_if_current(oriel_shell::clipboard::sequence),
             list: &self.list,
             icons: &self.icons,
             pointer: self.pointer.position(),

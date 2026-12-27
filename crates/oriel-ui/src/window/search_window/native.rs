@@ -303,6 +303,25 @@ pub(super) fn let_others_come_to_front() {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
+/// The question that is asked in front of this window, by this thread or by a main window.
+/// Both `TaskDialog` and its `MessageBox` fallback are dialogs that belong to `owner`.
+pub(super) fn confirmation(owner: HWND) -> Option<HWND> {
+    // SAFETY: only reads which windows belong to which. The class name fits on the stack.
+    unsafe {
+        let dialog = GetWindow(owner, GW_ENABLEDPOPUP).ok()?;
+        if dialog == owner || GetWindow(dialog, GW_OWNER).ok() != Some(owner) {
+            return None;
+        }
+        let mut class = [0u16; 16];
+        let len = GetClassNameW(dialog, &mut class) as usize;
+        class[..len]
+            .iter()
+            .copied()
+            .eq("#32770".encode_utf16())
+            .then_some(dialog)
+    }
+}
+
 unsafe extern "system" fn window_procedure(
     hwnd: HWND,
     message: u32,
@@ -313,6 +332,9 @@ unsafe extern "system" fn window_procedure(
         WM_REQUEST => {
             if wparam.0 == CLOSE_MENU {
                 popup::close();
+                if let Some(dialog) = confirmation(hwnd) {
+                    let _ = platform::post_with(dialog, WM_CLOSE, 0);
+                }
             }
             note(hwnd, |events| events.request = true);
         }

@@ -54,6 +54,7 @@ impl Pane<'_> {
         }
         self.sync_navigation_buttons(ctx);
         self.post_path_display(ctx);
+        self.search_again_if_outdated(ctx);
         match focus {
             PaneFocus::Keep => {}
             PaneFocus::Content => {

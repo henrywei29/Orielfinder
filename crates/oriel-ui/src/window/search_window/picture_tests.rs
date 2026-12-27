@@ -36,6 +36,8 @@ const SCREEN: Rect = Rect::new(0, 0, 2560, 1440);
 struct Shown {
     query: &'static str,
     rows: Vec<Row>,
+    /// Which row is a file that was cut.
+    cut: Option<usize>,
     selected: usize,
     hover: Option<usize>,
     pointer: Option<[f32; 2]>,
@@ -76,6 +78,10 @@ impl Picture {
         let scene = Scene {
             layout: &layout,
             rows: &shown.rows,
+            cut: shown
+                .cut
+                .and_then(|index| shown.rows[index].file())
+                .map(|file| file.path.as_path()),
             selected: shown.selected,
             hover: shown.hover,
             pointer: shown.pointer,
@@ -458,6 +464,41 @@ fn the_numbers_are_paler_than_the_second_line() {
                 number > 2.5 && number < 0.8 * place,
                 "{name}: {number} {place}"
             );
+        }
+    }
+}
+
+#[test]
+fn a_cut_file_fades_on_an_unchanged_background() {
+    for (name, palette) in palettes() {
+        let usual = Picture::new(&results(), palette, 96);
+        // The selected row, a row with the mouse on it, and any other.
+        for index in [0, 2, 3] {
+            let shown = Shown {
+                cut: Some(index),
+                ..results()
+            };
+            let faded = Picture::new(&shown, palette, 96).save(&format!("cut-{index}-{name}"));
+            let background = usual.background_of(index);
+            // Two colors are mixed one after the other, and each time it is rounded.
+            let is_same = faded
+                .background_of(index)
+                .iter()
+                .zip(background)
+                .all(|(&after, before)| after.abs_diff(before) <= 1);
+            assert!(is_same, "{name} {index}");
+
+            let boxes = usual.layout.row(index, 0.0);
+            for area in [boxes.icon, boxes.text, boxes.shortcut] {
+                let contrast = |picture| contrast_of_letters(picture, area, background);
+                let (usual, faded) = (contrast(&usual), contrast(&faded));
+                assert!(
+                    faded > 1.1 && faded < 0.8 * usual,
+                    "{name} {index}: {faded} {usual}"
+                );
+            }
+            let next = usual.layout.row(index + 1, 0.0).highlight;
+            assert_eq!(faded.colors_in(next), usual.colors_in(next), "{name}");
         }
     }
 }

@@ -62,6 +62,7 @@ pub(crate) enum Forward {
     ShortcutTaken(String),
     /// The search window has no Quick Look of its own.
     SearchPreview(super::preview::quicklook::SearchPreview),
+    SearchDelete(crate::pane::edit_ops::SearchDelete),
     /// M5.4: a tab released over this window's strip at screen `point`.
     Dock {
         tab: crate::workspace::tabs::TabSnapshot,
@@ -774,7 +775,9 @@ pub(super) fn submit(delivery: Delivery) {
     };
     let mut reg = lock(&h.reg);
     match reg.submit(delivery) {
-        Some(d) => dispatch(h, &reg, d),
+        Some(d) => {
+            dispatch(h, &reg, d);
+        }
         None => {
             let queued = reg.queued().to_string();
             drop(reg);
@@ -783,39 +786,52 @@ pub(super) fn submit(delivery: Delivery) {
     }
 }
 
+/// For what must not wait until a window is ready: nobody expects a file to disappear
+/// later, and the startup queue drops what does not fit. False if no window takes it.
+pub(super) fn submit_now(delivery: Delivery) -> bool {
+    let Some(h) = HUB.get() else {
+        return false;
+    };
+    let reg = lock(&h.reg);
+    dispatch(h, &reg, delivery)
+}
+
+/// False if no window takes the request.
+fn dispatch(h: &Hub, reg: &Registry<Delivery>, delivery: Delivery) -> bool {
+    let posted = post_delivery(&h.inboxes, reg, delivery, |hwnd| {
+        // SAFETY: payload-free wake; the owned payload waits in the inbox.
+        unsafe { PostMessageW(HWND(hwnd as *mut _), WM_FORWARD, WPARAM(0), LPARAM(0)) }.is_ok()
+    });
+    if !posted {
+        if let Ok(mut d) = h.diag.try_lock() {
+            d.event("forward_no_window", &[]);
+        }
+    }
+    posted
+}
+
 /// Most recently activated window first; a window whose queue cannot be
 /// posted (being destroyed) passes the request to the next one.
-fn dispatch(h: &Hub, reg: &Registry<Delivery>, mut delivery: Delivery) {
+fn post_delivery(
+    inboxes: &Mutex<HashMap<WindowNo, VecDeque<Delivery>>>,
+    reg: &Registry<Delivery>,
+    mut delivery: Delivery,
+    mut post: impl FnMut(isize) -> bool,
+) -> bool {
     for target in reg.targets() {
-        lock(&h.inboxes)
-            .entry(target.no)
-            .or_default()
-            .push_back(delivery);
-        // SAFETY: payload-free wake; the owned payload waits in the inbox.
-        let posted = unsafe {
-            PostMessageW(
-                HWND(target.hwnd as *mut _),
-                WM_FORWARD,
-                WPARAM(0),
-                LPARAM(0),
-            )
+        // Keep the enqueue and rollback together so a failed post cannot remove
+        // another sender's request or retry a delete already taken by a window.
+        let mut inboxes = lock(inboxes);
+        let inbox = inboxes.entry(target.no).or_default();
+        inbox.push_back(delivery);
+        if post(target.hwnd) {
+            return true;
         }
-        .is_ok();
-        if posted {
-            return;
-        }
-        match lock(&h.inboxes)
-            .get_mut(&target.no)
-            .and_then(VecDeque::pop_back)
-        {
-            Some(d) => delivery = d,
-            None => return,
-        }
+        delivery = inbox
+            .pop_back()
+            .expect("just enqueued under the inbox lock");
     }
-    drop(delivery);
-    if let Ok(mut d) = h.diag.try_lock() {
-        d.event("forward_no_window", &[]);
-    }
+    false
 }
 
 /// The primary window consumed its startup arguments (or the valve fired):
@@ -1765,6 +1781,65 @@ pub(crate) fn spawn_window(spec: startup::WindowSpec) -> io::Result<WindowNo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn delete_delivery() -> Delivery {
+        let request =
+            crate::pane::edit_ops::SearchDelete::new(1, r"D:\notes".into(), false, |_, _| {});
+        Delivery {
+            forward: Forward::SearchDelete(request),
+            foreground: None,
+            received: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn search_delete_without_a_main_window_cannot_be_delivered() {
+        let reg = Registry::default();
+        let inboxes = Mutex::default();
+        assert!(!post_delivery(
+            &inboxes,
+            &reg,
+            delete_delivery(),
+            |_| panic!()
+        ));
+    }
+
+    #[test]
+    fn search_delete_rolls_back_a_failed_post_before_trying_the_tray() {
+        let mut reg = Registry::default();
+        let tray = reg.reserve();
+        let recent = reg.reserve();
+        reg.register(tray, 1, 1, true, Kind::Main);
+        reg.register(recent, 2, 2, false, Kind::Main);
+        reg.set_hidden(tray, true);
+        reg.activated(recent);
+        let inboxes = Mutex::default();
+        let mut attempts = Vec::new();
+        let sent = post_delivery(&inboxes, &reg, delete_delivery(), |hwnd| {
+            attempts.push(hwnd);
+            hwnd == 1
+        });
+        assert!(sent);
+        assert_eq!(attempts, [2, 1]);
+        let inboxes = lock(&inboxes);
+        assert!(inboxes[&recent].is_empty());
+        assert_eq!(inboxes[&tray].len(), 1);
+        assert!(matches!(
+            inboxes[&tray][0].forward,
+            Forward::SearchDelete(_)
+        ));
+    }
+
+    #[test]
+    fn search_delete_reports_failure_when_every_post_fails() {
+        let mut reg = Registry::default();
+        let no = reg.reserve();
+        reg.register(no, 1, 1, true, Kind::Main);
+        let inboxes = Mutex::default();
+        assert!(!post_delivery(&inboxes, &reg, delete_delivery(), |_| false));
+        assert!(lock(&inboxes)[&no].is_empty());
+    }
+
     #[test]
     fn bug069_only_real_open_and_scoped_dev_opt_in() {
         assert!(shell_folder(RequestKind::Open, r"D:\files".as_ref()));

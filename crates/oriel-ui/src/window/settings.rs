@@ -170,7 +170,8 @@ fn zip(app: &mut App, _: &[String]) {
     app.zip_codepage_changed();
 }
 fn search_filters(app: &mut App, _: &[String]) {
-    app.each_pane(|pane, ctx| pane.search_filters_changed(ctx));
+    let active = app.win.panes.active_id();
+    app.each_pane(|pane, ctx| pane.search_filters_changed(ctx, pane.s.id == active));
 }
 
 fn browsing(app: &mut App, keys: &[String]) {

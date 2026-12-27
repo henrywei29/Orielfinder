@@ -24,7 +24,7 @@ use oriel_core::{
 use oriel_fs::route::WriteRefusal;
 use oriel_shell::{
     clipboard,
-    context_menu::{Action as ShellAction, Event, ShellMenus, Terminal},
+    context_menu::{Action as ShellAction, Event, Outcome, Request, ShellMenus, Terminal},
     fileops, find_program,
     system_items::Program,
     IconService,
@@ -46,6 +46,8 @@ pub(super) struct Actions {
     store: SettingsStore,
     service: Rc<IconService>,
     dialogs: ShellMenus,
+    /// The Windows menu that is open or on its way.
+    menu: Option<u64>,
     wake: Poster,
     checked: (mpsc::Sender<Checked>, mpsc::Receiver<Checked>),
     /// What was started and has not answered yet.
@@ -89,6 +91,15 @@ enum Checked {
     },
 }
 
+/// What has answered since the last look.
+#[derive(Default)]
+pub(super) struct Answers {
+    /// For the user, if something could not be done.
+    pub failure: Option<String>,
+    /// How the Windows menu was closed.
+    pub menu_closed: Option<Outcome>,
+}
+
 impl Actions {
     pub fn new(store: SettingsStore, service: Rc<IconService>, wake: Poster) -> Self {
         let dialogs_wake = wake.clone();
@@ -96,6 +107,7 @@ impl Actions {
             store,
             service,
             dialogs: ShellMenus::new(move || dialogs_wake.post()),
+            menu: None,
             wake,
             checked: mpsc::channel(),
             running: HashMap::new(),
@@ -161,7 +173,6 @@ impl Actions {
             Cmd::OpenWith => self.start_dialog(name, ShellAction::OpenWith(path.clone())),
             Cmd::RunAsAdmin => self.start_dialog(name, ShellAction::RunAsAdmin(path.clone())),
             Cmd::OpenTerminal => self.open_terminal(file.folder()),
-            Cmd::Copy => return copied(clipboard::set_files(std::slice::from_ref(path), false)),
             Cmd::CopyPath => return copied(clipboard::set_text(0, &text_of_path(path))),
             // Without an owner the dialog does not disappear together with this window.
             Cmd::Properties => {
@@ -282,19 +293,46 @@ impl Actions {
         }
     }
 
-    /// Goes on with everything that has answered. The result is for the user, if
-    /// something could not be done.
-    pub fn answers(&mut self) -> Option<String> {
-        let mut failure = None;
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    pub fn cancel_menu(&mut self) {
+        if self.menu.take().is_some() {
+            self.dialogs.cancel_all();
+        }
+    }
+
+    pub fn show_menu(&mut self, build: impl FnOnce(u64) -> Option<Request>) -> bool {
+        let Some(request) = build(self.last_id + 1) else {
+            return false;
+        };
+        self.last_id += 1;
+        self.menu = Some(request.id);
+        self.dialogs.show(request);
+        true
+    }
+
+    /// Goes on with everything that has answered.
+    pub fn answers(&mut self) -> Answers {
+        let mut answers = Answers::default();
         while let Ok(checked) = self.checked.1.try_recv() {
-            failure = self.go_on_with(checked).err().or(failure);
+            answers.failure = self.go_on_with(checked).err().or(answers.failure);
         }
         for event in self.dialogs.take_events() {
-            if let Event::Action { id, result } = event {
-                failure = self.dialog_finished(id, result).or(failure);
+            match event {
+                Event::Action { id, result } => {
+                    answers.failure = self.dialog_finished(id, result).or(answers.failure);
+                }
+                // An answer for the menu of an earlier opening must not close the window.
+                Event::Closed { id, outcome } if self.menu == Some(id) => {
+                    self.menu = None;
+                    answers.menu_closed = Some(outcome);
+                }
+                _ => {}
             }
         }
-        failure
+        answers
     }
 
     fn go_on_with(&mut self, checked: Checked) -> Started {

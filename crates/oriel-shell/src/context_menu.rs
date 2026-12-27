@@ -5,7 +5,7 @@
 //! [`MAX_STAS`] at a time; a request that cannot get a slot within [`SLOT_WAIT`]
 //! reports [`Outcome::Busy`]. The UI thread only submits plain data and drains
 //! [`Event`]s after the posted wake; no COM object or HWND crosses the boundary
-//! (the owner HWNDs are kept as integers only to post them a close request).
+//! (raw window values are used only for cancellation and returning focus).
 use crate::{lock, system_items::ItemId};
 use std::{
     ffi::OsStr,
@@ -107,6 +107,10 @@ pub struct Request {
     pub point: (i32, i32),
     /// Shift+right-click: `CMF_EXTENDEDVERBS`.
     pub extended: bool,
+    /// Only a caller with a rename editor can handle the rename verb.
+    pub can_rename: bool,
+    /// A transient caller that would otherwise close when the menu owner goes away.
+    pub return_focus: Option<isize>,
     /// When the UI asked (perf: request → menu visible).
     pub requested: Instant,
     /// Automated smoke runs only: once visible, choose the top-level item with this
@@ -254,6 +258,36 @@ fn doubled_quotes(text: &str) -> String {
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Default)]
+struct MenuOwners {
+    open: Vec<isize>,
+    generation: u64,
+}
+
+impl MenuOwners {
+    fn register(&mut self, owner: isize, generation: u64) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        self.open.push(owner);
+        true
+    }
+
+    fn unregister(&mut self, owner: isize, generation: u64) -> bool {
+        self.open.retain(|&open| open != owner);
+        generation == self.generation
+    }
+
+    fn cancel_all(&mut self) {
+        // Menus still waiting for a slot or a slow extension have no owner to post to.
+        self.generation += 1;
+        for &owner in &self.open {
+            native::post_close(owner);
+        }
+    }
+}
+
 /// Runs Shell menus and Shell actions on their own STA threads.
 pub struct ShellMenus {
     slots: Arc<Slots>,
@@ -262,7 +296,7 @@ pub struct ShellMenus {
     wake: Wake,
     warm: Arc<AtomicBool>,
     /// Owner windows of open Shell menus (raw HWND values; only posted to).
-    owners: Arc<Mutex<Vec<isize>>>,
+    owners: Arc<Mutex<MenuOwners>>,
 }
 impl ShellMenus {
     /// No thread starts here; the first request starts one.
@@ -274,7 +308,7 @@ impl ShellMenus {
             rx,
             wake: Arc::new(wake),
             warm: Arc::new(AtomicBool::new(false)),
-            owners: Arc::new(Mutex::new(Vec::new())),
+            owners: Arc::default(),
         }
     }
     fn sender(&self) -> impl Fn(Event) + Send + Clone + 'static {
@@ -288,6 +322,7 @@ impl ShellMenus {
     /// Shows the native Shell menu; the result arrives as `Shown` + `Closed` events.
     pub fn show(&self, request: Request) {
         let (slots, warm, owners) = (self.slots.clone(), self.warm.clone(), self.owners.clone());
+        let generation = lock(&owners).generation;
         let send = self.sender();
         let id = request.id;
         let spawned = std::thread::Builder::new()
@@ -303,7 +338,7 @@ impl ShellMenus {
                         });
                         return;
                     };
-                    let outcome = native::show(&request, &warm, &owners, &send);
+                    let outcome = native::show(&request, &warm, &owners, generation, &send);
                     // The slot is freed only after COM teardown on this thread.
                     drop(slot);
                     send(Event::Closed { id, outcome });
@@ -366,9 +401,7 @@ impl ShellMenus {
     }
     /// Closes every open Shell menu (`EndMenu` on its own thread; Dev hook / exit).
     pub fn cancel_all(&self) {
-        for &owner in lock(&self.owners).iter() {
-            native::post_close(owner);
-        }
+        lock(&self.owners).cancel_all();
     }
     pub fn take_events(&self) -> Vec<Event> {
         self.rx.try_iter().collect()
@@ -681,10 +714,40 @@ mod native {
         e.code() == E_ABORT || e.code() == ERROR_CANCELLED.to_hresult()
     }
 
+    pub(super) fn menu_flags(extended: bool, can_rename: bool) -> u32 {
+        let mut flags = CMF_NORMAL | CMF_EXPLORE;
+        if can_rename {
+            flags |= CMF_CANRENAME;
+        }
+        if extended {
+            flags |= CMF_EXTENDEDVERBS;
+        }
+        flags
+    }
+
+    // Closed is sent after DestroyWindow, when Windows may already have picked an
+    // unrelated foreground window. Only return focus while the menu still has it.
+    fn return_focus(owner: HWND, caller: Option<isize>, outcome: &Outcome) {
+        let Some(caller) = caller else {
+            return;
+        };
+        if !matches!(outcome, Outcome::Cancelled | Outcome::Failed(_)) {
+            return;
+        }
+        let window = HWND(caller as *mut _);
+        // SAFETY: the caller was the foreground window before tracking.
+        unsafe {
+            if IsWindowVisible(window).as_bool() && GetForegroundWindow() == owner {
+                let _ = SetForegroundWindow(window);
+            }
+        }
+    }
+
     pub(super) fn show(
         request: &Request,
         warm: &AtomicBool,
-        owners: &Mutex<Vec<isize>>,
+        owners: &Mutex<MenuOwners>,
+        generation: u64,
         send: &(impl Fn(Event) + Clone + 'static),
     ) -> Outcome {
         let _errors = ErrorMode::quiet();
@@ -703,14 +766,7 @@ mod native {
             Ok(m) => Menu(m),
             Err(e) => return Outcome::Failed(format!("CreatePopupMenu: {e}")),
         };
-        let flags = CMF_NORMAL
-            | CMF_EXPLORE
-            | CMF_CANRENAME
-            | if request.extended {
-                CMF_EXTENDEDVERBS
-            } else {
-                0
-            };
+        let flags = menu_flags(request.extended, request.can_rename);
         // SAFETY: live menu and context menu on this STA.
         if let Err(e) = unsafe { cm.QueryContextMenu(menu.0, 0, 1, 0x7FFF, flags) } {
             return Outcome::Failed(format!("QueryContextMenu: {e}"));
@@ -736,12 +792,21 @@ mod native {
                 })
             }),
         });
+        // The user might have switched applications while a handler was loading.
+        if let Some(caller) = request.return_focus {
+            // SAFETY: the handle is only compared.
+            if unsafe { GetForegroundWindow() }.0 as isize != caller {
+                return Outcome::Cancelled;
+            }
+        }
+        if !lock(owners).register(owner.0 .0 as isize, generation) {
+            return Outcome::Cancelled;
+        }
         let data = &*hook as *const Hook as usize;
         // SAFETY: own window; the Hook outlives the subclass (removed below).
         unsafe {
             let _ = SetWindowSubclass(owner.0, Some(hook_proc), 1, data);
         }
-        lock(owners).push(owner.0 .0 as isize);
         // SAFETY: the owner must be foreground so the menu closes on outside clicks
         // (KB135788); TrackPopupMenuEx pumps this thread's messages until it closes.
         let command = unsafe {
@@ -758,13 +823,13 @@ mod native {
             let _ = PostMessageW(owner.0, WM_NULL, WPARAM(0), LPARAM(0));
             command
         };
-        lock(owners).retain(|&o| o != owner.0 .0 as isize);
+        let still_open = lock(owners).unregister(owner.0 .0 as isize, generation);
         let command = if command == 0 {
             hook.picked.get()
         } else {
             command
         };
-        let outcome = if command == 0 {
+        let outcome = if command == 0 || !still_open {
             Outcome::Cancelled
         } else {
             let offset = (command - 1) as usize;
@@ -821,6 +886,9 @@ mod native {
         // SAFETY: removes our subclass before the Hook (and its COM objects) drops.
         unsafe {
             let _ = RemoveWindowSubclass(owner.0, Some(hook_proc), 1);
+        }
+        if still_open {
+            return_focus(owner.0, request.return_focus, &outcome);
         }
         drop(hook);
         drop(menu);
@@ -1009,6 +1077,33 @@ mod native {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::Shell::{CMF_CANRENAME, CMF_EXPLORE, CMF_EXTENDEDVERBS, CMF_NORMAL};
+
+    #[test]
+    fn cancelling_during_menu_construction_prevents_a_late_popup() {
+        let mut owners = MenuOwners::default();
+        let generation = owners.generation;
+        owners.cancel_all();
+        assert!(!owners.register(1, generation));
+        assert!(owners.register(2, owners.generation));
+    }
+
+    #[test]
+    fn search_menus_never_offer_rename_even_with_shift() {
+        assert_eq!(native::menu_flags(false, false), CMF_NORMAL | CMF_EXPLORE);
+        assert_eq!(
+            native::menu_flags(true, false),
+            CMF_NORMAL | CMF_EXPLORE | CMF_EXTENDEDVERBS
+        );
+    }
+
+    #[test]
+    fn main_window_menus_still_offer_rename() {
+        let usual = CMF_NORMAL | CMF_EXPLORE | CMF_CANRENAME;
+        assert_eq!(native::menu_flags(false, true), usual);
+        assert_eq!(native::menu_flags(true, true), usual | CMF_EXTENDEDVERBS);
+    }
+
     #[test]
     fn two_slots_then_wait_bounded_and_release_frees_one() {
         let slots = Slots::new(MAX_STAS);

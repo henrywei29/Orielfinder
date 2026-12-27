@@ -12,13 +12,21 @@ use super::{
     native::{CLOSE_MENU, WM_REQUEST},
     thread,
 };
-use crate::window::{platform, preview::quicklook::Answer};
+use crate::{
+    pane::edit_ops::DeleteAnswer,
+    window::{platform, preview::quicklook::Answer},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Request {
     /// Opens the window, or closes it if it is open. With the time when the user asked.
     Toggle(Instant),
     IndexChanged,
+    /// From the main window that deletes a file for this window.
+    DeleteAnswered {
+        ticket: u64,
+        answer: DeleteAnswer,
+    },
     /// From the main window that shows the preview.
     Preview {
         ticket: u32,
@@ -124,6 +132,10 @@ impl Control {
         matches!(self.phase, Phase::Running { is_open: true, .. })
     }
 
+    fn closing(&self) -> bool {
+        self.exiting || self.requests.iter().any(|request| request.closes_menu())
+    }
+
     fn begin_exit(&mut self) -> Step {
         self.exiting = true;
         self.submit(Request::Quit)
@@ -177,6 +189,20 @@ pub(super) fn set_open(open: bool) {
 
 pub(super) fn is_open() -> bool {
     control().is_open()
+}
+
+pub(super) fn closing() -> bool {
+    control().closing()
+}
+
+pub(in crate::window) fn visible_window() -> Option<HWND> {
+    match control().phase {
+        Phase::Running {
+            hwnd,
+            is_open: true,
+        } => Some(HWND(hwnd as *mut _)),
+        _ => None,
+    }
 }
 
 pub(super) fn next_request() -> Option<Request> {
@@ -266,6 +292,28 @@ mod tests {
         assert_eq!(control.submit(PREVIEW_CLOSED), WAKE);
         assert_eq!(control.submit(Request::IndexChanged), WAKE);
         assert_eq!(control.submit(open()), WAKE_AND_CLOSE_MENU);
+    }
+
+    #[test]
+    fn quitting_during_a_confirmation_cancels_it() {
+        let mut control = Control::new();
+        control.started(WINDOW);
+        control.set_open(true);
+        assert_eq!(control.submit(Request::Quit), WAKE_AND_CLOSE_MENU);
+        assert!(control.closing());
+    }
+
+    #[test]
+    fn a_delete_answer_does_not_cancel_another_confirmation() {
+        let mut control = Control::new();
+        control.started(WINDOW);
+        control.set_open(true);
+        let answer = Request::DeleteAnswered {
+            ticket: 1,
+            answer: DeleteAnswer::Failed,
+        };
+        assert_eq!(control.submit(answer), WAKE);
+        assert!(!control.closing());
     }
 
     #[test]

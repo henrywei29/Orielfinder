@@ -249,7 +249,7 @@ impl SearchWindow {
 
     /// One of the two windows is no longer in front. The user may have gone to the other.
     pub fn check_front(&mut self) {
-        if self.is_in_front() {
+        if self.should_stay_open() {
             return;
         }
         if self.preview.is_on() {
@@ -261,7 +261,7 @@ impl SearchWindow {
 
     pub fn check_front_at_last(&mut self) {
         platform::kill_timer(self.hwnd, CHECK_FRONT);
-        if !self.is_in_front() {
+        if !self.should_stay_open() {
             self.close(Closing::ClickedElsewhere);
         }
     }

@@ -715,8 +715,14 @@ fn moving_an_entry_home_is_the_last_row_or_the_only_one() {
 /// Separators are empty texts.
 fn commands_for(info: SearchResultInfo<'_>) -> Vec<String> {
     let command = |node: &Node| match node {
-        Node::Item { cmd, enabled, .. } => {
+        Node::Item {
+            cmd,
+            enabled,
+            shortcut,
+            ..
+        } => {
             assert!(enabled);
+            assert!(shortcut.is_none());
             format!("{cmd:?}")
         }
         Node::Separator => String::new(),
@@ -735,8 +741,20 @@ fn search_result_commands(dir: bool, ext: &str, in_folder: bool, local: bool) ->
 }
 
 #[test]
-fn a_search_result_can_be_opened_and_copied_but_not_changed() {
-    let after_opening = ["OpenTerminal", "", "Copy", "CopyPath", "", "Properties"];
+fn local_search_results_offer_file_commands_after_opening() {
+    let after_opening = [
+        "OpenTerminal",
+        "",
+        "Cut",
+        "Copy",
+        "Delete",
+        "",
+        "CopyPath",
+        "",
+        "Properties",
+        "",
+        "ShellMenu",
+    ];
     assert_eq!(
         search_result_commands(false, "txt", true, true),
         [
@@ -762,7 +780,7 @@ fn a_search_result_can_be_opened_and_copied_but_not_changed() {
 }
 
 #[test]
-fn a_drive_is_in_no_folder_that_could_be_opened() {
+fn a_drive_has_a_shell_menu_but_cannot_be_cut_or_deleted() {
     assert_eq!(
         search_result_commands(true, "", false, true),
         [
@@ -770,9 +788,12 @@ fn a_drive_is_in_no_folder_that_could_be_opened() {
             "OpenTerminal",
             "",
             "Copy",
+            "",
             "CopyPath",
             "",
-            "Properties"
+            "Properties",
+            "",
+            "ShellMenu"
         ]
     );
 }
@@ -816,7 +837,15 @@ fn the_actions_of_the_user_are_at_the_end_and_have_no_access_keys() {
 }
 
 #[test]
-fn what_is_not_on_this_computer_can_only_be_opened() {
+fn an_archive_member_has_no_local_file_commands() {
+    assert_eq!(
+        search_result_commands(false, "txt", true, false),
+        ["Open", "OpenWith", "", "CopyPath"]
+    );
+}
+
+#[test]
+fn a_server_folder_has_no_local_file_commands() {
     assert_eq!(
         search_result_commands(true, "", true, false),
         ["Open", "", "CopyPath"]
@@ -870,7 +899,7 @@ fn every_command_of_a_search_result_has_its_own_access_key() {
     let program = SearchResultInfo::Program(Some("exe"));
     for labels in [&EN, &ZH] {
         for (info, commands) in [
-            (file, 8),
+            (file, 11),
             (program, 4),
             (SearchResultInfo::Website, 2),
             (SearchResultInfo::Command, 3),

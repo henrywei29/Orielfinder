@@ -11,6 +11,8 @@ pub(super) enum Action {
     /// Show the result in its folder, in a main window.
     Reveal,
     Menu,
+    Copy,
+    Cut,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +50,7 @@ pub(super) struct TextBox {
     pub composing: bool,
     /// The caret is behind the last character and nothing is selected.
     pub caret_at_end: bool,
+    pub has_selection: bool,
 }
 
 /// `None` leaves the key to the text box.
@@ -69,7 +72,7 @@ pub(super) fn key_command(
             ctrl: true,
             shift: false,
             alt: false,
-        } => ctrl_key(key),
+        } => ctrl_key(key, text_box),
         Modifiers {
             ctrl: true,
             shift: true,
@@ -98,7 +101,7 @@ fn plain_key(key: VIRTUAL_KEY, text_box: TextBox) -> Option<KeyCommand> {
     })
 }
 
-fn ctrl_key(key: VIRTUAL_KEY) -> Option<KeyCommand> {
+fn ctrl_key(key: VIRTUAL_KEY, text_box: TextBox) -> Option<KeyCommand> {
     if let Some(number) = digit_one_to_nine(key) {
         return Some(KeyCommand::OpenNumber(number));
     }
@@ -107,6 +110,8 @@ fn ctrl_key(key: VIRTUAL_KEY) -> Option<KeyCommand> {
         VK_N => KeyCommand::Move(Movement::Next),
         VK_RETURN => KeyCommand::Act(Action::Reveal),
         VK_O => KeyCommand::Act(Action::Menu),
+        VK_C if !text_box.has_selection => KeyCommand::Act(Action::Copy),
+        VK_X if !text_box.has_selection => KeyCommand::Act(Action::Cut),
         _ => return None,
     })
 }
@@ -144,9 +149,12 @@ mod tests {
     const TYPING: TextBox = TextBox {
         composing: false,
         caret_at_end: true,
+        has_selection: false,
     };
 
-    const SPECIAL_KEYS: [(Modifiers, VIRTUAL_KEY, KeyCommand); 14] = [
+    const SPECIAL_KEYS: [(Modifiers, VIRTUAL_KEY, KeyCommand); 16] = [
+        (CTRL, VK_C, KeyCommand::Act(Action::Copy)),
+        (CTRL, VK_X, KeyCommand::Act(Action::Cut)),
         (NONE, VK_UP, KeyCommand::Move(Movement::Previous)),
         (NONE, VK_DOWN, KeyCommand::Move(Movement::Next)),
         (CTRL, VK_P, KeyCommand::Move(Movement::Previous)),
@@ -197,9 +205,20 @@ mod tests {
         for key in plain {
             assert_eq!(key_command(key, NONE, TYPING), None, "{key:?}");
         }
-        let with_ctrl = [VK_A, VK_C, VK_V, VK_X, VK_Z, VK_LEFT, VK_RIGHT, VK_BACK];
+        let with_ctrl = [VK_A, VK_V, VK_Z, VK_LEFT, VK_RIGHT, VK_BACK];
         for key in with_ctrl {
             assert_eq!(key_command(key, CTRL, TYPING), None, "{key:?}");
+        }
+    }
+
+    #[test]
+    fn copying_and_cutting_selected_text_stays_with_the_text_box() {
+        let selected = TextBox {
+            has_selection: true,
+            ..TextBox::default()
+        };
+        for key in [VK_C, VK_X] {
+            assert_eq!(key_command(key, CTRL, selected), None);
         }
     }
 

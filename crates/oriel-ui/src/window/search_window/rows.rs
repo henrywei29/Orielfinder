@@ -88,6 +88,14 @@ pub(super) struct CommandTarget {
 }
 
 impl FileTarget {
+    pub fn is_local(&self) -> bool {
+        oriel_core::location::VirtualLocation::from_path(&self.path).is_none()
+    }
+
+    pub fn in_folder(&self) -> bool {
+        oriel_core::launch::select_parent(&self.path).is_some()
+    }
+
     /// Where the file is. A folder stands for itself.
     pub fn folder(&self) -> &Path {
         let parent = self.path.parent().filter(|_| !self.is_dir);

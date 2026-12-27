@@ -21,7 +21,7 @@ use crate::{
     },
     window::{file_dialog_picker::FoundItem, hub, platform::strings, popup},
 };
-use oriel_core::{launch::select_parent, location::VirtualLocation};
+use oriel_shell::clipboard;
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -37,6 +37,37 @@ use windows::Win32::UI::{
 pub(super) enum OpenedWith {
     Keyboard,
     Mouse,
+}
+
+#[derive(Default)]
+pub(super) struct CutFile {
+    mark: Option<(PathBuf, u32)>,
+}
+
+impl CutFile {
+    pub fn write(
+        &mut self,
+        row: &Row,
+        cut: bool,
+        write: impl FnOnce(&[PathBuf], bool) -> windows::core::Result<u32>,
+    ) -> Started {
+        let Some(file) = row.file() else {
+            return Ok(());
+        };
+        if !file.is_local() || (cut && !file.in_folder()) {
+            return Ok(());
+        }
+        // set_files returns the sequence immediately after flushing the clipboard.
+        let sequence = write(std::slice::from_ref(&file.path), cut)
+            .map_err(|_| strings().clipboard_failed().to_owned())?;
+        self.mark = cut.then(|| (file.path.clone(), sequence));
+        Ok(())
+    }
+
+    pub fn path_if_current(&self, sequence: impl FnOnce() -> u32) -> Option<&Path> {
+        let (path, written) = self.mark.as_ref()?;
+        (*written == sequence()).then_some(path)
+    }
 }
 
 impl SearchWindow {
@@ -106,6 +137,16 @@ impl SearchWindow {
             }
             Action::OpenAsAdmin => {}
             Action::Reveal => self.run_command(&Cmd::OpenContainingFolder, row),
+            Action::Copy | Action::Cut => {
+                let Some(row) = rows_in(&self.results).get(row) else {
+                    return;
+                };
+                let cut = action == Action::Cut;
+                match self.cut_file.write(row, cut, clipboard::set_files) {
+                    Ok(()) => self.dirty = true,
+                    Err(text) => self.show_failure(text),
+                }
+            }
             Action::Menu => {
                 let boxes = self.surface.layout.row(row, self.list.scroll());
                 let below_the_name = [boxes.text[0], boxes.text[3]];
@@ -153,7 +194,7 @@ impl SearchWindow {
     /// result is for that dialog. False if not, or if the dialog cannot show it.
     pub fn give_to_dialog(&self, row: &Row) -> bool {
         match &row.target {
-            Target::File(file) if VirtualLocation::from_path(&file.path).is_none() => {
+            Target::File(file) if file.is_local() => {
                 let item = FoundItem {
                     path: file.path.clone(),
                     is_dir: file.is_dir,
@@ -168,31 +209,33 @@ impl SearchWindow {
     /// menu is closed. Results that arrive meanwhile wait, so the menu always belongs to
     /// the row it was opened for.
     pub fn open_menu(&mut self, index: usize, point: [i32; 2], opened_with: OpenedWith) {
+        if self.actions.menu_open() {
+            return;
+        }
         let Some(row) = self.rows().get(index).cloned() else {
             return;
         };
         self.select_and_paint(index);
+        if opened_with == OpenedWith::Mouse
+            && modifiers().shift
+            && self.show_shell_menu(&row, point, true)
+        {
+            return;
+        }
         let actions = actions_for(&row, &self.store.snapshot(), &self.engine.program_files());
-        let mut nodes = search_result_menu(strings(), menu_info(&row));
-        append_custom_actions(&mut nodes, actions.iter().map(ActionForRow::menu_item));
-        let menu = Popup {
-            nodes,
-            point,
-            // `run_command` knows the row, so nobody asks this.
-            origin: Origin::Folder {
-                blank: false,
-                items: Vec::new(),
-                only_folders: false,
-                clicked: None,
-                folder: PathBuf::new(),
-            },
-            kind: "search_window",
-            keyboard: opened_with == OpenedWith::Keyboard,
-            lang: strings().lang(),
-            icons: Vec::new(),
-        };
+        let menu = result_popup(&row, &actions, point, opened_with);
         let (command, _) = popup::track(self.hwnd, &menu, Instant::now());
         match command {
+            Some(Cmd::Delete) => self.delete_result(&row),
+            Some(Cmd::ShellMenu) => {
+                self.show_shell_menu(&row, point, false);
+            }
+            Some(command @ (Cmd::Cut | Cmd::Copy)) => {
+                let started = self
+                    .cut_file
+                    .write(&row, command == Cmd::Cut, clipboard::set_files);
+                self.close_after(&command, started);
+            }
             Some(command @ Cmd::CustomAction(number)) => {
                 self.run_custom_action(&command, &actions[number], &row);
             }
@@ -207,6 +250,32 @@ impl SearchWindow {
         let rows = rows_in(&self.results);
         self.list.select(index, rows, &self.surface.layout);
         let _ = self.paint();
+    }
+}
+
+fn result_popup(
+    row: &Row,
+    actions: &[ActionForRow],
+    point: [i32; 2],
+    opened_with: OpenedWith,
+) -> Popup {
+    let mut nodes = search_result_menu(strings(), menu_info(row));
+    append_custom_actions(&mut nodes, actions.iter().map(ActionForRow::menu_item));
+    Popup {
+        nodes,
+        point,
+        // Search acts on the captured row without asking a pane for a selection.
+        origin: Origin::Folder {
+            blank: false,
+            items: Vec::new(),
+            only_folders: false,
+            clicked: None,
+            folder: PathBuf::new(),
+        },
+        kind: "search_window",
+        keyboard: opened_with == OpenedWith::Keyboard,
+        lang: strings().lang(),
+        icons: Vec::new(),
     }
 }
 
@@ -248,7 +317,9 @@ fn can_start_as_admin(row: &Row) -> bool {
 /// Copying opens nothing, so the user goes on where they were before.
 fn closing_after(command: &Cmd) -> Closing {
     match command {
-        Cmd::Copy | Cmd::CopyPath | Cmd::CopyAddress | Cmd::CopyCommandLine => Closing::Dismissed,
+        Cmd::Cut | Cmd::Copy | Cmd::CopyPath | Cmd::CopyAddress | Cmd::CopyCommandLine => {
+            Closing::Dismissed
+        }
         _ => Closing::ResultOpened,
     }
 }
@@ -258,8 +329,8 @@ fn menu_info(row: &Row) -> SearchResultInfo<'_> {
         Target::File(file) => SearchResultInfo::File(FoundFileInfo {
             dir: file.is_dir,
             ext: &file.extension,
-            in_folder: select_parent(&file.path).is_some(),
-            local: VirtualLocation::from_path(&file.path).is_none(),
+            in_folder: file.in_folder(),
+            local: file.is_local(),
         }),
         Target::Program(program) => {
             SearchResultInfo::Program(program.file.as_deref().map(extension_of))
@@ -392,8 +463,66 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_shortcuts_ignore_non_files_and_virtual_paths() {
+        for row in [
+            program(Some(r"D:\Editor.exe")),
+            setting(),
+            website(),
+            command(),
+            Row::at(r"archive://D:\Work\old.zip\notes.txt", 0),
+            Row::at("sftp://host/file", 0),
+        ] {
+            for cut in [false, true] {
+                let mut mark = CutFile::default();
+                mark.write(&row, cut, |_, _| panic!("unexpected write"))
+                    .unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn drive_roots_can_only_be_copied() {
+        let drive = Row::at(r"D:\", 0x10);
+        let mut mark = CutFile::default();
+        mark.write(&drive, true, |_, _| panic!("unexpected cut"))
+            .unwrap();
+        let mut copied = false;
+        mark.write(&drive, false, |_, cut| {
+            copied = !cut;
+            Ok(7)
+        })
+        .unwrap();
+        assert!(copied);
+    }
+
+    #[test]
+    fn only_the_cut_row_fades() {
+        let row = Row::at(r"D:\notes.txt", 0);
+        let mut mark = CutFile::default();
+        mark.write(&row, true, |_, _| Ok(7)).unwrap();
+        assert_eq!(mark.path_if_current(|| 7), Some(Path::new(r"D:\notes.txt")));
+    }
+
+    #[test]
+    fn another_clipboard_write_ends_the_fade() {
+        let mut mark = CutFile::default();
+        mark.write(&Row::at(r"D:\notes.txt", 0), true, |_, _| Ok(7))
+            .unwrap();
+        assert_eq!(mark.path_if_current(|| 8), None);
+    }
+
+    #[test]
+    fn copying_clears_the_cut_mark() {
+        let row = Row::at(r"D:\notes.txt", 0);
+        let mut mark = CutFile::default();
+        mark.write(&row, true, |_, _| Ok(7)).unwrap();
+        mark.write(&row, false, |_, _| Ok(8)).unwrap();
+        assert_eq!(mark.path_if_current(|| 8), None);
+    }
+
+    #[test]
     fn after_copying_the_user_is_back_where_they_were() {
-        for command in [Cmd::Copy, Cmd::CopyPath, Cmd::CopyCommandLine] {
+        for command in [Cmd::Cut, Cmd::Copy, Cmd::CopyPath, Cmd::CopyCommandLine] {
             assert_eq!(closing_after(&command), Closing::Dismissed);
         }
         for command in [

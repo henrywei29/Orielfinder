@@ -168,6 +168,41 @@ mod tests {
         pending.results_shown(CURRENT, shown, 0..shown.rows.min(9))
     }
 
+    #[test]
+    fn cut_waits_for_the_new_first_file() {
+        use super::super::{choosing::CutFile, rows::Row};
+        let mut pending = PendingAction::default();
+        let old = Some(results(CURRENT - 1, 2));
+        assert_eq!(pending.press(Action::Cut, CURRENT, old, 1), None);
+        assert_eq!(show(&mut pending, building(1, false)), None);
+        let action = show(&mut pending, results(CURRENT, 2)).unwrap();
+        let rows = [Row::at(r"D:\new", 0), Row::at(r"D:\other", 0)];
+        let mut written = None;
+        CutFile::default()
+            .write(
+                &rows[action.row],
+                action.action == Action::Cut,
+                |paths, cut| {
+                    written = Some((paths[0].clone(), cut));
+                    Ok(1)
+                },
+            )
+            .unwrap();
+        assert_eq!(written, Some((r"D:\new".into(), true)));
+    }
+
+    #[test]
+    fn clipboard_keys_do_nothing_with_empty_results() {
+        for action in [Action::Copy, Action::Cut] {
+            let mut pending = PendingAction::default();
+            assert_eq!(
+                pending.press(action, CURRENT, Some(results(CURRENT, 0)), 0),
+                None
+            );
+            assert_eq!(show(&mut pending, results(CURRENT, 1)), None);
+        }
+    }
+
     fn on_first_row(action: Action) -> Option<RowAction> {
         Some(RowAction { action, row: 0 })
     }

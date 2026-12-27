@@ -28,6 +28,7 @@ const MOST_CACHED_ROWS: usize = 256;
 pub(super) struct Scene<'a> {
     pub layout: &'a Layout,
     pub rows: &'a [Row],
+    pub cut: Option<&'a std::path::Path>,
     pub selected: usize,
     pub hover: Option<usize>,
     pub pointer: Option<[f32; 2]>,
@@ -206,6 +207,12 @@ impl Scene<'_> {
                 self.paint_row_text(frame, palette, index, text, brushes.as_ref());
             }
             self.paint_row_shortcut(frame, engine, cache, palette, index);
+            if self
+                .cut
+                .is_some_and(|path| row.file().is_some_and(|file| file.path == path))
+            {
+                self.fade_row(frame, palette, index);
+            }
         }
         if let Some(bar) = &self.scrollbar {
             let radius = (bar.thumb[2] - bar.thumb[0]) / 2.0;
@@ -213,16 +220,36 @@ impl Scene<'_> {
         }
     }
 
+    /// Composite once so the icon, bold matches and colored text fade equally.
+    fn fade_row(&self, frame: &Frame<'_>, palette: Palette, index: usize) {
+        let background = self
+            .row_background(palette, index)
+            .unwrap_or(palette.content);
+        let cover = oriel_render::Paint {
+            rgb: background.blend_over(palette.content.rgb),
+            opacity: 0.5,
+        };
+        frame.fill(self.layout.row(index, self.scroll).highlight, cover);
+    }
+
     /// Background and icon. A glyph is a text and comes with the others.
     fn paint_row(&self, frame: &Frame<'_>, palette: Palette, index: usize) {
         let boxes = self.layout.row(index, self.scroll);
-        if index == self.selected {
-            frame.fill(boxes.highlight, palette.list_selected);
-        } else if self.hover == Some(index) {
-            frame.fill(boxes.highlight, palette.bg_hover);
+        if let Some(background) = self.row_background(palette, index) {
+            frame.fill(boxes.highlight, background);
         }
         if self.rows[index].glyph().is_none() {
             (self.draw_icon)(frame, index, boxes.icon, self.ink(palette, index).rgb);
+        }
+    }
+
+    fn row_background(&self, palette: Palette, index: usize) -> Option<PaintColor> {
+        if index == self.selected {
+            Some(palette.list_selected)
+        } else if self.hover == Some(index) {
+            Some(palette.bg_hover)
+        } else {
+            None
         }
     }
 

@@ -736,25 +736,53 @@ fn the_user_can_add_a_website() {
 
 // ---- Saved filters ----
 
-#[test]
-fn a_saved_filter_works_in_both_searches_and_a_change_is_searched_again() {
-    const CONDITION_OF_FIRST_FILTER: i32 = 407;
-    // The main window only searches its own folder, which is somewhere on this drive.
+/// The main window only searches its own folder, which is somewhere on the drive of the tests.
+fn condition_with(word: &str) -> String {
     let drive = &env!("CARGO_TARGET_TMPDIR")[..3];
-    let filters = json::json!([["qz", format!("{drive} first")]]).to_string();
-    let settings = [("SearchFiltersJson", filters.into())];
-    let mut program = Program::with_settings(&settings, some_files);
-    program.run.hook("tab:search:type:qz:");
-    program.wait_for_rows_in_main_window("qz:", 1);
+    format!("{drive} {word}")
+}
 
+/// `qz:` finds the files with this word.
+fn start_with_filter(word: &str) -> Program {
+    let filters = json::json!([["qz", condition_with(word)]]).to_string();
+    Program::with_settings(&[("SearchFiltersJson", filters.into())], some_files)
+}
+
+fn change_filter(program: &mut Program, word: &str) {
+    const CONDITION_OF_FIRST_FILTER: i32 = 407;
     program.open_settings();
     program.run.hook("settings:click:search.filtersEdit");
     program.wait_until_visible("search.filters.0.right", true);
-    program.write_into_box(CONDITION_OF_FIRST_FILTER, &format!("{drive} note"));
+    program.write_into_box(CONDITION_OF_FIRST_FILTER, &condition_with(word));
+}
+
+#[test]
+fn a_saved_filter_works_in_both_searches_and_a_change_is_searched_again() {
+    let mut program = start_with_filter("first");
+    program.run.hook("tab:search:type:qz:");
+    program.wait_for_rows_in_main_window("qz:", 1);
+
+    change_filter(&mut program, "note");
     program.wait_for_rows_in_main_window("qz:", 2);
 
     program.open();
     assert_eq!(program.rows_for("qz:"), 2);
+}
+
+/// A window searches in one tab at a time.
+#[test]
+fn after_a_change_of_a_filter_the_other_tab_searches_again_once_it_is_active() {
+    let mut program = start_with_filter("first");
+    program.run.hook("tab:search:type:qz:");
+    program.wait_for_rows_in_main_window("qz:", 1);
+    program.run.hook("tab:dup:0");
+    program.run.hook("tab:search:type:qz: note");
+    program.wait_for_rows_in_main_window("qz: note", 1);
+
+    change_filter(&mut program, "note");
+    program.wait_for_rows_in_main_window("qz: note", 2);
+    program.run.hook("tab:switch:0");
+    program.wait_for_rows_in_main_window("qz:", 2);
 }
 
 // ---- The preview ----

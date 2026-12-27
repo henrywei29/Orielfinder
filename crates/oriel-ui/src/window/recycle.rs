@@ -52,12 +52,17 @@ pub(super) fn confirm_delete(hwnd: HWND, wp: WPARAM) -> LRESULT {
             .confirm
             .as_ref()
             .filter(|c| c.serial == serial)?;
-        let (texts, pane) = (confirm.texts.clone(), confirm.target.pane);
+        let pane = confirm.search.is_none().then_some(confirm.target.pane);
+        let texts = confirm.texts.clone();
         a.win.services.edit.dialog_open = true;
         Some((texts, pane))
     })
     .flatten();
     let Some((texts, pane)) = pending else {
+        return LRESULT(0);
+    };
+    let Some(pane) = pane else {
+        confirm_search_retry(hwnd, serial, &texts);
         return LRESULT(0);
     };
     // Delete from Quick Look (M6.5): the dialog belongs to the Quick Look window.
@@ -72,6 +77,22 @@ pub(super) fn confirm_delete(hwnd: HWND, wp: WPARAM) -> LRESULT {
         }
     });
     LRESULT(0)
+}
+
+fn confirm_search_retry(hwnd: HWND, serial: u64, texts: &[String; 5]) {
+    // The main window may be in the tray. Never restore or activate it for a retry.
+    let ok = match search_window::visible_window() {
+        Some(owner) => confirm_dialog(owner, texts),
+        None => message_box(HWND::default(), texts),
+    };
+    with_app(|a| {
+        let pending = a.win.services.edit.take_confirm(hwnd, serial)?;
+        let request = pending.search?;
+        if ok {
+            a.with_pane(|p, ctx| p.delete_from_search(ctx, request));
+        }
+        Some(())
+    });
 }
 
 pub(super) fn confirm_dialog(owner: HWND, texts: &[String; 5]) -> bool {
@@ -150,17 +171,15 @@ fn task_dialog(owner: HWND, texts: &[String; 5]) -> Option<bool> {
 }
 
 fn message_box(owner: HWND, texts: &[String; 5]) -> bool {
+    let mut flags = MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2;
+    if owner.is_invalid() {
+        flags |= MB_SETFOREGROUND | MB_TOPMOST;
+    }
     let title = wide(&texts[0]);
     let body = wide(&dialog_body(&texts[1], &texts[2]));
     // SAFETY: synchronous modal call; both strings outlive it.
-    let answer = unsafe {
-        MessageBoxW(
-            owner,
-            PCWSTR(body.as_ptr()),
-            PCWSTR(title.as_ptr()),
-            MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2,
-        )
-    };
+    let answer =
+        unsafe { MessageBoxW(owner, PCWSTR(body.as_ptr()), PCWSTR(title.as_ptr()), flags) };
     answer == IDOK
 }
 

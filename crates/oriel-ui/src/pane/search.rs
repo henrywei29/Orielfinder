@@ -23,6 +23,8 @@ pub(crate) struct State {
     filters: Arc<SavedFilters>,
     /// What the shown search looks for inside of files. Another word needs another search.
     content: Option<String>,
+    /// The filters have changed since the search. The pane was not active then.
+    is_outdated: bool,
     pub generation: u64,
     pub run: u64,
     pub token: oriel_fs::CancellationToken,
@@ -52,6 +54,18 @@ impl State {
         let uses_filter =
             |table| SearchQuery::parse_with_filters(&self.text, now, table).used_filter();
         uses_filter(&previous) || uses_filter(&self.filters)
+    }
+
+    /// True if the pane has to search again now. A window has one search at a time, and a new
+    /// one stops the one before: if all panes searched again, the active one could be left with
+    /// half of its results. So the others wait until they are active.
+    fn follow_filters(&mut self, filters: Arc<SavedFilters>, is_active: bool) -> bool {
+        self.is_outdated |= self.replace_filters(filters);
+        is_active && self.take_outdated()
+    }
+
+    fn take_outdated(&mut self) -> bool {
+        std::mem::take(&mut self.is_outdated)
     }
 
     pub(crate) fn set_checkboxes(&mut self, enabled: bool) {
@@ -185,12 +199,19 @@ impl Pane<'_> {
         self.search_text(ctx, &text, false, Instant::now());
     }
 
-    pub(crate) fn search_filters_changed(&mut self, ctx: &mut PaneContext<'_>) {
+    pub(crate) fn search_filters_changed(&mut self, ctx: &mut PaneContext<'_>, is_active: bool) {
         if self.in_bin() || !self.s.search.active() {
             return;
         }
         let filters = Arc::new(worker::saved_filters(ctx.settings));
-        if self.s.search.replace_filters(filters) {
+        if self.s.search.follow_filters(filters, is_active) {
+            self.restart_search(ctx);
+        }
+    }
+
+    /// The pane has just become active.
+    pub(crate) fn search_again_if_outdated(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.s.search.take_outdated() {
             self.restart_search(ctx);
         }
     }
@@ -366,6 +387,7 @@ impl Pane<'_> {
         self.s.search.generation = self.w.search.next_generation();
         self.s.search.text.clear();
         self.s.search.content = None;
+        self.s.search.is_outdated = false;
         self.s.search.archive_from_root = false;
         self.s.search.status.clear();
         self.s.search.source = "";
@@ -524,6 +546,20 @@ mod tests {
         assert!(state.replace_filters(changed));
         state.text = "report".into();
         assert!(!state.replace_filters(Arc::default()));
+    }
+
+    #[test]
+    fn after_a_change_of_filters_only_the_active_pane_searches_at_once() {
+        let filters = |condition| Arc::new(SavedFilters::new([("tz", condition)]));
+        let mut state = State::default();
+        state.text = "tz:report".into();
+        assert!(state.follow_filters(filters("ext:pdf"), true));
+        assert!(!state.take_outdated());
+
+        assert!(!state.follow_filters(filters("ext:dwg"), false));
+        assert!(!state.follow_filters(filters("ext:dxf"), false));
+        assert!(state.take_outdated());
+        assert!(!state.take_outdated());
     }
 
     #[test]

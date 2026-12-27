@@ -285,7 +285,7 @@ pub struct FoundFileInfo<'a> {
     /// Not inside an archive or on a server.
     pub local: bool,
 }
-/// The search window finds things. What changes them stays in the main window.
+/// Only commands that can act on one result without a pane selection.
 pub fn search_result_menu(labels: &dyn Labels, info: SearchResultInfo<'_>) -> Vec<Node> {
     match info {
         SearchResultInfo::File(file) => found_file_menu(labels, file),
@@ -363,12 +363,21 @@ fn found_file_menu(labels: &dyn Labels, info: FoundFileInfo<'_>) -> Vec<Node> {
     }
     nodes.push(Node::Separator);
     if info.local {
+        if info.in_folder {
+            nodes.push(item(labels, Cmd::Cut, Some('X'), Some(CUT)));
+        }
         nodes.push(item(labels, Cmd::Copy, Some('C'), Some(COPY)));
+        if info.in_folder {
+            nodes.push(item(labels, Cmd::Delete, Some('D'), Some(DELETE)));
+        }
+        nodes.push(Node::Separator);
     }
     nodes.push(item(labels, Cmd::CopyPath, Some('H'), Some(LINK)));
     if info.local {
         nodes.push(Node::Separator);
         nodes.push(item(labels, Cmd::Properties, Some('R'), Some(INFO)));
+        nodes.push(Node::Separator);
+        nodes.push(item(labels, Cmd::ShellMenu, None, Some(MORE)));
     }
     nodes
 }
