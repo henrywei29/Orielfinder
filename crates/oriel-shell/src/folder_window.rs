@@ -42,6 +42,19 @@ type Trace = fn(Event);
 struct Batch {
     children: Vec<Vec<u8>>,
     last: Option<Instant>,
+    #[cfg(test)]
+    client_selecting: bool,
+}
+
+impl Batch {
+    fn quiet_remaining(&self) -> Option<Duration> {
+        const QUIET: Duration = Duration::from_millis(30);
+        #[cfg(test)]
+        if self.client_selecting {
+            return None;
+        }
+        self.last.map(|last| QUIET.saturating_sub(last.elapsed()))
+    }
 }
 
 #[derive(Default)]
@@ -64,6 +77,8 @@ impl Listener {
     }
 }
 
+static ACTIVE: Mutex<Weak<Listener>> = Mutex::new(Weak::new());
+
 /// Replace the previous registration. Only owned paths leave the STA.
 pub fn listen(
     folder: PathBuf,
@@ -72,7 +87,6 @@ pub fn listen(
     contacted: impl FnOnce() + Send + 'static,
     deliver: impl FnOnce(Vec<PathBuf>) + Send + 'static,
 ) {
-    static ACTIVE: Mutex<Weak<Listener>> = Mutex::new(Weak::new());
     let listener = Arc::new(Listener::default());
     {
         let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
@@ -248,7 +262,6 @@ fn pump(
     limit: Duration,
     on_contact: impl FnOnce(Duration),
 ) -> Result<Vec<Vec<u8>>, Failure> {
-    const QUIET: Duration = Duration::from_millis(30);
     let mut notify = Some(on_contact);
     while !listener.cancelled.load(Ordering::Acquire) {
         if let Some(at) = listener.contacted.get() {
@@ -259,8 +272,8 @@ fn pump(
         let mut left = limit.saturating_sub(start.elapsed());
         {
             let mut batch = listener.batch.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(last) = batch.last {
-                left = left.min(QUIET.saturating_sub(last.elapsed()));
+            if let Some(quiet) = batch.quiet_remaining() {
+                left = left.min(quiet);
             }
             if left.is_zero() {
                 return Ok(std::mem::take(&mut batch.children));

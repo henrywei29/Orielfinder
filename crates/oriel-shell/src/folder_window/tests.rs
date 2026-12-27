@@ -105,6 +105,18 @@ fn bug069_local_view_filters_and_batches_real_pidls() {
 }
 
 #[test]
+fn bug089_slow_client_keeps_the_batch_open_until_the_last_selection() {
+    let mut batch = super::Batch {
+        last: Some(std::time::Instant::now() - Duration::from_millis(80)),
+        client_selecting: true,
+        ..Default::default()
+    };
+    assert_eq!(batch.quiet_remaining(), None);
+    batch.client_selecting = false;
+    assert_eq!(batch.quiet_remaining(), Some(Duration::ZERO));
+}
+
+#[test]
 fn bug069_folder_window_shell_round_trip_and_lifetime() {
     let dir = oriel_core::test_root::TestDir::new("bug069", "folder");
     let root = dir.path();
@@ -116,7 +128,7 @@ fn bug069_folder_window_shell_round_trip_and_lifetime() {
     }
     on_sta(|| {
         let rx = receive(root, LIMIT);
-        let view = find(root, Duration::from_secs(2)).expect("registered folder window");
+        let view = find(root, LIMIT).expect("registered folder window");
         select(&view, root, names[0], 0x1d);
         drop(view);
         assert_eq!(rx.recv_timeout(LIMIT).unwrap(), [root.join(names[0])]);
@@ -124,6 +136,9 @@ fn bug069_folder_window_shell_round_trip_and_lifetime() {
 
         let rx = receive(root, LIMIT);
         let view = find(root, LIMIT).unwrap();
+        // Only the client knows when all seven synchronous COM calls have returned.
+        let listener = super::ACTIVE.lock().unwrap().upgrade().unwrap();
+        listener.batch.lock().unwrap().client_selecting = true;
         select(&view, root, "ignore.txt", 1);
         select(&view, root, names[0], 0x1d);
         select(&view, root, "ignore.txt", 0x1c);
@@ -131,6 +146,9 @@ fn bug069_folder_window_shell_round_trip_and_lifetime() {
         for i in [1, 0, 2] {
             select(&view, root, names[i], 1);
         }
+        listener.batch.lock().unwrap().client_selecting = false;
+        listener.wake();
+        drop(listener);
         drop(view);
         assert_eq!(rx.recv_timeout(LIMIT).unwrap(), names.map(|n| root.join(n)));
         assert!(find(root, Duration::ZERO).is_none());

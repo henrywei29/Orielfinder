@@ -174,6 +174,11 @@ fn all_four_visible_panes_receive_thumbnails_with_a_busy_decode() {
     config.threads = 1;
     config.memory_budget = 0;
     let thumbs = ThumbnailService::start(config, send, wake).unwrap();
+    // The STA queries the Windows thumbnail cache before it can take any jobs.
+    assert!(
+        thumbs.wait_ready(Duration::from_secs(60)),
+        "thumbnail worker did not finish prewarming"
+    );
     let submit = |id, generation| {
         thumbs.request_batch(
             tag(PaneId(id), generation),
