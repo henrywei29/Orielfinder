@@ -131,8 +131,8 @@
   signalled via `window::index::stop()` when the last main window closes and abandoned at exit, never joined.
 - Status at M5 close (open risk, not fixed): close → exit after real use is 94–175 ms with one tray-on 退出 at 220.8 ms of
   20 (budget 200), mostly pre-existing watcher / icon-service joins; a fix attempt (M5.11) showed most of the time is in
-  the window's own teardown (GPU / `App` release) and was reverted. Re-measure with `D:\codex\m5-acc\longclose.ps1` and
-  `perf-close.ps1` when touching shutdown.
+  the window's own teardown (GPU / `App` release) and was reverted. The original measurements used `D:\codex\m5-acc\longclose.ps1` and
+  `perf-close.ps1`. For new shutdown measurements, keep scripts under `D:\project\Orielfolder\oriel-tests\tools` and output under `oriel-tests\runs`.
 
 ## Wrong vs Correct
 

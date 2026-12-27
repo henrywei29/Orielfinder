@@ -19,7 +19,7 @@
 5. Broad reformatting, mass renames, line-ending normalization, or "fix all warnings" sweeps.
    (Git warns that many files are LF and would become CRLF when Git touches them — leave them.)
 6. Touching the user's installed **release** OrielFolder: uninstalling, re-registering, replacing its
-   files, data or settings, its Listary plugin, file associations, or certificates.
+   files, data or settings, file associations, or certificates.
 7. Opening, printing, or changing credentials, signing certificates/keys (`Cert:\CurrentUser\My`),
    `connections.json`, `credentials.dat`, release/signing settings, or production configuration.
 8. System-wide / destructive commands: registry writes, deleting user files, killing processes
@@ -54,7 +54,7 @@ Set `$env:GIT_OPTIONAL_LOCKS='0'` for long read-only sessions to avoid index ref
 
 ## Session snapshot routine
 
-At session start, save a snapshot outside the repo (e.g. `D:\codex\...` or the agent scratch dir):
+At session start, save a snapshot outside the repo (e.g. `D:\project\Orielfolder\work\...`):
 
 ```powershell
 git status --porcelain=v1 -uall > <snapshot>\status-before.txt

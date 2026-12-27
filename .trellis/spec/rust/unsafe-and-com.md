@@ -61,8 +61,8 @@ let now = unsafe {
 
 ## Never do OLE / Shell work inside a cross-process `SendMessage`
 
-When the window procedure is handling a message **sent** from another process (Listary's registered
-`GetCurrentFolder` message, `WM_COPYDATA` from a second instance, …), outgoing COM calls fail with
+When the window procedure is handling a message **sent** from another thread or process (the registered
+`GetCurrentFolder` query from a compact file dialog, `WM_COPYDATA` from a second instance, …), outgoing COM calls fail with
 `RPC_E_CANTCALLOUT_ININPUTSYNCCALL`.
 
 - Answer such messages with data you already have (current path from app state) and return.

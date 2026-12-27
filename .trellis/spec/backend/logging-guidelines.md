@@ -32,4 +32,4 @@ DebugLogger.Log("[Migration] Skipped an unsupported legacy setting type.");
 
 ## Agent diagnostics
 
-Diagnostic output produced by agents (traces, screenshots, probes) goes to `D:\codex\...`, not the repo and not drive C.
+Diagnostic output produced by agents (traces, screenshots, probes) goes to `D:\project\Orielfolder\oriel-tests\runs\...`, not the repo and not drive C.

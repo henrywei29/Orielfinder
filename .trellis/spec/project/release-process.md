@@ -44,7 +44,7 @@
 2. 运行 `cargo update -w --offline` 刷新 `Cargo.lock` 里本仓库各 crate 的版本，
    再运行 `powershell -File tools\print-version.ps1`，确认输出就是 `X.Y.Z`。
 3. 写更新说明：一个 JSON 文件，至少要有非空的 `"en"`，可以加 `"zh-CN"` 等。每种语言最多 4000 个字符，
-   控制字符和双向文字控制符会被去掉。建议放在 `D:\codex\release-X.Y.Z\notes.json`。
+   控制字符和双向文字控制符会被去掉。建议放在 `D:\project\Orielfolder\work\releases\release-X.Y.Z\notes.json`。
 4. 版本号改动按正常流程提交到 `rewrite/v2`（或发布分支），不提交到 `main`。
 
 ## 2. 完整检查
@@ -72,10 +72,10 @@ powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\c
 powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\build-release.ps1
 ```
 
-- 默认输出 `D:\codex\release-<版本>\out\`；`-OutputDir` 只接受 `D:\codex\` 下的目录。
+- 默认输出 `D:\project\Orielfolder\work\releases\release-<版本>\out\`；`-OutputDir` 只接受 `D:\project\Orielfolder\work\releases\` 下的目录。
 - `-Rehearsal`：构建输入不干净时也能出包，但只写到同级的 `rehearsal\`，首尾打印"演练包，不可发布"，
   嵌入的 git 哈希不强制等于 HEAD。演练包**绝不上传**。
-- Cargo 产物放在 `D:\codex\release-<版本>\tmp\release-target`，不覆盖 `build\oriel-target` 下同名的 Dev 文件。
+- Cargo 产物放在 `D:\project\Orielfolder\work\releases\release-<版本>\tmp\release-target`，不覆盖 `build\oriel-target` 下同名的 Dev 文件。
 
 它依次做下面这些：
 
@@ -111,7 +111,7 @@ powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\b
   - **不要**传 `DataRoot` / `TempRoot`（它们只用于 Dev 测试）。
 - ISCC 位置：`D:\project\Orielfolder\.tools\InnoSetup\ISCC.exe`。脚本里保留 `--no-signing`，
   签名放在下一步由用户单独完成。
-- 产物：`OrielFolder-X.Y.Z-x64-Setup.exe`，外加一个 `.sha256` 文件，放在 `D:\codex\release-X.Y.Z\out\`。
+- 产物：`OrielFolder-X.Y.Z-x64-Setup.exe`，外加一个 `.sha256` 文件，放在 `D:\project\Orielfolder\work\releases\release-X.Y.Z\out\`。
   不放 `dist/`，也不放 C 盘。
 - 安装程序的行为（M10.2 / M10.3 已经实现，发布时不需要改）：
   - 按用户安装，`PrivilegesRequired=lowest`，默认目录 `{autopf}\OrielFolder`。
@@ -131,7 +131,7 @@ powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\b
 - 签完以后，用户自己运行下面的命令核对签名，并算出叶证书指纹（第 8 节要用）：
 
   ```powershell
-  $sig = Get-AuthenticodeSignature 'D:\codex\release-X.Y.Z\out\OrielFolder-X.Y.Z-x64-Setup.exe'
+  $sig = Get-AuthenticodeSignature 'D:\project\Orielfolder\work\releases\release-X.Y.Z\out\OrielFolder-X.Y.Z-x64-Setup.exe'
   $sig.Status
   ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($sig.SignerCertificate.RawData)) -replace '-','').ToLowerInvariant()
   ```
@@ -144,11 +144,11 @@ powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\b
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\make-update-manifest.ps1 `
-  -InstallerPath D:\codex\release-X.Y.Z\out\OrielFolder-X.Y.Z-x64-Setup.exe `
+  -InstallerPath D:\project\Orielfolder\work\releases\release-X.Y.Z\out\OrielFolder-X.Y.Z-x64-Setup.exe `
   -Version X.Y.Z `
   -Url https://github.com/henrywei29/Orielfinder/releases/download/vX.Y.Z/OrielFolder-X.Y.Z-x64-Setup.exe `
-  -NotesPath D:\codex\release-X.Y.Z\notes.json `
-  -OutputPath D:\codex\release-X.Y.Z\out\update.json
+  -NotesPath D:\project\Orielfolder\work\releases\release-X.Y.Z\notes.json `
+  -OutputPath D:\project\Orielfolder\work\releases\release-X.Y.Z\out\update.json
 ```
 
 - 脚本会检查：
@@ -265,7 +265,7 @@ powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\m
 - [ ] `tools/check.ps1` 全部通过；M10.7（或当次）的人工清单没有阻断项
 - [ ] `RELEASE_SIGNER_FINGERPRINTS` 已填写，或者按用户决定保持为空（空指纹模式，见第 8 节）
 - [ ] 正式身份构建通过，VERSIONINFO 检查通过
-- [ ] Inno 正式安装程序已生成（在 `D:\codex\release-X.Y.Z\out\`）
+- [ ] Inno 正式安装程序已生成（在 `D:\project\Orielfolder\work\releases\release-X.Y.Z\out\`）
 - [ ] 用户已签名，`Get-AuthenticodeSignature` 核对通过（不签名时跳过）
 - [ ] 用最终上传的那个文件（签名的话用签名后的）生成 `update.json`
 - [ ] 用户批准后发布到 GitHub Releases（Latest、非 pre-release），文件名与 URL 一致

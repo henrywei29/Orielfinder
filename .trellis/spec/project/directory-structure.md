@@ -52,7 +52,7 @@ Orielfolder/                       # Git root
 | Regression / layout / perf script | `tests/test-<behavior>.ps1` (resolve repo via `Split-Path $PSScriptRoot -Parent`) |
 | Dev/maintenance tool | `tools/` — read-only by default, writes behind an explicit `-Apply` |
 | Agent working notes | `.trellis/tasks/<task>/` and `.trellis/workspace/` — never in `src/` |
-| Temporary output, caches, backups | `D:\codex\...` (user rule: do not write to drive C) |
+| Temporary output, caches, backups | `D:\project\Orielfolder\work` for agent files, `D:\project\Orielfolder\dev-data` for Dev scratch, `D:\project\Orielfolder\oriel-tests\runs` for tests (user rule: do not write to drive C) |
 
 ## Do not touch without explicit approval
 

@@ -46,7 +46,8 @@ Defined in `src/OrielFolder/OrielFolder/Helpers/AppIdentity.cs` and `Package.app
 - Package identity `LocalDevelopment.OrielFolderDev`, publisher `CN=OrielFolder Dev`,
   display name `OrielFolder Dev`, executable `OrielFolderDev.exe`.
 - Data folder `%LOCALAPPDATA%\OrielFolderDev`; preview cache / marked output go to
-  `D:\codex\OrielFolderDev\...` when `D:\codex` exists.
+  `D:\codex\OrielFolderDev\...` when `D:\codex` exists (legacy v1 only).
+  Rust v2 uses `D:\project\Orielfolder\dev-data\scratch\OrielFolderDev` for non-isolated Dev previews and exports when the scratch directory exists.
 - `AllowsDefaultAssociations = false` — Dev must never take over default file/folder associations.
 - `start-dev.ps1` refuses to register anything except this identity.
 - `package-oriel.ps1` (release) refuses to run unless the manifest is the release identity
@@ -108,12 +109,12 @@ Defined in `src/OrielFolder/OrielFolder/Helpers/AppIdentity.cs` and `Package.app
   one UAC prompt): it runs outside the container. Existing users: `DefaultFileManagerService` (`regedit /s`),
   `DevUninstallService` (PowerShell helper). An elevated helper must not trust paths from user-writable inputs —
   derive allowed targets itself (see `Uninstall-OrielFolderDev.ps1 Get-ExpectedLayout`).
-- `D:\codex\...` and `Documents\...` are not virtualised.
+- `D:\project\Orielfolder\...` and `Documents\...` are not virtualised.
 - **Agent shells can be inside a container too:** the Claude desktop app is MSIX-packaged, so Bash/PowerShell/dotnet
   started from it read and write a *virtualised* HKCU and `%LOCALAPPDATA%` (e.g. `Packages\Claude_pzs8sxrjxfjjc\LocalCache\Local\...`).
   A registry repair or "key is absent" check run there can be wrong for the real system (happened 2026-11-06). For real-state
   checks start a process outside the container, e.g. `Invoke-CimMethod Win32_Process -MethodName Create` (read-only script,
-  output to `D:\codex`); real changes go through an elevated helper or the user.
+  output to `D:\project\Orielfolder\work`); real changes go through an elevated helper or the user.
 - MSIX has no uninstall hook: anything an app writes to the real system (e.g. the upstream SPAN Finder's
   `HKCU\Software\Classes\{Folder,Directory,Drive}\shell\open\command` → `spanfinder.exe`) survives its uninstall and
   breaks Explorer ("找不到应用程序"). Repair: `tools/Repair-StaleFolderOpen.ps1 -Apply -BackupDirectory D:\codex\...`

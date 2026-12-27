@@ -32,7 +32,7 @@
 
 **Running without killing a running Dev app:** `OrielFolder.Tests` compiles the sources directly (no ProjectReference),
 so the unit-test command above never touches `bin\` of the app. To compile the app while Dev is open, build a *copy*:
-robocopy `src` + `third_party` + `global.json`/`LICENSE*`/`OpenSourceLicenses.md` to `D:\codex\...\buildcopy\` and run the
+robocopy `src` + `third_party` + `global.json`/`LICENSE*`/`OpenSourceLicenses.md` to `D:\project\Orielfolder\work\...\buildcopy\` and run the
 `build-dev.ps1` `dotnet build` line there (example: `D:\codex\Orielfolder-dev\rename-task-20261106\isolated-build.ps1`).
 `dotnet test` does not accept `--source`; run `dotnet restore --source <nuget-packages>` first, then `dotnet test --no-restore`.
 
@@ -73,4 +73,4 @@ level 4/5 only with evidence. Distinguish measured improvement from hypothesis.
 ## Outputs and temp files
 
 Build outputs stay in `bin/`/`obj/` (gitignored). Logs, traces, screenshots, backups, temporary
-profiles go under `D:\codex\...` — never drive C, never the repo root.
+profiles go under `D:\project\Orielfolder\oriel-tests\runs` for tests or `D:\project\Orielfolder\work` for agent work — never drive C, never the repo root.

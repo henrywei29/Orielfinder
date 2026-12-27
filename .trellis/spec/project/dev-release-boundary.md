@@ -22,7 +22,7 @@ Unless the user's **current** message explicitly says to put the change into the
 | Touch signing | create/use the `CN=OrielFolder` certificate in `Cert:\CurrentUser\My`, sign packages |
 | Change release delivery | `installer/*` behaviour for end users, `dist/`, release notes/version bumps meant for publishing |
 | Put work into `main` | commit on, merge into, rebase onto, or push `main`; push release tags |
-| Touch the installed release app | its package, data, Listary plugin, file associations (already forbidden by git-workspace-safety.md) |
+| Touch the installed release app | its package, data, file associations (already forbidden by git-workspace-safety.md) |
 
 Editing release-related **source** is fine when a dev task needs it (e.g. a bug fix in shared code), as long as the
 result is only built/run as Dev and nothing above is executed.
@@ -30,7 +30,7 @@ result is only built/run as Dev and nothing above is executed.
 ## When the user does ask for release / EXE
 
 - The permission covers that request only; it does not carry over to later tasks or sessions.
-- Restate the scope (which branch, which identity, which artifact, output folder `D:\codex\...`) before running anything.
+- Restate the scope (which branch, which identity, which artifact, output folder `D:\project\Orielfolder\work\releases\...`) before running anything.
 - Record in the task `handoff.md` that release work was explicitly requested, with the user's wording.
 - **How a release is made** (1.0.2, 1.0.3):
   1. Create a release branch from `main`, which keeps the release identity, in a temporary worktree.
@@ -38,7 +38,7 @@ result is only built/run as Dev and nothing above is executed.
   2. `git merge --no-ff rename/orielfolder`.
   3. Bump the version in `OrielFolder.csproj`, `Package.appxmanifest`, `installer/OrielFolder.iss`, `package-oriel.ps1` and `README.md`.
   4. Build and sign **outside the Claude container** through WMI (`Win32_Process.Create`), with the existing
-     F7940CE8 certificate only. The scripts are in `D:\codex\release-1.0.3\`.
+     F7940CE8 certificate only. The scripts are in `D:\project\Orielfolder\work\releases\release-1.0.3\`.
   5. Update `dist/`, fast-forward `main`, add the tag, and create the GitHub Release.
 - **The merge conflicts on the manifest `Identity` block.** Keep the release values. Also check the
   `windows.startupTask` extension: its `Executable` must be `OrielFolder.exe` and its `DisplayName` must be

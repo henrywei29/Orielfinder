@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/project/dev-release-boundary.md", "reason": "仅 Dev，不触碰系统关联和正式版"}
+{"file": ".trellis/spec/rust/unsafe-and-com.md", "reason": "剪贴板和双视图代理的句柄所有权"}
+{"file": ".trellis/spec/rust/threading.md", "reason": "UI 与后台加载职责"}
+{"file": ".trellis/spec/project/standards/testing-rules.md", "reason": "定向验证与手测边界"}

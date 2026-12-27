@@ -35,7 +35,7 @@ round-trip and migration, conflict naming, generation/staleness logic. Keep such
 is testable without COM or an HWND.
 
 - Tests never touch the user's real data: use `AppPaths::from_local_app_data(tmp)` or set `LOCALAPPDATA` for a child
-  process; temp dirs from `CARGO_TARGET_TMPDIR` (inside the build dir) or under `D:\codex\`.
+  process; temp dirs from `CARGO_TARGET_TMPDIR` (inside the build dir) or under `D:\project\Orielfolder\oriel-tests\runs\`.
 - Integration tests may launch the real exe (`env!("CARGO_BIN_EXE_OrielFolderDev")`, see
   `crates/oriel-app/tests/startup.rs`): check exit code, that `--out` produced valid JSON lines with the expected
   events, and that a log file was written and flushed.
@@ -67,7 +67,7 @@ select-all, hash-copy, play / pause / seek-to / player-state, wait, state), `ql:
 act, delete, rotate, play / pause / seek-to, ocr-select-all, ocr-copy, ocr-no-language, wait, state), `pdf:*` (page,
 zoom, select), `pdfhost:*` (state, kill), `office:delay:<ms>`, `officehost:state`, `theme:<light|dark>`. Switches:
 `ORIEL_DEV_PREVIEW=0|1`, `--hold-bench <folder>`, `--bench-play <file>`, `--scroll-bench` (runs hook ops during warm-up
-since `b99cbad`). Smoke helper scripts live under `D:\codex\m6-smoke6*\` (not in the repo).
+since `b99cbad`). The M6 smoke scripts originally lived under `D:\codex\m6-smoke6*\` (not in the repo).
 
 ## M7 Dev hooks and switches (Dev identity only, rejected in release)
 
@@ -87,7 +87,7 @@ since `b99cbad`). Smoke helper scripts live under `D:\codex\m6-smoke6*\` (not in
   key:<Up|Down|Enter|Escape>,click:<idx>,click_card,click_outside,state}`; `index:{state,rebuild,save}`;
   `tab:button:<new|close:N|none>`, `tab:press:<new|close:N>`. Context-menu picks: set `menupick:<item>` **before**
   `menu:item=<name>` (the menu's modal loop blocks the ops timer).
-- Quick Access in tests: pin / unpin only folders the test created under `D:\codex\m7-*` / a temp dir, with guarded
+- Quick Access in tests: pin / unpin only folders the test created under `D:\project\Orielfolder\oriel-tests\runs\cargo\m7-*`, with guarded
   cleanup, through the app's own hooks (`fav:add` / `fav:remove`) — PowerShell `Shell.Application` `InvokeVerb` on Quick
   Access hung for ~40 min twice in M7.10. Windows Search: read-only queries only.
 - Test fixture temp dirs: name them `pid + nanos + a per-process atomic counter` and create them with `create_dir`
@@ -95,7 +95,7 @@ since `b99cbad`). Smoke helper scripts live under `D:\codex\m6-smoke6*\` (not in
   Known remaining flake: `oriel-shell/tests/thumbs.rs::idle_shutdown_under_shared_app_budget` (45 ms shutdown assert
   under desktop load, PR-M7-1) — rerun once on a quiet desktop and record it; do not widen it inside a feature step.
 - Generators / benches: `cargo run -p oriel-fs --example gen_search_tree -- <out> <n> [--sample]` (refuses output
-  outside `D:\codex\m7-*` / repo `build\`); `cargo run --release -p oriel-search --example bench`; owner bench
+  outside `D:\project\Orielfolder\oriel-tests\fixtures\` and `D:\project\Orielfolder\oriel-tests\runs\`); `cargo run --release -p oriel-search --example bench`; owner bench
   `cargo test --release -p oriel-ui --lib bench --offline -- --ignored --nocapture --test-threads=1`.
 
 Test scope (only what a step changes; full re-run once in the milestone's last step; cold start re-measured whenever a

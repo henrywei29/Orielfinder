@@ -12,7 +12,7 @@
 | `data_dir_name` (under `%LOCALAPPDATA%`) | `OrielFolderDev` | `OrielFolder` |
 | `mutex_name` (single instance, M1.4) | `Local\OrielFolderDev.SingleInstance.v1` | `Local\OrielFolder.SingleInstance.v1` |
 | `window_class` | `OrielFolderDev.Main` | `OrielFolder.Main` |
-| `registered_messages` | `OrielFolderDev.Listary.GetCurrentFolder.v1` | `OrielFolder.Listary.GetCurrentFolder.v1` |
+| `current_folder_message` | `OrielFolderDev.GetCurrentFolder.v1` | `OrielFolder.GetCurrentFolder.v1` |
 | `hub_class` (M5.3) | `OrielFolderDev.Hub.v1` | `OrielFolder.Hub.v1` |
 | `display_name` (tray tooltip, M5.9b) | `OrielFolder Dev` | `OrielFolder` |
 | `app_user_model_id` (jump list, M5.9b) | `OrielFolder.Dev` | `OrielFolder` |
@@ -39,7 +39,9 @@ pub const CURRENT: &Identity = &RELEASE;
 - Adding an identity-scoped item (AppUserModelID, HKCU registry key, autostart `Run` value name, …) = add a field
   to `Identity`, fill it in **both** `DEV` and `RELEASE`, add a unit test asserting the Dev value and that Dev and
   release differ.
-- The Listary message name is a compatibility contract with the Listary plugin — do not change its text.
+- `current_folder_message` is the contract between main windows and the compact open/save dialog's folder list
+  (`file_dialog_picker/folders.rs`: registered message → hidden text child → `WM_GETTEXT`); change both sides together.
+  The former `*.Listary.GetCurrentFolder.v1` name and Listary support were removed (IMP-010, 2.0.3).
 
 ## The `release` feature
 
@@ -79,7 +81,7 @@ impl AppPaths {
   [Logging & Perf](./logging-and-perf.md#retention--only-touches-its-own-files).
 - Tests and scripts that launch the exe set `LOCALAPPDATA` to a temp directory (as
   `crates/oriel-app/tests/startup.rs` does with `CARGO_TARGET_TMPDIR`) so they never write into the user's real Dev
-  data. Manual test folders go under `D:\codex\`, never drive C.
+  data. Manual test folders go under `D:\project\Orielfolder\测试文件夹` (read-only fixtures), never drive C.
 - **Settings keys added in M7** (all in the M5 settings store `settings.json`, merge-on-save, written off the UI thread;
   read now, settings pages in M9): `KeyBindingsJson` (09 §8.5 overrides; M7.1), `SearchPicksJson` (≤ 256 oldest-first
   `[normalised query, corpus-relative path]`; M7.4), `FavoritesOrderJson`, `ShowFavoritesTree`, `SidebarShowFavorites`,
@@ -108,7 +110,7 @@ let paths = oriel_core::paths::AppPaths::new()?;
 
 ## Preview cache and PDF host (M6.6)
 
-- Preview cache root: Dev, `D:\codex` exists and the run is not isolated → `D:\codex\<data_dir_name>\preview-cache-v2`;
+- Preview cache root: Dev, `D:\project\Orielfolder\dev-data\scratch` exists and the run is not isolated → `D:\project\Orielfolder\dev-data\scratch\<data_dir_name>\preview-cache-v2`;
   otherwise `%LOCALAPPDATA%\<data_dir_name>\preview-cache-v2`; release always under `%LOCALAPPDATA%`. One `{GUID}`
   folder per document; deletion only of our own direct-child valid-GUID folders without reparse points and with only
   allow-listed leaf names; stale-folder sweep after the first frame. The legacy `preview-cache` folder is **never** read,
@@ -120,5 +122,5 @@ let paths = oriel_core::paths::AppPaths::new()?;
 ## Annotation exports (M6.8)
 
 `marked_files_root`: release → `Documents\<data_dir_name>\marked-files`; Dev isolated run → under the isolated
-`LOCALAPPDATA`; Dev with `D:\codex` → `D:\codex\OrielFolderDev\marked-files`; else `Documents\OrielFolderDev\marked-files`.
+`LOCALAPPDATA`; Dev with `D:\project\Orielfolder\dev-data\scratch` → `D:\project\Orielfolder\dev-data\scratch\OrielFolderDev\marked-files`; else `Documents\OrielFolderDev\marked-files`.
 Never cleaned. Files are created with `CREATE_NEW` only (`{stem}_标记.pdf`, `(2)`, `(3)`…), never overwritten.

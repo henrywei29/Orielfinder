@@ -58,15 +58,15 @@
 
 ### 2.4 生成器与辅助工具
 
-- `cargo run -p oriel-fs --example gen_search_tree -- <out> <n> [--sample]`：搜索测试树（只允许 `D:\codex\m7-*` 或仓库 `build\`）。
-- `cargo run -p oriel-archive --example gen_test_zips`：压缩包夹具，输出到 `D:\codex\m8-zip`（编码 936 / 949 / 混合、加密、ZIP64、损坏、嵌套、7z）。
-- `cargo run -p oriel-shell --example fileops-smoke`：文件操作冒烟（清理根必须是 `D:\codex\m4-*`）。
+- `cargo run -p oriel-fs --example gen_search_tree -- <out> <n> [--sample]`：搜索测试树（只允许 `D:\project\Orielfolder\oriel-tests\fixtures\` 或 `D:\project\Orielfolder\oriel-tests\runs\`）。
+- `cargo run -p oriel-archive --example gen_test_zips`：压缩包夹具，输出到 `D:\project\Orielfolder\oriel-tests\fixtures\m8-zip`（编码 936 / 949 / 混合、加密、ZIP64、损坏、嵌套、7z）。
+- `cargo run -p oriel-shell --example fileops-smoke`：文件操作冒烟（只清理 `D:\project\Orielfolder\oriel-tests\runs\cargo\m4-tests` 下本次创建的目录）。
 - `cargo run --release -p oriel-search --example bench`；所有者基准 `cargo test --release -p oriel-ui --lib bench --offline -- --ignored --nocapture --test-threads=1`
   （`build/m74/bench-100k`）。
 - 拖动采样：`D:\project\Orielfolder\oriel-tests\tools\drag-sampler\drag-sampler.ps1` + `rate.py`（回归基线第 3 项）。
 - 测试照片：`D:\project\Orielfolder\oriel-tests\tools\photos\make-photos.ps1`、`make-orient.ps1`；截图只用 `PrintWindow`：`D:\project\Orielfolder\oriel-tests\tools\capture\capture.ps1`。
 - 配对性能脚本（M10.7 / M10.5 用过的 `build-both.ps1`、`run-perf.ps1`、`aggregate.ps1`、`vhd-cold.ps1`、`cross-gpu.ps1` 等）：
-  `D:\project\Orielfolder\oriel-tests\tools\paired-perf\`（脚本里的默认路径仍是当时的 `D:\codex\m10-7\…`，再用时先改参数）。
+  `D:\project\Orielfolder\oriel-tests\tools\paired-perf\`（2026-12-23 起输出默认写到 `oriel-tests\runs\paired-perf\`，基线源码要先放到其中的 `base-src\`）。
 - 发布冒烟脚本：`D:\project\Orielfolder\oriel-tests\tools\release-smoke\`；界面截图脚本：`D:\project\Orielfolder\oriel-tests\tools\screenshots\`。
 - 用户手测文件夹：`D:\project\Orielfolder\测试文件夹`（13 个分类子文件夹，`README.md` 列明内容）。被弄乱后删掉整个文件夹，
   运行 `python -I D:\project\Orielfolder\oriel-tests\tools\test-folder-gen\gen.py` 和 `powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-tests\tools\test-folder-gen\gen.ps1`
@@ -143,7 +143,7 @@
 | 回归基线（每个里程碑结束都重跑） | [测试规则 → 手动回归基线](./standards/testing-rules.md#手动回归基线) |
 | M1 / M2 | 任务 `handoff.md`、`m2.*-notes.md` |
 | M3 – M7 | 各任务的 `m3-checklist.md` … `m7-checklist.md` 与最后一步的 notes（`m4.7`、`m5.10`、`m6.10`、`m7.10`） |
-| M8 | `m8.11-notes.md`、`m8-checklist.md`（原 `D:\codex\m8-acc`，已在 `D:\codex\_archive\orielfolder\M8-evidence.zip`） |
+| M8 | `m8.11-notes.md`、`m8-checklist.md`（原 `D:\codex\m8-acc`，已在 `D:\project\Orielfolder\work\archive\M8-evidence.zip`） |
 | M9 | `m9-checklist.md`、`m9.17-manual-checks.md`、`m9.18-manual-checks.md` |
 | M10 | `m10-checklist.md`（90 号清单逐项）、`m10-3-manual-checks.md`（安装 / 升级 / 卸载弹窗）、`m10-7-manual-checks.md`（总验收：安装 → 一键更新 → 卸载 + 回归基线） |
 | 发布 | `release-process.md` §9 发布后验证、§11 检查表 |
@@ -201,23 +201,23 @@
   会把参数转发进用户正在用的窗口、在用户会话里开标签。
 - 因此本机只做两种隔离冒烟（2.0.1 的"方案 A"）：
   1. **正式版载荷冒烟**：直接运行 `build\installer\release\payload\OrielFolder.exe`，`LOCALAPPDATA` / `TEMP` 指向
-     `D:\codex\release-X.Y.Z\` 下的隔离目录；运行前如果发现正式版进程在跑就中止；前后对比真实数据目录最新文件，确认未被写入。
-  2. **Dev 身份安装包冒烟**：用发布提交构建 Dev 身份的 Inno 安装包，装到 `D:\codex\release-X.Y.Z\install`，只碰 Dev 的卸载键、
+     `D:\project\Orielfolder\work\releases\release-X.Y.Z\` 下的隔离目录；运行前如果发现正式版进程在跑就中止；前后对比真实数据目录最新文件，确认未被写入。
+  2. **Dev 身份安装包冒烟**：用发布提交构建 Dev 身份的 Inno 安装包，装到 `D:\project\Orielfolder\work\releases\release-X.Y.Z\install`，只碰 Dev 的卸载键、
      开始菜单项、App Paths 和测试注册根 `HKCU\Software\OrielFolderDevTest\m10-2\Classes`，程序以 `ORIEL_INSTANCE_SCOPE=m10test` 运行。
 - 真正的"全新安装 → 一键更新 → 默认文件管理器 → 卸载"放在干净环境（别的机器或虚拟机）里做，见 `release-process.md` §9、§11。
   2.0.0 与 2.0.1 的干净环境验证尚未做。
-- 脚本：`D:\project\Orielfolder\oriel-tests\tools\release-smoke\` 下的 `smoke-release.ps1`、`smoke-devinstaller.ps1`、`winhelp.ps1`、`ab-compare.ps1`（`D:\codex\release-2.0.1\` 里留有原件）。
+- 脚本：`D:\project\Orielfolder\oriel-tests\tools\release-smoke\` 下的 `smoke-release.ps1`、`smoke-devinstaller.ps1`、`winhelp.ps1`、`ab-compare.ps1`（`D:\project\Orielfolder\work\releases\release-2.0.1\` 里有存档副本）。
 
 ## 9. 证据存放位置（2026-12-18 整理后）
 
 | 内容 | 位置 |
 |---|---|
 | 各里程碑 prd / handoff / brief / notes / 清单 | `.trellis/tasks/archive/2026-11/`、`2026-12/` |
-| M0–M8 staging 与 docs 备份、M7 / M8 / M9.1–M9.8 证据 | `D:\codex\_archive\orielfolder\*.zip`（2026-12-08 打包） |
-| M10.0–M10.7 的 Codex / agy 任务书与报告、计划、汇总表、手测清单、性能汇总 | `D:\codex\_archive\orielfolder\M10-evidence.zip`（本次打包；原目录 `D:\codex\m10-N\` 已删，只留代码还在用的 `m10-3\lad`、`m10-3\tmp`、`m10-4\ui-tests`、`m10-4\test-tmp`、`m10-4\lad`） |
-| M8–M9 写在 `build\` 根目录的 Codex 日志、脚本和笔记 | `D:\codex\_archive\orielfolder\M8-M9-build-logs.zip`（本次打包） |
-| 2.0.0 / 2.0.1 发布存档（安装包、`.sha256`、`update.json`、发布说明、冒烟脚本） | `D:\codex\release-2.0.0\`、`D:\codex\release-2.0.1\` |
-| v1（C# 版）时期的文字证据（任务书、报告、日志、截图） | `D:\codex\_archive\orielfolder\v1-evidence.zip`（本次打包） |
+| M0–M8 staging 与 docs 备份、M7 / M8 / M9.1–M9.8 证据 | `D:\project\Orielfolder\work\archive\*.zip`（2026-12-08 打包） |
+| M10.0–M10.7 的 Codex / agy 任务书与报告、计划、汇总表、手测清单、性能汇总 | `D:\project\Orielfolder\work\archive\M10-evidence.zip`（本次打包；原目录 `D:\codex\m10-N\` 已删，当时保留了 `m10-3\lad`、`m10-3\tmp`、`m10-4\ui-tests`、`m10-4\test-tmp`、`m10-4\lad`） |
+| M8–M9 写在 `build\` 根目录的 Codex 日志、脚本和笔记 | `D:\project\Orielfolder\work\archive\M8-M9-build-logs.zip`（本次打包） |
+| 2.0.0 / 2.0.1 发布存档（安装包、`.sha256`、`update.json`、发布说明、冒烟脚本） | `D:\project\Orielfolder\work\releases\release-2.0.0\`、`D:\project\Orielfolder\work\releases\release-2.0.1\` |
+| v1（C# 版）时期的文字证据（任务书、报告、日志、截图） | `D:\project\Orielfolder\work\archive\v1-evidence.zip`（本次打包） |
 | 测试工具、以后的测试运行输出与夹具 | `D:\project\Orielfolder\oriel-tests\`（`tools\`、`runs\`、`fixtures\`，见其 `README.md`） |
-| 本次收尾的盘点、删除清单与删除日志 | `D:\codex\m1-m10-closeout\` |
+| 本次收尾的盘点、删除清单与删除日志 | `D:\project\Orielfolder\work\closeout\m1-m10\` |
 | 会话交接笔记 | Claude 会话笔记目录（不在仓库） |

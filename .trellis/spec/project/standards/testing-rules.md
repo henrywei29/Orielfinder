@@ -65,8 +65,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\check.ps1
     `ORIEL_TEST_TMP` 只能指向 `<测试根>\runs\` 下的目录。
   - 生成器：`gen_search_tree` 和 `gen_test_zips` 只能输出到 `<测试根>\fixtures\` 或 `<测试根>\runs\` 下（`gen_test_zips` 默认输出 `fixtures\m8-zip`）。
   - 安装包脚本 `tools/build-installer.ps1` 默认的 DataRoot / TempRoot 是 `<测试根>\runs\installer\{lad,tmp}`，`OrielFolder.iss` 的 Dev 白名单同步。
-  - Dev 测试钩子（文件操作、拖放、侧栏、架子、分栏、多窗口、远程、配置备份）的路径白名单用 `is_test_path()`，
-    `D:\codex\` 和测试根下的路径都接受。
+  - Dev 测试钩子（文件操作、拖放、侧栏、架子、分栏、多窗口、远程）的路径白名单用 `is_test_path()`，
+    只接受测试根下的子路径。配置备份在解析真实路径前后用 `is_run_path()` 限定在 `runs\` 下。
   - 还留着的：注册表 `HKCU\Software\OrielFolderDevTest\m10-2\Classes`（`OrielFolder.iss` 的 Dev ClassesRoot，没迁）。
 - **保留在 `build\` 的性能工作区**（配对性能基准靠仓库相对路径，基线副本里也是同样的路径，所以不迁）：
   `build\m1-localappdata`、`build\m23-localappdata`、`build\fs-bench`、`build\m74\bench-100k`（`#[ignore]` 的
@@ -80,7 +80,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\check.ps1
 - 自动启动的 app 进程都要设：隔离的 `LOCALAPPDATA`（或 `AppPaths::from_local_app_data(tmp)`）、私有的
   `ORIEL_INSTANCE_SCOPE`、指向小目录的 `ORIEL_INDEX_ROOTS`（不设会在真实磁盘上建后台索引）。
 - 不碰用户已安装的正式版 OrielFolder，也不拿它跑基准（单实例，会在用户的窗口里开标签）。
-- 不碰真实的 `%LOCALAPPDATA%\OrielFolder`、`%LOCALAPPDATA%\OrielFolderDev`、`D:\codex\OrielFolderDev`、真实回收站。
+- 不碰真实的 `%LOCALAPPDATA%\OrielFolder`、`%LOCALAPPDATA%\OrielFolderDev`、`D:\project\Orielfolder\dev-data\scratch\OrielFolderDev`、真实回收站。
 - 测试里不弹真实的系统对话框；Quick Access 只通过 app 自己的钩子（`fav:add` / `fav:remove`）改自己建的文件夹；
   Windows Search 只做只读查询。
 - **本机不在真机上安装正式版**（用户每天在用，卸载会清数据）。安装相关只做两种隔离冒烟：正式版载荷 + 隔离

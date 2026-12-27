@@ -50,3 +50,6 @@
 - 2026-12-17 11:15 [Antigravity + Codex Work] Codex Work 完成第 2 批（BUG-046）；Diff 审查发现还原 `.reg` 仅删 `command` 可能残留空 `open` 键（1155 风险），派 Codex Work 完成定点修补。
 - 2026-12-17 11:29 [Antigravity] 沙箱外复跑 `default_fm` 9/9、autostart Dev/Release、oriel-ui 663+40、Clippy、release check 及 `build-dev.ps1` Dev 构建全绿；更新 `.trellis/bugs.md` 修复记忆与本交接记录，交付用户验收。
 - 2026-12-17 14:15 [Antigravity] 用户确认“045过了”，BUG-045 标记为 `已修（未提交）`；BUG-044 / BUG-046 待正式版更新后复测。
+- 2026-12-19 [Codex Work / S2] BUG-046 补充 /select, 未加引号路径及分隔空格处理，启动参数 7 项通过。微信是否绕开关联仍待实测。 详见 12-19-s2-dev/handoff.md 和共享登记表。未提交、未发布。
+- 2026-12-19 [Codex Work / S2] BUG-046 第二阶段新增独立接管开关、事件监听、托盘复用及加载选中回执。隔离和模拟检查及桌面复测步骤见 ../12-19-s2-dev/handoff.md。未操作用户窗口、未提交、未发布。
+- 2026-12-19 [Codex Work / S2] BUG-046 第三轮根据父会话双入口实测修改 SHOW 先到与预热窗首次显示处理。离线定向 48 通过，真实桌面交父会话。固定探针及独立 Dev 路径见 [当前交接](../12-19-s2-dev/handoff.md)。未提交、未发布。
