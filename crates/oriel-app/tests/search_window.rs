@@ -560,6 +560,231 @@ fn in_tray() -> Program {
     program
 }
 
+fn explorer_windows() -> Vec<HWND> {
+    let mut windows = Vec::new();
+    let mut after = HWND::default();
+    // SAFETY: read-only search for top-level windows, including hidden ones.
+    while let Ok(hwnd) = unsafe { FindWindowExW(None, after, w!("CabinetWClass"), None) } {
+        windows.push(hwnd);
+        after = hwnd;
+    }
+    windows
+}
+
+fn start_menu_host(image: &str) -> bool {
+    let name = image.rsplit('\\').next().unwrap_or_default();
+    name.eq_ignore_ascii_case("StartMenuExperienceHost.exe")
+        || name.eq_ignore_ascii_case("SearchHost.exe")
+}
+
+fn start_menu_visible() -> bool {
+    use windows::{
+        core::PWSTR,
+        Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{
+                OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_LIMITED_INFORMATION,
+            },
+        },
+    };
+    // Match the host instead of a localized title. Start keeps a cloaked
+    // CoreWindow while closed, even when its process is still running.
+    let mut after = HWND::default();
+    // SAFETY: only query the image name of visible CoreWindow owners. The
+    // temporary process handle is closed even when the query fails.
+    unsafe {
+        while let Ok(hwnd) = FindWindowExW(None, after, w!("Windows.UI.Core.CoreWindow"), None) {
+            after = hwnd;
+            if !has_size(hwnd) {
+                continue;
+            }
+            let Ok(handle) =
+                OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_of(hwnd))
+            else {
+                continue;
+            };
+            let mut name = [0u16; 1024];
+            let mut len = name.len() as u32;
+            let result = QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(name.as_mut_ptr()),
+                &mut len,
+            );
+            let _ = CloseHandle(handle);
+            if result.is_ok() && start_menu_host(&String::from_utf16_lossy(&name[..len as usize])) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn takeover_program() -> Program {
+    let mut program = Program::with_settings(&[("ExplorerTakeover", true.into())], some_files);
+    program
+        .run
+        .wait(|e| count(e, "tray_icon") > 0 && count(e, "win_e_installed") == 1);
+    let main = program.run.hwnd();
+    wait("main window shown", || {
+        is_on_screen(main) && !minimized(main)
+    });
+    program
+}
+
+fn minimized(hwnd: HWND) -> bool {
+    // SAFETY: read-only query on the test's main window.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(hwnd) }.as_bool()
+}
+
+/// Run the Win+E cases serially on an idle desktop.
+#[test]
+fn win_e_restores_takeover_from_tray_and_leaves_plain_e_alone() {
+    let mut program = takeover_program();
+    program.run.event("tray:close-last", "close_to_tray");
+    let main = program.run.hwnd();
+    wait("main window hidden", || !is_on_screen(main));
+    check_win_e(main);
+}
+
+#[test]
+fn win_e_restores_minimized_main_window() {
+    use windows::Win32::UI::WindowsAndMessaging::{SC_MINIMIZE, WM_SYSCOMMAND};
+
+    let program = takeover_program();
+    let main = program.run.hwnd();
+    // SAFETY: an integer-only system command to this test's Dev window.
+    unsafe { PostMessageW(main, WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), None) }.unwrap();
+    wait("main window minimized", || {
+        minimized(main) && foreground() != main
+    });
+    check_win_e(main);
+}
+
+#[test]
+fn win_e_raises_completely_covered_main_window() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+    };
+
+    struct Cover(HWND);
+    impl Drop for Cover {
+        fn drop(&mut self) {
+            // SAFETY: only the creating thread owns this test popup.
+            let _ = unsafe { DestroyWindow(self.0) };
+        }
+    }
+
+    let program = takeover_program();
+    let main = program.run.hwnd();
+    let mut rect = RECT::default();
+    // SAFETY: the rectangle is writable. STATIC is a system class with no
+    // creation data. The popup is unowned and not topmost so Dev can pass it.
+    let cover = unsafe {
+        GetWindowRect(main, &mut rect).unwrap();
+        Cover(
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                PCWSTR::null(),
+                WS_POPUP | WS_VISIBLE,
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap(),
+        )
+    };
+    bring_to_front(cover.0);
+    wait("test window covers Dev", || {
+        foreground() == cover.0 && has_size(cover.0) && is_on_screen(main) && !minimized(main)
+    });
+    let mut actual = RECT::default();
+    // SAFETY: query both live windows again after activation and DPI changes.
+    unsafe {
+        GetWindowRect(cover.0, &mut actual).unwrap();
+        GetWindowRect(main, &mut rect).unwrap();
+    }
+    assert!(actual.left <= rect.left && actual.top <= rect.top);
+    assert!(actual.right >= rect.right && actual.bottom >= rect.bottom);
+    check_win_e(main);
+}
+
+fn check_win_e(main: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PeekMessageW, MSG, PM_REMOVE};
+
+    struct Held(VIRTUAL_KEY);
+    impl Held {
+        fn press(key: VIRTUAL_KEY) -> Self {
+            let held = Self(key);
+            send(&[down(key)]);
+            held
+        }
+    }
+    impl Drop for Held {
+        fn drop(&mut self) {
+            // SAFETY: release even when an assertion unwinds between inputs.
+            let sent = unsafe { SendInput(&[up(self.0)], size_of::<INPUT>() as i32) };
+            if !std::thread::panicking() {
+                assert_eq!(sent, 1);
+            }
+        }
+    }
+
+    // A swallowed key never goes down in Windows. An IME can delay text input.
+    // SAFETY: read only the high bit of the virtual key's current state.
+    let e_is_down = || unsafe { GetAsyncKeyState(i32::from(VK_E.0)) } < 0;
+
+    wait("Dev is in the background", || foreground() != main);
+    let before = explorer_windows();
+    assert!(!start_menu_visible());
+    let shell_unchanged = || {
+        // SAFETY: service this thread's popup, including deactivation while
+        // Dev is trying to take the foreground from it.
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&msg);
+            }
+        }
+        assert!(explorer_windows().iter().all(|h| before.contains(h)));
+        assert!(!start_menu_visible());
+    };
+    {
+        let _win = Held::press(VK_LWIN);
+        std::thread::sleep(Duration::from_millis(30));
+        let e = Held::press(VK_E);
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(!e_is_down(), "Win+E should swallow E");
+        drop(e);
+        std::thread::sleep(Duration::from_millis(60));
+        shell_unchanged();
+    }
+    wait("Win+E brings Dev to the front", || {
+        shell_unchanged();
+        foreground() == main && is_on_screen(main) && !minimized(main)
+    });
+    let started = Instant::now();
+    while started.elapsed() < NOTHING_HAPPENS {
+        shell_unchanged();
+        assert_eq!(foreground(), main);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    assert_eq!(foreground(), main);
+    let e = Held::press(VK_E);
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(e_is_down(), "plain E should reach Windows");
+    drop(e);
+    shell_unchanged();
+}
+
 #[test]
 fn alt_f4_does_not_activate_or_search_in_the_main_window() {
     let mut program = Program::start();

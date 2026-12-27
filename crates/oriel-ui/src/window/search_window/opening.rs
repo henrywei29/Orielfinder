@@ -176,7 +176,7 @@ impl SearchWindow {
         cloak(self.hwnd, true);
         native::show(self.hwnd);
         platform::set_timer(self.hwnd, SHOW_AT_LAST, LONGEST_WAIT_FOR_RESULTS_MS);
-        native::take_front(self.hwnd);
+        platform::take_front(self.hwnd);
         self.search_box.focus();
         Ok(())
     }
@@ -234,7 +234,7 @@ impl SearchWindow {
         self.pending.cancel();
         platform::kill_timer(self.hwnd, SHOW_AT_LAST);
         if reason == Closing::Dismissed && self.is_in_front() {
-            native::bring_to_front(self.front_before);
+            platform::try_front(self.front_before);
         }
         native::hide(self.hwnd);
         self.close_preview();

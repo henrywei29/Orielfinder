@@ -104,6 +104,7 @@ mod tray_tests;
 pub(crate) mod uia;
 mod updater;
 pub(crate) use updater::Transfer;
+mod win_e;
 mod workspaces;
 pub(crate) use platform::{close_pane_forced, invalidate_pane};
 use state::WindowState;
@@ -896,7 +897,7 @@ unsafe extern "system" fn dispatch_window_message(
         }
         tray::WM_TRAY_SHOW => {
             if !tool::TOOL_THREAD.get() {
-                show_window(hwnd, wp.0 != 0);
+                show_main(hwnd, wp.0 != 0);
                 hub::request_tray(None);
             }
             return LRESULT(0);

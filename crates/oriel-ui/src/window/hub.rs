@@ -396,7 +396,7 @@ fn hub_thread(owner: bool) {
     // SendMessage goes straight to hub_proc and never reaches this branch.
     let update = unsafe { RegisterWindowMessageW(&HSTRING::from(CURRENT.exit_for_update)) };
     hub_event("hub_ready", &[]);
-    initialize_pending_tray();
+    initialize_pending_tray(hwnd);
     trigger::follow_settings(hwnd);
     if HUB
         .get()
@@ -418,6 +418,7 @@ fn hub_thread(owner: bool) {
             DispatchMessageW(&msg);
         }
     }
+    win_e::listen(hwnd, false);
     explorer::listen(false);
     if let Some(h) = HUB.get() {
         h.hwnd.store(0, Ordering::Release);
@@ -427,6 +428,7 @@ fn hub_thread(owner: bool) {
 unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_CLOSE => {
+            win_e::begin_exit();
             trigger::stop(hwnd);
             // SAFETY: only the hub owner thread destroys its own message window.
             unsafe {
@@ -435,8 +437,14 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             }
             LRESULT(0)
         }
+        win_e::WM_ACTIVATE_MAIN => {
+            if takeover_live() {
+                enqueue(Instant::now(), Request::activate());
+            }
+            LRESULT(0)
+        }
         tray::WM_TRAY_INIT => {
-            initialize_pending_tray();
+            initialize_pending_tray(hwnd);
             LRESULT(0)
         }
         updater::WM_UPDATE_HUB => {
@@ -1425,12 +1433,13 @@ pub(super) fn takeover_live() -> bool {
         .is_some_and(|h| takeover_enabled(h) && !lock(&h.reg).exiting)
 }
 
-fn initialize_pending_tray() {
+fn initialize_pending_tray(hwnd: HWND) {
     let Some(h) = HUB.get() else { return };
     let Some(startup) = lock(&h.tray_init).take() else {
         return;
     };
     let takeover = takeover_live();
+    win_e::listen(hwnd, takeover);
     explorer::listen(takeover);
     let setting = takeover || h.shared.store.minimize_to_tray();
     if !setting {
@@ -1468,6 +1477,7 @@ pub(super) fn begin_close(no: WindowNo, allow_tray: bool) -> CloseToTray {
     // Recheck under the same lock used to find windows if a re-add fails.
     let answer = registry.begin_close(no, setting, available && tray::available());
     let close = if registry.exiting {
+        win_e::begin_exit();
         [
             ToolKind::Settings,
             ToolKind::Onboarding,
@@ -1540,6 +1550,7 @@ pub(super) fn exit_from_tray() {
     let Some(h) = HUB.get() else { return };
     let (targets, no_main) = {
         let mut reg = lock(&h.reg);
+        win_e::begin_exit();
         reg.exiting = true;
         (reg.targets(), reg.main_count() == 0)
     };
@@ -1752,6 +1763,7 @@ pub fn release() -> io::Result<()> {
     #[cfg(not(feature = "release"))]
     step("watchdog");
     let Some(h) = HUB.get() else { return Ok(()) };
+    win_e::begin_exit();
     lock(&h.reg).exiting = true;
     explorer::cancel_pending();
     super::search_window::finish_exit();

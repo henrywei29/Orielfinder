@@ -35,9 +35,7 @@ use windows::{
         UI::{
             Controls::WM_MOUSELEAVE,
             HiDpi::GetDpiForWindow,
-            Input::KeyboardAndMouse::{
-                ReleaseCapture, SendInput, SetFocus, INPUT, INPUT_0, INPUT_MOUSE, MOUSEINPUT,
-            },
+            Input::KeyboardAndMouse::{ReleaseCapture, SetFocus},
             WindowsAndMessaging::*,
         },
     },
@@ -315,29 +313,6 @@ pub(super) fn foreground() -> HWND {
     // SAFETY: a query. The window may belong to any program and is only compared or
     // brought to the front again.
     unsafe { GetForegroundWindow() }
-}
-
-pub(super) fn bring_to_front(hwnd: HWND) -> bool {
-    // SAFETY: a window that is gone makes the call fail and nothing else.
-    let _ = unsafe { SetForegroundWindow(hwnd) };
-    is_foreground(hwnd)
-}
-
-/// Windows only lets the program that got the last input come to the front. If that was
-/// another one, an input without any movement or button makes it this one.
-pub(super) fn take_front(hwnd: HWND) {
-    if bring_to_front(hwnd) {
-        return;
-    }
-    let nothing = INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT::default(),
-        },
-    };
-    // SAFETY: the one input is read before the call returns.
-    unsafe { SendInput(&[nothing], size_of::<INPUT>() as i32) };
-    bring_to_front(hwnd);
 }
 
 /// The program that opens a result may come to the front, although this one is there.

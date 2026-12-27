@@ -299,6 +299,33 @@ pub(crate) fn drag_threshold(dpi: u32) -> (i32, i32) {
     };
     (cx.max(1), cy.max(1))
 }
+
+pub(super) fn try_front(hwnd: HWND) -> bool {
+    // SAFETY: a window that is gone makes the call fail and nothing else.
+    unsafe {
+        let _ = SetForegroundWindow(hwnd);
+        GetForegroundWindow() == hwnd
+    }
+}
+
+/// Windows may deny foreground activation when another program got the last
+/// input. An input without movement or buttons lets us try again. Only use
+/// this for explicit activation, never for an Explorer takeover.
+pub(super) fn take_front(hwnd: HWND) {
+    if try_front(hwnd) {
+        return;
+    }
+    let nothing = INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT::default(),
+        },
+    };
+    // SAFETY: the one input is read before the call returns.
+    unsafe { SendInput(&[nothing], size_of::<INPUT>() as i32) };
+    try_front(hwnd);
+}
+
 /// Neither mouse button is down (a drag that ended over a refused target was released,
 /// not cancelled / left). Reads the button state only.
 pub(crate) fn buttons_released() -> bool {

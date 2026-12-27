@@ -45,10 +45,10 @@ pub(super) fn drain_forwarded(hwnd: HWND) {
         } = delivery;
         match forward {
             hub::Forward::Activate | hub::Forward::ActivateAllIfHidden => {
-                if !matches!(forward, hub::Forward::ActivateAllIfHidden)
-                    || !hub::show_if_all_hidden()
-                {
+                if matches!(forward, hub::Forward::Activate) {
                     bring_to_front(hwnd);
+                } else if !hub::show_if_all_hidden() {
+                    show_main(hwnd, true);
                 }
                 with_app(|a| record(&a.diag, "forward_activated", &[]));
             }
@@ -353,10 +353,20 @@ fn position_main(hwnd: HWND, after: HWND, flags: SET_WINDOW_POS_FLAGS) -> bool {
 }
 
 pub(super) fn bring_to_front(hwnd: HWND) {
-    show_window(hwnd, true);
+    if show_window(hwnd, true) {
+        platform::try_front(hwnd);
+    }
 }
 
-pub(super) fn show_window(hwnd: HWND, foreground: bool) {
+/// Explicit activation (including Win+E) may arrive via WM_TRAY_SHOW.
+/// Wait until the window is restored: releasing Win can change the last input.
+pub(super) fn show_main(hwnd: HWND, foreground: bool) {
+    if show_window(hwnd, foreground) && foreground {
+        platform::take_front(hwnd);
+    }
+}
+
+fn show_window(hwnd: HWND, foreground: bool) -> bool {
     let number = if settings_window::THREAD.get() {
         settings_window::with(|s| s.number())
     } else {
@@ -366,7 +376,7 @@ pub(super) fn show_window(hwnd: HWND, foreground: bool) {
         })
     };
     let Some(no) = number else {
-        return;
+        return false;
     };
     // SAFETY: own window; no APP borrow is held across these re-entrant calls.
     unsafe {
@@ -377,17 +387,16 @@ pub(super) fn show_window(hwnd: HWND, foreground: bool) {
         } else if !IsWindowVisible(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_SHOWNA);
         }
-        if IsWindowVisible(hwnd).as_bool() {
-            with_app(|a| {
-                a.tray_placement = None;
-                a.shelf_tray(false);
-            });
-            hub::set_hidden(no, false);
-        }
-        if foreground {
-            let _ = SetForegroundWindow(hwnd);
+        if !IsWindowVisible(hwnd).as_bool() {
+            return false;
         }
     }
+    with_app(|a| {
+        a.tray_placement = None;
+        a.shelf_tray(false);
+    });
+    hub::set_hidden(no, false);
+    true
 }
 
 pub(super) fn reveal_tab(
