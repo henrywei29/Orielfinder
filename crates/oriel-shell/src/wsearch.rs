@@ -272,8 +272,24 @@ fn fallback_allowed(path: &Path, attributes: u32, hidden: bool) -> bool {
         && oriel_core::cloud::local_path(attributes, || crate::fileops::wide_path(path).ok())
 }
 
-fn catalog_allowed(attributes: u32, hidden: bool) -> bool {
-    attributes & 0x400 == 0 && (hidden || attributes & 2 == 0)
+// Catalog hits need only metadata. Unlike the fallback, they can include offline files.
+fn catalog_allowed(attributes: u32, hidden: bool, tag: Option<u32>) -> bool {
+    (hidden || attributes & 2 == 0)
+        && (attributes & 0x400 == 0 || tag.is_some_and(oriel_core::cloud::is_cloud_tag))
+}
+
+fn catalog_path_allowed(path: &Path, hidden: bool) -> bool {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    let attributes = metadata.file_attributes();
+    if attributes & 0x400 == 0 {
+        return catalog_allowed(attributes, hidden, None);
+    }
+    crate::fileops::wide_path(path)
+        .ok()
+        .and_then(|wide| oriel_core::cloud::reparse_data(&wide))
+        .is_some_and(|(attributes, tag)| catalog_allowed(attributes, hidden, Some(tag)))
 }
 fn hit(path: PathBuf, m: &fs::Metadata) -> ContentHit {
     ContentHit {
@@ -373,10 +389,11 @@ fn provider(q: &Request) -> ProviderResult {
                 continue;
             };
             let p = q.root.join(relative);
-            if !p.ancestors().take_while(|a| *a != q.root).all(|a| {
-                fs::symlink_metadata(a)
-                    .is_ok_and(|m| catalog_allowed(m.file_attributes(), q.hidden))
-            }) {
+            if !p
+                .ancestors()
+                .take_while(|a| *a != q.root)
+                .all(|a| catalog_path_allowed(a, q.hidden))
+            {
                 continue;
             }
             if let Ok(m) = fs::symlink_metadata(&p) {
@@ -520,6 +537,22 @@ fn contains(p: &Path, needle: &str, cancel: &dyn Fn() -> bool) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn catalog_accepts_cloud_ancestors_and_offline_hits_without_allowing_links() {
+        for tag in [0x9000_301a, 0x9000_701a] {
+            assert!(catalog_allowed(0x431, false, Some(tag)));
+            assert!(catalog_allowed(0x1431, false, Some(tag)));
+            assert!(catalog_allowed(0x0040_0420, false, Some(tag)));
+            assert!(!catalog_allowed(0x433, false, Some(tag)));
+            assert!(catalog_allowed(0x433, true, Some(tag)));
+        }
+        for tag in [None, Some(0xa000_0003), Some(0xa000_000c), Some(0x1234)] {
+            assert!(!catalog_allowed(0x410, true, tag));
+        }
+        assert!(catalog_allowed(0x1020, false, None));
+        assert!(!catalog_allowed(0x22, false, None));
+    }
+
+    #[test]
     fn fallback_skips_recall_even_without_a_reparse_point() {
         let path = Path::new("unused");
         for recall in [0x1000, 0x40000, 0x400000] {
@@ -547,6 +580,7 @@ mod tests {
             // SAFETY: only the two local fixtures are marked, no cloud provider is involved.
             unsafe { SetFileAttributesW(&HSTRING::from(path.as_os_str()), FILE_ATTRIBUTE_OFFLINE) }
                 .unwrap();
+            assert!(catalog_path_allowed(path, false));
         }
         let hits = fallback(root, "needle", true, 10, &|| false);
         assert_eq!(hits.len(), 1);

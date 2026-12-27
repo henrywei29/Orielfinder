@@ -32,16 +32,21 @@ pub fn local_path(attributes: u32, wide_path: impl FnOnce() -> Option<Vec<u16>>)
     if attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
         return true;
     }
-    let Some(path) = wide_path().filter(|p| p.last() == Some(&0)) else {
-        return false;
-    };
+    wide_path()
+        .and_then(|path| reparse_data(&path))
+        .is_some_and(|(attributes, tag)| local_entry(attributes, tag))
+}
+
+/// Read attributes and the reparse tag together, without opening file contents.
+pub fn reparse_data(path: &[u16]) -> Option<(u32, u32)> {
+    if path.last() != Some(&0) {
+        return None;
+    }
     let mut data = WIN32_FIND_DATAW::default();
     // SAFETY: the terminated buffer and output live through the call. Close each successful find.
     unsafe {
-        let Ok(handle) = FindFirstFileW(PCWSTR(path.as_ptr()), &mut data) else {
-            return false;
-        };
+        let handle = FindFirstFileW(PCWSTR(path.as_ptr()), &mut data).ok()?;
         let _ = FindClose(handle);
     }
-    local_entry(data.dwFileAttributes, data.dwReserved0)
+    Some((data.dwFileAttributes, data.dwReserved0))
 }
