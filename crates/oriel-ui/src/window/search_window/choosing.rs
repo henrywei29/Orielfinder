@@ -8,7 +8,7 @@ use super::{
     native,
     opening::Closing,
     pending::RowAction,
-    rows::{Row, Target},
+    rows::{Results, Row, Target},
     thread::{rows_in, shown, SearchWindow},
 };
 use crate::{
@@ -178,8 +178,9 @@ impl SearchWindow {
     }
 
     fn learn_from(&self, command: &Cmd, row: &Row) {
-        if let (true, Some(results)) = (is_choice(command, row), &self.results) {
-            self.engine.record_pick(&results.text, &row.address());
+        let query = self.results.as_ref().and_then(Results::query_for_history);
+        if let (true, Some(query)) = (is_choice(command, row), query) {
+            self.engine.record_pick(query, &row.address());
         }
     }
 

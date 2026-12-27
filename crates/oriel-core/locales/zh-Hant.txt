@@ -1082,6 +1082,7 @@ Settings_SearchWindowPickerFailed	無法開啟檔案選擇器。
 Settings_SearchWindowTaken	已被其他程式佔用
 Settings_SearchWindowNeedsModifier	{0} — 請加上 Ctrl 或 Alt，或使用功能鍵
 Settings_WebSearch	網頁搜尋
+Settings_SearchSuggestions	搜尋建議
 Settings_WebSearchExample	例如：g 天氣
 Settings_WebSearchKeyword	關鍵字
 Settings_WebSearchUrl	網址

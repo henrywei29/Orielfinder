@@ -1081,6 +1081,7 @@ Settings_SearchWindowPickerFailed	파일 선택 창을 열 수 없습니다.
 Settings_SearchWindowTaken	다른 앱에서 사용 중
 Settings_SearchWindowNeedsModifier	{0} — Ctrl 또는 Alt를 추가하거나 기능 키를 사용하세요
 Settings_WebSearch	웹 검색
+Settings_SearchSuggestions	검색 제안
 Settings_WebSearchExample	예: g 날씨
 Settings_WebSearchKeyword	키워드
 Settings_WebSearchUrl	URL

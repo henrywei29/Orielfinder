@@ -3,6 +3,7 @@
 use super::{
     commands::ProgramFiles,
     rows::Results,
+    suggestions::{self, Reply, Source},
     system_items::{SystemList, SystemSource},
     worker::Worker,
     INGEST_SLICE, LARGE_CORPUS_IDLE_RELEASE, RETAINED_CORPUS_MAX_BYTES, WM_SEARCH_WINDOW_RESULTS,
@@ -15,8 +16,9 @@ use crate::window::{
 };
 use oriel_core::settings::{RecentItem, RecentItems, SettingsStore};
 use oriel_fs::index::IndexSnapshot;
-use oriel_shell::find_program;
+use oriel_shell::{find_program, suggestions::CancelToken};
 use std::{
+    cell::RefCell,
     collections::VecDeque,
     io,
     path::PathBuf,
@@ -53,6 +55,7 @@ pub(super) struct EngineConfig {
     pub recent_fetcher: Option<RecentFetcher>,
     /// Programs and settings. Without it the search finds only files.
     pub system_source: Option<SystemSource>,
+    pub suggestion_source: Option<Source>,
     pub program_finder: ProgramFinder,
     /// The folder that is open in the main window. `None` if there is no such window, or
     /// if it shows something else.
@@ -72,6 +75,7 @@ impl Default for EngineConfig {
             batch_budget: INGEST_SLICE,
             recent_fetcher: None,
             system_source: None,
+            suggestion_source: None,
             program_finder: Arc::new(|_| None),
             open_folder: Arc::new(|| None),
             notify: Arc::new(|| false),
@@ -88,6 +92,7 @@ impl EngineConfig {
                 raw != 0 && platform::post(HWND(raw as *mut _), WM_SEARCH_WINDOW_RESULTS).is_ok()
             }),
             system_source: Some(SystemSource::of_this_computer()),
+            suggestion_source: Some(Arc::new(suggestions::online)),
             program_finder: Arc::new(find_program),
             open_folder: Arc::new(hub::last_folder),
             ..Self::default()
@@ -104,6 +109,7 @@ pub(super) struct PickRecord {
 
 #[derive(Clone)]
 pub(super) struct QueryRequest {
+    pub suggestions: Option<CancelToken>,
     pub generation: u64,
     pub text: String,
     pub started: Instant,
@@ -138,6 +144,7 @@ pub(super) struct Inbox {
     pub index_changed: bool,
     pub settings_changed: bool,
     pub query: Option<QueryRequest>,
+    pub suggestions: Option<Reply>,
     pub picks: VecDeque<PickRecord>,
     pub merged_recent: Option<(u64, Vec<RecentItem>)>,
     pub loaded_snapshot: Option<LoadedSnapshot>,
@@ -163,6 +170,8 @@ pub(super) struct Engine {
     shared: Arc<Shared>,
     wake: Option<mpsc::SyncSender<()>>,
     next_generation: AtomicU64,
+    // Invalidate a request at the edit, even while the worker is searching a large index.
+    suggestions: RefCell<Option<CancelToken>>,
 }
 
 impl Engine {
@@ -178,6 +187,7 @@ impl Engine {
             shared: Arc::default(),
             wake: None,
             next_generation: AtomicU64::new(0),
+            suggestions: RefCell::default(),
         }
     }
 
@@ -204,6 +214,7 @@ impl Engine {
             wanted,
         });
         inbox.query = Some(QueryRequest {
+            suggestions: None,
             generation,
             text: String::new(),
             started,
@@ -215,6 +226,7 @@ impl Engine {
 
     /// The window is hidden: a large catalog is released after `LARGE_CORPUS_IDLE_RELEASE`.
     pub fn closed(&self) {
+        self.cancel_suggestions();
         if self.wake.is_none() {
             return;
         }
@@ -225,11 +237,32 @@ impl Engine {
         self.wake();
     }
 
-    /// Returns the generation the matching `Results` will carry.
+    pub fn edit(&self, text: &str, started: Instant, composing: bool) -> u64 {
+        if composing {
+            self.search_locally(text, started)
+        } else {
+            self.search(text, started)
+        }
+    }
+
     pub fn search(&self, text: &str, started: Instant) -> u64 {
+        let eligible =
+            self.config.suggestion_source.is_some() && text.contains(char::is_whitespace);
+        self.submit(text, started, eligible.then(CancelToken::new))
+    }
+
+    /// Refreshing after an action must not submit the same words to the site again.
+    pub fn search_locally(&self, text: &str, started: Instant) -> u64 {
+        self.submit(text, started, None)
+    }
+
+    fn submit(&self, text: &str, started: Instant, suggestions: Option<CancelToken>) -> u64 {
+        self.cancel_suggestions();
+        self.suggestions.replace(suggestions.clone());
         let generation = self.allocate_generation();
         let mut inbox = self.shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
         inbox.query = Some(QueryRequest {
+            suggestions,
             generation,
             text: text.to_owned(),
             started,
@@ -237,6 +270,12 @@ impl Engine {
         drop(inbox);
         self.wake();
         generation
+    }
+
+    fn cancel_suggestions(&self) {
+        if let Some(cancel) = self.suggestions.take() {
+            cancel.cancel();
+        }
     }
 
     /// `address` is the one of the row that the user chose.
@@ -261,6 +300,10 @@ impl Engine {
     }
 
     pub fn settings_changed(&self) {
+        let settings = self.store.snapshot();
+        if !settings.search_window_suggestions_enabled() || !settings.search_window_web_enabled() {
+            self.cancel_suggestions();
+        }
         let mut inbox = self.shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
         inbox.settings_changed = true;
         drop(inbox);
@@ -281,7 +324,16 @@ impl Engine {
     pub fn take(&self) -> Option<Results> {
         let mut outbox = self.shared.outbox.lock().unwrap_or_else(|e| e.into_inner());
         self.shared.posted.store(false, Ordering::Release);
-        outbox.take()
+        let mut results = outbox.take()?;
+        drop(outbox);
+        // A reply can already be published when an edit or a settings change
+        // cancels it. It must not reappear while the next local search runs.
+        if results.generation != self.next_generation.load(Ordering::Relaxed)
+            || self.suggestions.borrow().is_none()
+        {
+            results.remove_suggestions();
+        }
+        Some(results)
     }
 
     fn allocate_generation(&self) -> u64 {
@@ -297,6 +349,7 @@ impl Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
+        self.cancel_suggestions();
         // `Worker` keeps its own sender for async callbacks, so set `quit` and wake it once.
         self.shared.quit.store(true, Ordering::Release);
         self.wake();
@@ -326,6 +379,7 @@ impl Engine {
             shared,
             wake: Some(tx),
             next_generation: AtomicU64::new(0),
+            suggestions: RefCell::default(),
         };
         (engine, worker, rx)
     }

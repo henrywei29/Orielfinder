@@ -7,6 +7,7 @@ use crate::views::scroll::{self, Axis};
 pub(super) struct List {
     pub selected: usize,
     count: usize,
+    suggestions: usize,
     /// The address of the selected result, once the user has moved to it. It stays selected when
     /// more results for the same text arrive.
     chosen: Option<String>,
@@ -29,6 +30,7 @@ impl List {
     /// Other text: the next results start at the first row again.
     pub fn text_changed(&mut self) {
         self.chosen = None;
+        self.suggestions = 0;
     }
 
     pub fn show(&mut self, rows: &[Row], layout: &Layout) {
@@ -41,6 +43,15 @@ impl List {
             self.chosen = None;
         }
         self.selected = kept.unwrap_or(0);
+        let count = super::rows::suggestion_count(rows);
+        let previous = std::mem::replace(&mut self.suggestions, count);
+        if (count > 0 || previous > 0) && self.scroll() >= layout.sizes.row {
+            // The insertion is above the viewport. Keep the same file under the
+            // pointer, including during a wheel animation away from the selection.
+            let shift = (count as f32 - previous as f32) * layout.sizes.row;
+            self.axis.shift(shift, self.farthest(layout));
+            return;
+        }
         self.show_selected(layout);
     }
 
@@ -219,6 +230,23 @@ mod tests {
         list.text_changed();
         list.show(&first, &layout());
         assert_eq!(list.selected, 0);
+    }
+
+    #[test]
+    fn late_suggestions_keep_the_chosen_file_at_the_same_height_after_scrolling() {
+        let mut files = rows(0..30);
+        files.insert(0, Row::website("search".into(), "site".into()));
+        let mut list = list_of(&files);
+        list.select(14, &files, &layout());
+        list.wheel(120, 3, &layout(), 0.0, false);
+        let before = list.scroll();
+        files.insert(1, Row::website("one".into(), "first".into()));
+        files.insert(2, Row::website("two".into(), "second".into()));
+        list.show(&files, &layout());
+        assert_eq!(list.selected, 16);
+        assert_eq!(list.scroll(), before + 2.0 * layout().sizes.row);
+        list.show(&files, &layout());
+        assert_eq!(list.scroll(), before + 2.0 * layout().sizes.row);
     }
 
     #[test]

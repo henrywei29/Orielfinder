@@ -1002,6 +1002,7 @@ Settings_SearchWindowPickerFailed	The file picker could not be opened.
 Settings_SearchWindowTaken	In use by another app
 Settings_SearchWindowNeedsModifier	{0} — Add Ctrl or Alt, or use a function key
 Settings_WebSearch	Web search
+Settings_SearchSuggestions	Search suggestions
 Settings_WebSearchExample	For example: g weather
 Settings_WebSearchKeyword	Keyword
 Settings_WebSearchUrl	URL

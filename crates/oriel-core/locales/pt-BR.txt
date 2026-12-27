@@ -1109,6 +1109,7 @@ Settings_SearchWindowPickerFailed	Não foi possível abrir o seletor de arquivos
 Settings_SearchWindowTaken	Em uso por outro aplicativo
 Settings_SearchWindowNeedsModifier	{0} — Adicione Ctrl ou Alt, ou use uma tecla de função
 Settings_WebSearch	Pesquisa na web
+Settings_SearchSuggestions	Sugestões de pesquisa
 Settings_WebSearchExample	Por exemplo: g clima
 Settings_WebSearchKeyword	Palavra-chave
 Settings_WebSearchUrl	URL

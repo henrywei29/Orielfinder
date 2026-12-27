@@ -11,6 +11,7 @@ use super::{
     found::{merged, settle_first_row, Found},
     recent::{is_blank_query, local_recent_rows, rows_from_recent_items},
     rows::{FileTarget, IndexStatus, Results, Row},
+    suggestions::Suggestions,
     system_items::{LoadList, SystemItems, SystemList},
     website::Websites,
     PUBLISH_INTERVAL,
@@ -63,6 +64,7 @@ pub(super) struct Worker {
     pinned_first: Option<Found>,
     system: SystemItems,
     websites: Option<Websites>,
+    suggestions: Suggestions,
     commands: Commands,
     filters: SavedFilters,
     is_finding_programs: bool,
@@ -104,6 +106,7 @@ impl Worker {
             pinned_query: String::new(),
             pinned_first: None,
             websites: None,
+            suggestions: Suggestions::default(),
             commands: Commands::default(),
             filters: SavedFilters::default(),
             is_finding_programs: false,
@@ -157,7 +160,7 @@ impl Worker {
         }
 
         if inbox.settings_changed && self.is_open {
-            self.reload_filters();
+            self.reload_settings();
         }
 
         if let Some((generation, items)) = inbox.merged_recent {
@@ -167,6 +170,13 @@ impl Worker {
         if let Some(request) = inbox.query {
             self.accept_query(request);
         }
+        if let Some(reply) = inbox.suggestions {
+            if self.suggestions.accept(reply, (self.config.clock)()) {
+                self.reanswer_text_query();
+            }
+        }
+        self.suggestions
+            .advance(&self.config, &self.shared, &self.wake_tx);
     }
 
     pub(super) fn advance_one_step(&mut self) {
@@ -205,11 +215,16 @@ impl Worker {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        let deadlines = [self.release_deadline(), self.system.waits_until()];
+        let deadlines = [
+            self.release_deadline(),
+            self.system.waits_until(),
+            self.suggestions.deadline(),
+        ];
         deadlines.into_iter().flatten().min()
     }
 
     fn shutdown(&mut self) {
+        self.suggestions.close();
         self.active_catalog = None;
         self.replacement_catalog = None;
         if let Some(home) = self.home_service.take() {
@@ -278,7 +293,7 @@ impl Worker {
         self.filters = saved_filters(&settings);
         if wanted == Wanted::Everything {
             self.load_system_lists();
-            self.websites = Websites::from_settings(&settings, strings);
+            self.websites = Some(Websites::from_settings(&settings, strings));
             self.commands.reload(&settings);
         }
         self.find_programs(&settings.custom_actions());
@@ -296,8 +311,17 @@ impl Worker {
         }
     }
 
-    fn reload_filters(&mut self) {
-        let filters = saved_filters(&self.store.snapshot());
+    fn reload_settings(&mut self) {
+        let settings = self.store.snapshot();
+        if self
+            .websites
+            .as_mut()
+            .is_some_and(|sites| sites.refresh(&settings))
+        {
+            self.suggestions.clear();
+            self.reanswer_text_query();
+        }
+        let filters = saved_filters(&settings);
         if filters != self.filters {
             self.filters = filters;
             // The old first row may no longer match, even while the text stays the same.
@@ -315,6 +339,7 @@ impl Worker {
     }
 
     fn forget_query(&mut self) {
+        self.suggestions.close();
         self.current_query = None;
         self.pinned_query.clear();
         self.pinned_first = None;
@@ -576,7 +601,24 @@ impl Worker {
         self.reanswer_text_query();
     }
 
-    fn accept_query(&mut self, request: QueryRequest) {
+    fn prepare_suggestions(&mut self, request: &mut QueryRequest) {
+        self.suggestions.clear();
+        let (Some(cancel), Some(sites)) = (request.suggestions.take(), &self.websites) else {
+            return;
+        };
+        // Commands take precedence over a website with the same keyword. Their
+        // arguments must stay local even if the command cannot be started.
+        if !self.is_open || self.commands.matching(&request.text).is_some() {
+            return;
+        }
+        if let Some(query) = sites.suggestions_for(&request.text) {
+            self.suggestions
+                .schedule(query, request.generation, cancel, request.started);
+        }
+    }
+
+    fn accept_query(&mut self, mut request: QueryRequest) {
+        self.prepare_suggestions(&mut request);
         if !self.picks_loaded {
             self.reload_picks_from_store();
         }
@@ -725,7 +767,11 @@ impl Worker {
             .row_for(text, || open_folder().unwrap_or_default());
         let websites = self.websites.as_ref();
         let website = websites.and_then(|websites| websites.row_for(text));
-        command.into_iter().chain(website).collect()
+        command
+            .into_iter()
+            .chain(website)
+            .chain(self.suggestions.rows.iter().cloned())
+            .collect()
     }
 
     fn find_files(&mut self, text: &str, now: LocalDateTime) -> Option<FoundFiles> {

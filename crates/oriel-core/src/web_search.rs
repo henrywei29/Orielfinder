@@ -1,6 +1,7 @@
 //! Searches on the web with a keyword: "g weather" is a search for "weather" with Google.
 //!
-//! Nothing here connects to the network. The result is an address for the browser.
+//! Nothing here connects to the network. Only ordinary searches on known sites can
+//! produce a request for suggestions.
 
 use crate::language::Lang;
 
@@ -154,14 +155,96 @@ pub fn web_target(text: &str, searches: &[WebSearch], language: Lang) -> Option<
     if let Some(address) = typed_address(text) {
         return Some(WebTarget::Address(address));
     }
-    let (keyword, words) = text.split_once(char::is_whitespace)?;
-    let search = searches.iter().find(|s| s.has_keyword(keyword))?;
-    let words = words.trim_start();
+    let (search, words) = keyword_search(text, searches)?;
     Some(WebTarget::Search {
         site: search.site(language).to_owned(),
         words: words.to_owned(),
         address: search.address_for(words),
     })
+}
+
+fn keyword_search<'a, 'b>(
+    text: &'a str,
+    searches: &'b [WebSearch],
+) -> Option<(&'b WebSearch, &'a str)> {
+    let (keyword, words) = text.trim().split_once(char::is_whitespace)?;
+    let search = searches.iter().find(|s| s.has_keyword(keyword))?;
+    Some((search, words.trim_start()))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SuggestionSite {
+    Google,
+    Bing,
+    Baidu,
+    Wikipedia(String),
+}
+
+/// Keep construction private. Only the validated language label may become part of
+/// a suggestion host. The user's template is for opening a result in the browser.
+pub struct SuggestionQuery {
+    site: SuggestionSite,
+    words: String,
+    search: WebSearch,
+}
+
+impl SuggestionQuery {
+    pub fn site(&self) -> &SuggestionSite {
+        &self.site
+    }
+
+    pub fn words(&self) -> &str {
+        &self.words
+    }
+
+    pub fn encoded_words(&self) -> String {
+        percent_encoded(&self.words)
+    }
+
+    pub fn address_for(&self, suggestion: &str) -> String {
+        self.search.address_for(suggestion)
+    }
+}
+
+pub fn suggestion_query(text: &str, searches: &[WebSearch]) -> Option<SuggestionQuery> {
+    let (search, words) = keyword_search(text, searches)?;
+    Some(SuggestionQuery {
+        site: ordinary_search_site(&search.address)?,
+        words: words.to_owned(),
+        search: search.clone(),
+    })
+}
+
+fn ordinary_search_site(address: &str) -> Option<SuggestionSite> {
+    let host = host_of(address)?;
+    let (_, rest) = address.split_once("://")?;
+    let (path, _) = rest.strip_prefix(host)?.split_once('?')?;
+    match (host.to_ascii_lowercase().as_str(), path) {
+        (name, "/search") if google_host(name) => Some(SuggestionSite::Google),
+        ("bing.com" | "www.bing.com" | "cn.bing.com", "/search") => Some(SuggestionSite::Bing),
+        ("baidu.com" | "www.baidu.com", "/s") => Some(SuggestionSite::Baidu),
+        (_, "/w/index.php") => {
+            let language = host.strip_suffix(".wikipedia.org")?;
+            let valid = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+            if language.is_empty() || !language.bytes().all(valid) {
+                return None;
+            }
+            Some(SuggestionSite::Wikipedia(language.to_owned()))
+        }
+        _ => None,
+    }
+}
+
+fn google_host(host: &str) -> bool {
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    let Some(suffix) = host.strip_prefix("google.") else {
+        return false;
+    };
+    let country = suffix
+        .strip_prefix("co.")
+        .or_else(|| suffix.strip_prefix("com."))
+        .unwrap_or(suffix);
+    suffix == "com" || (country.len() == 2 && country.bytes().all(|b| b.is_ascii_lowercase()))
 }
 
 /// Only what can be nothing else: "readme.md" also looks like the name of a website.
@@ -224,6 +307,111 @@ fn without_dangerous_letters(address: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggestions_need_a_web_keyword_and_nonblank_words() {
+        let searches = usual_searches(Lang::ZhHans);
+        for text in [
+            "",
+            "readme",
+            "g",
+            "g   ",
+            "g天",
+            "unknown x",
+            "maps x",
+            "gmail x",
+            "so x",
+            "https://google.com/search?q=x",
+        ] {
+            assert!(suggestion_query(text, &searches).is_none());
+        }
+        for (text, site) in [
+            (" G   天 气 ", SuggestionSite::Google),
+            ("b 天 气", SuggestionSite::Baidu),
+            ("bing 天 气", SuggestionSite::Bing),
+            ("wiki 天 气", SuggestionSite::Wikipedia("zh".into())),
+        ] {
+            let query = suggestion_query(text, &searches).unwrap();
+            assert_eq!(query.site(), &site);
+            assert_eq!(query.words(), "天 气");
+        }
+    }
+
+    fn custom_query(host: &str, path: &str) -> Option<SuggestionQuery> {
+        let line = format!("k https://{host}{path}?q={{query}}&hl=en");
+        suggestion_query("k a&b", &[WebSearch::from_line(&line).unwrap()])
+    }
+
+    #[test]
+    fn suggestions_match_the_whole_host_and_ordinary_search_path() {
+        for host in [
+            "google.com",
+            "www.google.DE",
+            "google.co.uk",
+            "google.com.au",
+            "www.google.com.hk",
+            "www.google.co.jp",
+        ] {
+            let query = custom_query(host, "/search").unwrap();
+            assert_eq!(query.site(), &SuggestionSite::Google);
+            assert_eq!(query.encoded_words(), "a%26b");
+            assert_eq!(
+                query.address_for("?#\""),
+                format!("https://{host}/search?q=%3F%23%22&hl=en")
+            );
+        }
+        for host in ["bing.com", "www.bing.com", "cn.bing.com"] {
+            assert_eq!(
+                custom_query(host, "/search").unwrap().site(),
+                &SuggestionSite::Bing
+            );
+        }
+        for host in ["baidu.com", "www.baidu.com"] {
+            assert_eq!(
+                custom_query(host, "/s").unwrap().site(),
+                &SuggestionSite::Baidu
+            );
+        }
+        for host in [
+            "google.com.evil.example",
+            "notgoogle.com",
+            "www.google.com.hk.example",
+            "google.com@evil.example",
+            "google.c1",
+            "google.co.uk:443",
+            "mail.google.com",
+            "maps.google.com",
+            "evil.bing.com",
+            "example.org",
+            "google.xyz",
+        ] {
+            assert!(custom_query(host, "/search").is_none());
+        }
+        for path in ["/maps", "/maps/search", "/search/else", "/Search"] {
+            assert!(custom_query("google.com", path).is_none());
+        }
+        assert!(custom_query("baidu.com", "/search").is_none());
+        assert!(custom_query("en.wikipedia.org", "/wiki").is_none());
+    }
+
+    #[test]
+    fn wikipedia_only_accepts_one_lowercase_language_label() {
+        let query = |host| custom_query(host, "/w/index.php");
+        assert_eq!(
+            query("zh-min-1.wikipedia.org").unwrap().site(),
+            &SuggestionSite::Wikipedia("zh-min-1".into())
+        );
+        for host in [
+            ".wikipedia.org",
+            "en.m.wikipedia.org",
+            "EN.wikipedia.org",
+            "a_b.wikipedia.org",
+            "en.wikipedia.org.example",
+            "a@en.wikipedia.org",
+        ] {
+            assert!(query(host).is_none());
+        }
+    }
 
     fn target(text: &str) -> Option<WebTarget> {
         web_target(text, &usual_searches(Lang::En), Lang::En)

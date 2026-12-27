@@ -50,6 +50,7 @@ impl SearchWindow {
         self.forget_results();
         self.failure = None;
         self.query.text.clear();
+        self.query.composing = false;
         self.start_searching(asked_at)?;
         self.show(asked_at)
     }
@@ -64,7 +65,7 @@ impl SearchWindow {
         }
         let now = Instant::now();
         let shown = self.start_searching(now).and_then(|()| {
-            self.query.generation = self.engine.search(&self.query.text, now);
+            self.query.generation = self.engine.search_locally(&self.query.text, now);
             self.show(now)
         });
         if let Err(error) = shown {

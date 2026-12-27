@@ -17,6 +17,7 @@ pub mod fileops;
 mod find_program;
 pub mod folder_window;
 pub mod home;
+mod http;
 pub mod icon_files;
 mod logic;
 pub mod marked;
@@ -35,6 +36,7 @@ pub mod recycle;
 mod registry;
 pub mod rotate;
 pub mod shellnew;
+pub mod suggestions;
 pub mod system_items;
 pub use find_program::find_program;
 pub use home::{

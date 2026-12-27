@@ -47,6 +47,7 @@ pub const KEY_SEARCH_WINDOW_IGNORE_FULLSCREEN: &str = "SearchWindowIgnoreFullscr
 pub const KEY_SEARCH_WINDOW_POSITION: &str = "SearchWindowPosition";
 pub const KEY_SEARCH_WINDOW_IGNORED_PROGRAMS_JSON: &str = "SearchWindowIgnoredProgramsJson";
 pub const KEY_SEARCH_WINDOW_WEB_ENABLED: &str = "SearchWindowWebEnabled";
+pub const KEY_SEARCH_WINDOW_SUGGESTIONS: &str = "SearchWindowSuggestions";
 pub const KEY_SEARCH_WINDOW_WEB_JSON: &str = "SearchWindowWebJson";
 pub const KEY_SEARCH_WINDOW_COMMANDS_JSON: &str = "SearchWindowCommandsJson";
 pub const KEY_SEARCH_WINDOW_ACTIONS_JSON: &str = "SearchWindowActionsJson";
@@ -109,6 +110,10 @@ impl Settings {
     }
     pub fn search_window_web_enabled(&self) -> bool {
         self.bool_value(KEY_SEARCH_WINDOW_WEB_ENABLED)
+            .unwrap_or(true)
+    }
+    pub fn search_window_suggestions_enabled(&self) -> bool {
+        self.bool_value(KEY_SEARCH_WINDOW_SUGGESTIONS)
             .unwrap_or(true)
     }
     /// All of them, no matter whether they are switched on.
@@ -1877,6 +1882,9 @@ mod search_window_settings_tests {
     fn web_searches_are_on_and_the_usual_ones_until_the_user_changes_them() {
         let mut settings = Settings::default();
         assert!(settings.search_window_web_enabled());
+        assert!(settings.search_window_suggestions_enabled());
+        settings.set_bool(KEY_SEARCH_WINDOW_SUGGESTIONS, false);
+        assert!(!settings.search_window_suggestions_enabled());
         assert_eq!(settings.web_searches(Lang::En), usual_searches(Lang::En));
 
         let usual = usual_searches(Lang::En).len();

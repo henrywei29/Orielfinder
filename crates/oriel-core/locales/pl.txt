@@ -1109,6 +1109,7 @@ Settings_SearchWindowPickerFailed	Nie można otworzyć okna wyboru pliku.
 Settings_SearchWindowTaken	Używany przez inną aplikację
 Settings_SearchWindowNeedsModifier	{0} — Dodaj Ctrl lub Alt albo użyj klawisza funkcyjnego
 Settings_WebSearch	Wyszukiwanie w sieci
+Settings_SearchSuggestions	Podpowiedzi wyszukiwania
 Settings_WebSearchExample	Na przykład: g pogoda
 Settings_WebSearchKeyword	Słowo kluczowe
 Settings_WebSearchUrl	Adres URL

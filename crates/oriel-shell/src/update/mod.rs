@@ -1,6 +1,6 @@
 //! In-app update check, download, verification, and installer handoff.
 //!
-//! All WinHTTP and WinTrust calls live here behind `/DELAYLOAD` and are never
+//! WinHTTP and WinTrust calls stay behind `/DELAYLOAD` and are never
 //! invoked during application startup before the first frame.
 
 pub mod install;

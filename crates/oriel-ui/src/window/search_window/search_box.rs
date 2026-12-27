@@ -9,6 +9,7 @@ use crate::{
     },
 };
 use oriel_core::{catalogue::Key, settings::Settings};
+use std::cell::Cell;
 use windows::{
     core::{w, Result},
     Win32::{
@@ -17,13 +18,19 @@ use windows::{
             Controls::EM_GETSEL,
             Shell::{DefSubclassProc, RemoveWindowSubclass},
             WindowsAndMessaging::{
-                SendMessageW, SetWindowTextW, ShowWindow, SW_SHOWNA, WM_DESTROY, WM_NCDESTROY,
+                SendMessageW, SetWindowTextW, ShowWindow, SW_SHOWNA, WM_DESTROY,
+                WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_NCDESTROY,
             },
         },
     },
 };
 
 pub(super) const FONT_SIZE: f32 = 20.0;
+
+thread_local! {
+    // The first composition message can precede the first nonempty IME string.
+    static COMPOSING: Cell<bool> = const { Cell::new(false) };
+}
 
 pub(super) struct SearchBox {
     host: edit::EditHost,
@@ -80,8 +87,13 @@ impl SearchBox {
 
     pub fn clear(&self) {
         edit::cancel_composition(self.hwnd());
+        COMPOSING.set(false);
         // SAFETY: this thread's own child. The empty text lives as long as the program.
         let _ = unsafe { SetWindowTextW(self.hwnd(), w!("")) };
+    }
+
+    pub fn composing(&self) -> bool {
+        COMPOSING.get() || edit::composing(self.hwnd())
     }
 
     pub fn state(&self) -> TextBox {
@@ -96,7 +108,7 @@ impl SearchBox {
             );
         }
         TextBox {
-            composing: edit::composing(self.hwnd()),
+            composing: self.composing(),
             caret_at_end: start == end && end as usize == self.text().encode_utf16().count(),
             has_selection: start != end,
         }
@@ -113,6 +125,12 @@ unsafe extern "system" fn text_box_procedure(
     _: usize,
 ) -> LRESULT {
     match message {
+        WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION => {
+            // EN_CHANGE alone misses both a pause before typing and a commit of
+            // the same characters that were already visible during composition.
+            COMPOSING.set(message == WM_IME_STARTCOMPOSITION);
+            super::native::text_changed(hwnd);
+        }
         WM_DESTROY => uia::annotation::clear(hwnd),
         WM_NCDESTROY => {
             // SAFETY: removes this very procedure while the text box is being destroyed.

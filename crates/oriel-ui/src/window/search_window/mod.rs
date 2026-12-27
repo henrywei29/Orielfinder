@@ -38,6 +38,7 @@ mod rows;
 mod search_box;
 mod shell_menu;
 pub(super) mod shortcut;
+mod suggestions;
 mod surface;
 mod system_items;
 mod thread;

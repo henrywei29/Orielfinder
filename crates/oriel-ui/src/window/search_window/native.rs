@@ -99,6 +99,10 @@ pub(super) fn take_events() -> Option<Events> {
     (events != NOTHING).then_some(events)
 }
 
+pub(super) fn text_changed(hwnd: HWND) {
+    note(hwnd, |events| events.text = true);
+}
+
 fn note(hwnd: HWND, event: impl FnOnce(&mut Events)) {
     let mut events = EVENTS.get();
     if events == NOTHING {
@@ -396,7 +400,7 @@ unsafe extern "system" fn window_procedure(
         // The drop already sizes both windows for the new monitor.
         WM_DPICHANGED if MOVING.get() => {}
         WM_DPICHANGED | WM_DISPLAYCHANGE => note(hwnd, |events| events.screen = true),
-        WM_COMMAND if is_text_change(wparam) => note(hwnd, |events| events.text = true),
+        WM_COMMAND if is_text_change(wparam) => text_changed(hwnd),
         WM_MOUSELEAVE => note(hwnd, |events| events.pointer_left = true),
         WM_CLOSE => note(hwnd, |events| events.close = true),
         // Alt alone or Alt with a letter would look for a menu bar and beep.

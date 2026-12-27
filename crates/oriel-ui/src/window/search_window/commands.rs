@@ -58,12 +58,17 @@ impl Commands {
         self.files = files;
     }
 
+    pub fn matching<'a>(&self, text: &'a str) -> Option<(&CustomCommand, &'a str)> {
+        self.commands
+            .iter()
+            .find_map(|command| Some((command, command.words_in(text)?)))
+    }
+
     /// Not even a command for this text is offered if its program would read the text as
     /// something else.
     pub fn row_for(&self, text: &str, folder: impl FnOnce() -> PathBuf) -> Option<Row> {
-        let find =
-            |command: &CustomCommand| Some((command.line().clone(), command.words_in(text)?));
-        let (line, words) = self.commands.iter().find_map(find)?;
+        let (command, words) = self.matching(text)?;
+        let line = command.line().clone();
         let folder = folder();
         let command = ReadyCommand {
             texts: vec![

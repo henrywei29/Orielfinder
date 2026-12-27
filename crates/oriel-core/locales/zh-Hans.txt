@@ -1002,6 +1002,7 @@ Settings_SearchWindowPickerFailed	无法打开文件选择器。
 Settings_SearchWindowTaken	已被其他程序占用
 Settings_SearchWindowNeedsModifier	{0} — 请加上 Ctrl 或 Alt，或者用功能键
 Settings_WebSearch	网页搜索
+Settings_SearchSuggestions	搜索建议
 Settings_WebSearchExample	例如：g 天气
 Settings_WebSearchKeyword	关键词
 Settings_WebSearchUrl	网址

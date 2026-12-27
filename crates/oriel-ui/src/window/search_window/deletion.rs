@@ -166,7 +166,7 @@ impl SearchWindow {
         if answer == DeleteAnswer::Failed {
             self.show_failure(failure_text(&name));
         }
-        self.query.generation = self.engine.search(&self.query.text, Instant::now());
+        self.query.generation = self.engine.search_locally(&self.query.text, Instant::now());
     }
 }
 

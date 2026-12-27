@@ -1111,6 +1111,7 @@ Settings_SearchWindowPickerFailed	Die Dateiauswahl konnte nicht geöffnet werden
 Settings_SearchWindowTaken	Wird von einer anderen App verwendet
 Settings_SearchWindowNeedsModifier	{0} — Ctrl oder Alt hinzufügen oder eine Funktionstaste verwenden
 Settings_WebSearch	Websuche
+Settings_SearchSuggestions	Suchvorschläge
 Settings_WebSearchExample	Zum Beispiel: g wetter
 Settings_WebSearchKeyword	Stichwort
 Settings_WebSearchUrl	URL

@@ -1083,6 +1083,7 @@ Settings_SearchWindowPickerFailed	ファイル選択ダイアログを開けま�
 Settings_SearchWindowTaken	ほかのアプリで使用中
 Settings_SearchWindowNeedsModifier	{0} — Ctrl か Alt を加えるか、ファンクション キーを使用してください
 Settings_WebSearch	Web 検索
+Settings_SearchSuggestions	検索候補
 Settings_WebSearchExample	例: g 天気
 Settings_WebSearchKeyword	キーワード
 Settings_WebSearchUrl	URL

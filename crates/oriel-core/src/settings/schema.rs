@@ -704,6 +704,7 @@ pub static SETTINGS: &[SettingSpec] = &[
         true
     ),
     b!("SearchWindowWebEnabled", true, NextUse, true),
+    b!("SearchWindowSuggestions", true, Instant, true),
     j!("SearchWindowWebJson", "", usual_or_own, NextUse, true),
     j!("SearchWindowCommandsJson", "", usual_or_own, NextUse, true),
     j!("SearchWindowActionsJson", "", usual_or_own, NextUse, true),

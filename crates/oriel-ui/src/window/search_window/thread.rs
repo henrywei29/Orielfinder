@@ -19,7 +19,7 @@ use super::{
     preview::{Preview, CHANGE_PREVIEW, CHECK_FRONT},
     recent::is_blank_query,
     report_failure,
-    rows::{IndexStatus, Results, Row},
+    rows::{suggestion_count, IndexStatus, Results, Row},
     search_box::SearchBox,
     surface::{Content, Surface},
 };
@@ -129,6 +129,7 @@ pub(super) struct SearchWindow {
 #[derive(Default)]
 pub(super) struct Query {
     pub text: String,
+    pub composing: bool,
     pub generation: u64,
     /// Results from before the window was opened are never shown.
     pub first_generation: u64,
@@ -340,16 +341,30 @@ impl SearchWindow {
     /// Searches again if the text has changed.
     pub fn notice_text(&mut self) {
         let text = self.search_box.text();
-        if text == self.query.text {
+        let composing = self.search_box.composing();
+        if text == self.query.text && composing == self.query.composing {
             return;
         }
         let now = Instant::now();
-        self.query.generation = self.engine.search(&text, now);
+        self.query.generation = self.engine.edit(&text, now, composing);
+        self.query.composing = composing;
         self.query.asked_at = Some(now);
         self.query.text = text;
         self.pending.cancel();
+        self.remove_suggestions();
         self.list.text_changed();
         self.dismiss_failure();
+    }
+
+    fn remove_suggestions(&mut self) {
+        if suggestion_count(self.rows()) == 0 {
+            return;
+        }
+        if let Some(mut results) = self.results.take() {
+            results.remove_suggestions();
+            self.list.show(&results.rows, &self.surface.layout);
+            self.display_results(results);
+        }
     }
 
     fn take_results(&mut self) {
@@ -494,6 +509,11 @@ impl SearchWindow {
             // Opening already asks the worker to read the latest settings.
             if self.phase != Phase::Hidden {
                 self.engine.settings_changed();
+                if !current.search_window_suggestions_enabled()
+                    || !current.search_window_web_enabled()
+                {
+                    self.remove_suggestions();
+                }
             }
             self.surface.follow_settings(&current, system)?;
             self.animate = appearance::animations_enabled(&current);

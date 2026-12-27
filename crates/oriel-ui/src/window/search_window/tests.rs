@@ -36,6 +36,7 @@ use std::{
 
 mod commands;
 mod saved_filters;
+mod suggestions;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 

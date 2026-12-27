@@ -248,6 +248,15 @@ impl Row {
     }
 }
 
+/// A run of website rows starts with the original search. Only the rest came
+/// from the network. A command sharing the keyword never requests suggestions.
+pub(super) fn suggestion_count(rows: &[Row]) -> usize {
+    rows.iter()
+        .take_while(|row| matches!(row.target, Target::Website(_)))
+        .count()
+        .saturating_sub(1)
+}
+
 /// Snapshot published by the background engine for the UI thread to `take()`.
 #[derive(Clone, Debug)]
 pub(super) struct Results {
@@ -262,6 +271,23 @@ pub(super) struct Results {
 }
 
 impl Results {
+    pub fn remove_suggestions(&mut self) {
+        let count = suggestion_count(&self.rows);
+        if count > 0 {
+            self.rows.drain(1..=count);
+        }
+    }
+
+    /// Choosing a file below a website must not put the web query in saved picks.
+    pub fn query_for_history(&self) -> Option<&str> {
+        let web_search = self
+            .rows
+            .iter()
+            .take(2)
+            .any(|row| matches!(row.target, Target::Website(_)));
+        (!web_search).then_some(&self.text)
+    }
+
     pub(super) fn recent(
         generation: u64,
         text: String,

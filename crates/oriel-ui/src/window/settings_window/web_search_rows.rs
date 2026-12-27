@@ -5,11 +5,12 @@ use super::{
 };
 use crate::controls::CardRow;
 use oriel_core::{
-    settings::KEY_SEARCH_WINDOW_WEB_JSON,
+    settings::{KEY_SEARCH_WINDOW_SUGGESTIONS, KEY_SEARCH_WINDOW_WEB_JSON},
     web_search::{searches_to_json, usual_searches, WebSearch, WORDS},
 };
 
 const SWITCH: &str = "search.windowWeb";
+const SUGGESTIONS: &str = "search.windowSuggestions";
 
 impl Pair for WebSearch {
     const LIST: PairList = PairList {
@@ -72,14 +73,32 @@ pub(super) fn build(settings: &Settings) -> Vec<Control> {
         true,
     );
     let list = pair_list::build::<WebSearch>(settings);
-    std::iter::once(switch).chain(list).collect()
+    let suggestions = Control::toggle(
+        SUGGESTIONS,
+        strings.t(TextKey::Settings_SearchSuggestions),
+        "",
+        KEY_SEARCH_WINDOW_SUGGESTIONS,
+        true,
+    );
+    std::iter::once(switch)
+        .chain(list)
+        .chain([suggestions])
+        .collect()
 }
 
 pub(super) fn rows(controls: &[Control]) -> Vec<CardRow> {
-    let switch = controls.iter().position(|control| control.id == SWITCH);
-    let switch = switch.map(|switch| CardRow::new(vec![switch]));
+    let toggle = |id: &str| {
+        controls
+            .iter()
+            .position(|control| control.id == id)
+            .map(|index| CardRow::new(vec![index]))
+    };
     let list = pair_list::rows::<WebSearch>(controls);
-    switch.into_iter().chain(list).collect()
+    toggle(SWITCH)
+        .into_iter()
+        .chain(list)
+        .chain(toggle(SUGGESTIONS))
+        .collect()
 }
 
 pub(super) fn update(controls: &mut [Control], settings: &Settings, editing: &Editing<WebSearch>) {
@@ -87,6 +106,12 @@ pub(super) fn update(controls: &mut [Control], settings: &Settings, editing: &Ed
         switch.enabled = settings.search_window_enabled();
     }
     pair_list::update(controls, settings, editing);
+    if let Some(toggle) = controls
+        .iter_mut()
+        .find(|control| control.id == SUGGESTIONS)
+    {
+        toggle.visible = WebSearch::is_shown(settings);
+    }
 }
 
 #[cfg(test)]
@@ -159,7 +184,10 @@ mod tests {
                 .map(|c| c.id.clone())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(visible(&settings, Editing::default()), [SWITCH, EDIT]);
+        assert_eq!(
+            visible(&settings, Editing::default()),
+            [SWITCH, EDIT, SUGGESTIONS]
+        );
         assert_eq!(
             visible(&settings, Editing::open(&settings)),
             [
@@ -169,7 +197,8 @@ mod tests {
                 "search.windowWeb.0.right",
                 "search.windowWeb.1.left",
                 "search.windowWeb.1.right",
-                RESET
+                RESET,
+                SUGGESTIONS
             ]
         );
         settings.set_bool("SearchWindowWebEnabled", false);
@@ -353,7 +382,8 @@ mod tests {
             editing.keep_boxes(&mut new, &mut old);
             let expected = if editing.is_open { "draft" } else { "d" };
             assert_eq!(boxes(&new)[0].text, expected);
-            assert_eq!(new.last().unwrap().id, RESET);
+            assert_eq!(new[new.len() - 2].id, RESET);
+            assert_eq!(new.last().unwrap().id, SUGGESTIONS);
         }
     }
 
