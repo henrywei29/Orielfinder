@@ -9,6 +9,7 @@ mod actions;
 mod boosts;
 mod catalog;
 mod choosing;
+mod commands;
 mod control;
 pub(super) mod double_ctrl;
 mod engine;

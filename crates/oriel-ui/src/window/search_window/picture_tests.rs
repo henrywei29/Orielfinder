@@ -8,7 +8,7 @@ use super::{
     native,
     paint::{Cache, Scene},
     paint_footer,
-    rows::{Row, Setting, Target},
+    rows::{FileTarget, Row, Setting, Target},
     search_box::FONT_SIZE,
     tests::{file, folder, rows_found_by_the_engine},
 };
@@ -17,7 +17,7 @@ use crate::{
     theme::{self, Palette, SysColors},
     window::platform::strings,
 };
-use oriel_core::view_mode::Metrics;
+use oriel_core::{command_line::ReadyCommand, custom_command::CustomCommand, view_mode::Metrics};
 use oriel_render::{Frame, Gfx, TextEngine, TextStyle};
 use oriel_search::SearchQuery;
 use oriel_shell::{
@@ -256,7 +256,18 @@ fn windows_setting(name: &str, glyph: Option<char>) -> Setting {
     })
 }
 
-/// A program, three settings, a file, a drive and a website.
+fn own_command(line: &str, file: Option<&str>) -> Row {
+    let command = CustomCommand::from_fields("disp", line).unwrap();
+    let ready = ReadyCommand {
+        line: command.line().clone(),
+        texts: Vec::new(),
+        folder: PathBuf::new(),
+    };
+    Row::command(ready, file.map(|file| FileTarget::at(file.into(), false)))
+}
+
+/// A program, three settings, a file, a drive, a website and two commands of the user. The
+/// program of the last one was not found.
 fn system_items() -> Shown {
     let text = "disp";
     let query = SearchQuery::parse(text, crate::window::search::worker::now());
@@ -285,6 +296,8 @@ fn system_items() -> Shown {
                 "Search Google for “disp”".into(),
                 "https://a.com/disp".into(),
             ),
+            own_command("displayswitch.exe /extend", Some(r"C:\displayswitch.exe")),
+            own_command("display-tool.exe", None),
         ],
         ..Shown::default()
     }
@@ -487,23 +500,26 @@ fn icons_glyphs_and_single_or_double_lines_match_each_kind_of_row() {
             let icon = picture.colors_in(picture.layout.row(index, 0.0).icon);
             icon.contains(&PLACEHOLDER.to_be_bytes()[1..].try_into().unwrap())
         };
-        // Program(0), WinSetting(1,2), ControlPanel(3), File(4), Drive(5), Website(6)
+        // Program(0), WinSetting(1,2), ControlPanel(3), File(4), Drive(5), Website(6),
+        // Command(7,8)
         assert_eq!(
-            [0, 1, 2, 3, 4, 5, 6].map(has_icon),
-            [true, false, false, true, true, true, false]
+            [0, 1, 2, 3, 4, 5, 6, 7, 8].map(has_icon),
+            [true, false, false, true, true, true, false, true, false]
         );
-        let [display, gear, globe] =
-            [1, 2, 6].map(|index| picture.colors_in(picture.layout.row(index, 0.0).icon));
+        let [display, gear, globe, terminal] =
+            [1, 2, 6, 8].map(|index| picture.colors_in(picture.layout.row(index, 0.0).icon));
         let background = picture.background_of(1);
-        for sign in [&display, &gear, &globe] {
+        for sign in [&display, &gear, &globe, &terminal] {
             assert!(sign.iter().any(|&color| color != background), "{name}");
         }
         assert_ne!(display, gear, "{name}");
         assert_ne!(gear, globe, "{name}");
+        assert_ne!(globe, terminal, "{name}");
 
-        // Programs (0), drives (5) and websites (6) have one line in the middle of the row,
-        // while settings (1, 3) and files (4) draw a second line below the name.
-        for one_line in [0, 5, 6] {
+        // Programs (0), drives (5), websites (6) and commands (7, 8) have one line in the
+        // middle of the row, while settings (1, 3) and files (4) draw a second line below
+        // the name.
+        for one_line in [0, 5, 6, 7, 8] {
             let bg = picture.background_of(one_line);
             let [left, top, right, bottom] = picture.layout.row(one_line, 0.0).text;
             for strip in [

@@ -364,6 +364,15 @@ impl Pane<'_> {
         }
         &self.s.navigation.current
     }
+    /// Where a command of the user starts. Unlike [`Self::reported_folder_path`], a search
+    /// still belongs to the folder in which the user has started it.
+    pub(crate) fn folder_for_commands(&self) -> std::path::PathBuf {
+        let is_in_folder = self.s.location == special::Location::Folder && !self.s.log_page.open;
+        if is_in_folder && self.s.search.active() && self.category().is_none() {
+            return self.s.navigation.current.clone();
+        }
+        self.reported_folder_path()
+    }
     /// The current-folder query reports this folder for the compact open/save
     /// dialog's open folders list, using only the active pane's state.
     pub(crate) fn reported_folder_path(&self) -> std::path::PathBuf {

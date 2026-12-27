@@ -806,6 +806,14 @@ fn the_address_of_a_website_can_be_copied() {
 }
 
 #[test]
+fn a_command_of_the_user_can_start_as_administrator_and_be_copied() {
+    assert_eq!(
+        commands_for(SearchResultInfo::Command),
+        ["Open", "RunAsAdmin", "", "CopyCommandLine"]
+    );
+}
+
+#[test]
 fn every_command_of_a_search_result_has_its_own_access_key() {
     let file = SearchResultInfo::File(FoundFileInfo {
         dir: false,
@@ -815,7 +823,12 @@ fn every_command_of_a_search_result_has_its_own_access_key() {
     });
     let program = SearchResultInfo::Program(Some("exe"));
     for labels in [&EN, &ZH] {
-        for (info, commands) in [(file, 7), (program, 4), (SearchResultInfo::Website, 2)] {
+        for (info, commands) in [
+            (file, 7),
+            (program, 4),
+            (SearchResultInfo::Website, 2),
+            (SearchResultInfo::Command, 3),
+        ] {
             let nodes = search_result_menu(labels, info);
             let keys: Vec<char> = menu_keys(&nodes).into_iter().flatten().collect();
             let different: std::collections::BTreeSet<char> = keys.iter().copied().collect();

@@ -7,6 +7,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Open,
+    OpenAsAdmin,
     /// Show the result in its folder, in a main window.
     Reveal,
     Menu,
@@ -70,6 +71,11 @@ pub(super) fn key_command(
             alt: false,
         } => ctrl_key(key),
         Modifiers {
+            ctrl: true,
+            shift: true,
+            alt: false,
+        } => (key == VK_RETURN).then_some(KeyCommand::Act(Action::OpenAsAdmin)),
+        Modifiers {
             ctrl: false,
             shift: false,
             alt: true,
@@ -130,13 +136,17 @@ mod tests {
         alt: false,
     };
     const CTRL: Modifiers = Modifiers { ctrl: true, ..NONE };
+    const CTRL_SHIFT: Modifiers = Modifiers {
+        shift: true,
+        ..CTRL
+    };
     const ALT: Modifiers = Modifiers { alt: true, ..NONE };
     const TYPING: TextBox = TextBox {
         composing: false,
         caret_at_end: true,
     };
 
-    const SPECIAL_KEYS: [(Modifiers, VIRTUAL_KEY, KeyCommand); 13] = [
+    const SPECIAL_KEYS: [(Modifiers, VIRTUAL_KEY, KeyCommand); 14] = [
         (NONE, VK_UP, KeyCommand::Move(Movement::Previous)),
         (NONE, VK_DOWN, KeyCommand::Move(Movement::Next)),
         (CTRL, VK_P, KeyCommand::Move(Movement::Previous)),
@@ -145,6 +155,7 @@ mod tests {
         (NONE, VK_NEXT, KeyCommand::Move(Movement::NextPage)),
         (NONE, VK_RETURN, KeyCommand::Act(Action::Open)),
         (CTRL, VK_RETURN, KeyCommand::Act(Action::Reveal)),
+        (CTRL_SHIFT, VK_RETURN, KeyCommand::Act(Action::OpenAsAdmin)),
         (NONE, VK_RIGHT, KeyCommand::Act(Action::Menu)),
         (CTRL, VK_O, KeyCommand::Act(Action::Menu)),
         (ALT, VK_P, KeyCommand::Preview),
@@ -225,13 +236,9 @@ mod tests {
             shift: true,
             ..NONE
         };
-        let ctrl_shift = Modifiers {
-            shift: true,
-            ..CTRL
-        };
         // AltGr arrives as Ctrl and Alt together. It types characters.
         let alt_gr = Modifiers { alt: true, ..CTRL };
-        for modifiers in [ctrl_shift, alt_gr] {
+        for modifiers in [CTRL_SHIFT, alt_gr] {
             for key in [VK_P, VK_N, VK_O, VK_1, VK_9, VK_NUMPAD2] {
                 assert_eq!(key_command(key, modifiers, TYPING), None, "{modifiers:?}");
             }

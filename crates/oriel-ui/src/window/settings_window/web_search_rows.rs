@@ -1,228 +1,109 @@
-//! Web searches use two fields in Settings and one line per entry on disk.
-use super::*;
-use crate::controls::{ButtonStyle, CardRow};
+//! The searches on the web, with the switch above them.
+use super::{
+    pair_list::{Editing, Pair, PairList, Parsed},
+    *,
+};
+use crate::controls::CardRow;
 use oriel_core::{
     settings::KEY_SEARCH_WINDOW_WEB_JSON,
     web_search::{searches_to_json, usual_searches, WebSearch, WORDS},
 };
 
 const SWITCH: &str = "search.windowWeb";
-const EDIT: &str = "search.windowWebEdit";
-const RESET: &str = "search.windowWebReset";
-pub(super) const WEB: pair_list::PairList = pair_list::PairList {
-    prefix: "search.windowWeb.",
-    names: [
-        TextKey::Settings_WebSearchKeyword,
-        TextKey::Settings_WebSearchUrl,
-    ],
-    first_id: 400,
-};
 
-#[derive(Default)]
-pub(super) struct Editing {
-    is_open: bool,
-    // Keep the last valid value at its original position, even across empty rows.
-    saved: Vec<Option<WebSearch>>,
-}
+impl Pair for WebSearch {
+    const LIST: PairList = PairList {
+        title: None,
+        edit: "search.windowWebEdit",
+        reset: "search.windowWebReset",
+        prefix: "search.windowWeb.",
+        names: [
+            TextKey::Settings_WebSearchKeyword,
+            TextKey::Settings_WebSearchUrl,
+        ],
+        number: 0,
+    };
+    const SETTING: &'static str = KEY_SEARCH_WINDOW_WEB_JSON;
 
-fn example() -> WebSearch {
-    usual_searches(language::strings().lang()).remove(0)
-}
+    fn parse([keyword, address]: [&str; 2]) -> Parsed<Self> {
+        Self::from_fields(keyword, address)
+    }
 
-fn help() -> String {
-    language::strings().fmt(TextKey::Settings_WebSearchFormat, &[&WORDS])
+    fn texts(&self) -> [&str; 2] {
+        self.fields()
+    }
+
+    fn is_called(&self, name: &str) -> bool {
+        self.has_keyword(name)
+    }
+
+    fn saved_in(settings: &Settings) -> Vec<Self> {
+        settings.web_searches(language::strings().lang())
+    }
+
+    fn to_json(entries: &[Self]) -> String {
+        searches_to_json(entries)
+    }
+
+    fn is_shown(settings: &Settings) -> bool {
+        settings.search_window_enabled() && settings.search_window_web_enabled()
+    }
+
+    fn example() -> Self {
+        usual_searches(language::strings().lang()).remove(0)
+    }
+
+    fn help() -> String {
+        language::strings().fmt(TextKey::Settings_WebSearchFormat, &[&WORDS])
+    }
+
+    fn editing(state: &mut State) -> &mut Editing<Self> {
+        &mut state.web_searches
+    }
 }
 
 pub(super) fn build(settings: &Settings) -> Vec<Control> {
     let strings = language::strings();
-    let searches = settings.web_searches(strings.lang());
-    let button = |id, name| Control::new(id, strings.t(name), Kind::Button(ButtonStyle::Normal));
-    let keywords: Vec<_> = searches.iter().map(WebSearch::keyword).collect();
-    let mut edit = button(EDIT, TextKey::Settings_KeysEdit);
-    edit.description = keywords.join("   ");
-    let mut controls = vec![
-        Control::toggle(
-            SWITCH,
-            strings.t(TextKey::Settings_WebSearch),
-            strings.t(TextKey::Settings_WebSearchExample),
-            "SearchWindowWebEnabled",
-            true,
-        ),
-        edit,
-    ];
-    let example = example();
-    for (row, search) in searches.iter().enumerate() {
-        controls.extend(WEB.boxes(row, search.fields(), example.fields()));
-    }
-    controls.extend(WEB.boxes(searches.len(), ["", ""], example.fields()));
-    controls.push(button(RESET, TextKey::Settings_AccentReset));
-    controls
+    let switch = Control::toggle(
+        SWITCH,
+        strings.t(TextKey::Settings_WebSearch),
+        strings.t(TextKey::Settings_WebSearchExample),
+        "SearchWindowWebEnabled",
+        true,
+    );
+    let list = pair_list::build::<WebSearch>(settings);
+    std::iter::once(switch).chain(list).collect()
 }
 
 pub(super) fn rows(controls: &[Control]) -> Vec<CardRow> {
-    let mut rows = Vec::new();
-    let index = |id| controls.iter().position(|c| c.id == id);
-    if let (Some(switch), Some(edit), Some(reset)) = (index(SWITCH), index(EDIT), index(RESET)) {
-        rows.push(CardRow::new(vec![switch]));
-        rows.push(CardRow::buttons(vec![edit]).description());
-        rows.extend(WEB.rows(controls));
-        rows.push(CardRow::buttons(vec![reset]));
-    }
-    rows
+    let switch = controls.iter().position(|control| control.id == SWITCH);
+    let switch = switch.map(|switch| CardRow::new(vec![switch]));
+    let list = pair_list::rows::<WebSearch>(controls);
+    switch.into_iter().chain(list).collect()
 }
 
-pub(super) fn update(controls: &mut [Control], settings: &Settings, editing: &Editing) {
-    let strings = language::strings();
-    let can_be_used = settings.search_window_enabled();
-    let is_on = can_be_used && settings.search_window_web_enabled();
-    let is_open = is_on && editing.is_open;
-    for control in controls {
-        match control.id.as_str() {
-            SWITCH => control.enabled = can_be_used,
-            EDIT => {
-                control.visible = is_on;
-                let name = if is_open {
-                    TextKey::OK
-                } else {
-                    TextKey::Settings_KeysEdit
-                };
-                control.name = strings.t(name).to_owned();
-            }
-            RESET => control.visible = is_open,
-            id if WEB.cell(id).is_some() => control.visible = is_open,
-            _ => {}
-        }
+pub(super) fn update(controls: &mut [Control], settings: &Settings, editing: &Editing<WebSearch>) {
+    if let Some(switch) = controls.iter_mut().find(|control| control.id == SWITCH) {
+        switch.enabled = settings.search_window_enabled();
     }
-}
-
-pub(super) fn keep_boxes(new: &mut Vec<Control>, old: Vec<Control>, editing: &Editing) {
-    if editing.is_open {
-        WEB.keep_boxes(new, old, example().fields(), &help());
-    }
-}
-
-enum Change {
-    Delete,
-    Draft([bool; 2]),
-    Save(WebSearch),
-}
-
-fn change([keyword, address]: [&str; 2]) -> Change {
-    match (keyword.is_empty(), address.is_empty()) {
-        (true, true) => Change::Delete,
-        (true, false) | (false, true) => Change::Draft([false, false]),
-        (false, false) => match WebSearch::from_fields(keyword, address) {
-            Ok(search) => Change::Save(search),
-            Err(errors) => Change::Draft([errors.keyword, errors.address]),
-        },
-    }
-}
-
-impl Editing {
-    fn open(settings: &Settings) -> Self {
-        let searches = settings.web_searches(language::strings().lang());
-        Self {
-            is_open: true,
-            saved: searches.into_iter().map(Some).collect(),
-        }
-    }
-
-    fn finish(&mut self, controls: &mut Vec<Control>, row: usize) -> Option<String> {
-        let change = change(WEB.values(controls, row));
-        if row == self.saved.len() && !matches!(change, Change::Delete) {
-            self.saved.push(None);
-            WEB.append_empty(controls, self.saved.len(), example().fields());
-        }
-        if let Change::Draft(errors) = change {
-            WEB.mark(controls, row, errors, &help());
-            return None;
-        }
-        WEB.mark(controls, row, [false, false], "");
-        if let Change::Save(search) = change {
-            self.clear_duplicates(controls, row, search.keyword());
-            self.saved[row] = Some(search);
-        } else {
-            self.saved.get_mut(row)?.take()?;
-        }
-        let searches: Vec<_> = self.saved.iter().flatten().cloned().collect();
-        Some(searches_to_json(&searches))
-    }
-
-    fn clear_duplicates(&mut self, controls: &mut [Control], changed: usize, keyword: &str) {
-        for (row, entry) in self.saved.iter_mut().enumerate() {
-            if row != changed && entry.as_ref().is_some_and(|s| s.has_keyword(keyword)) {
-                *entry = None;
-                WEB.clear(controls, row);
-            }
-        }
-    }
-}
-
-impl State {
-    pub(super) fn web_search_action(&mut self, id: &str) -> bool {
-        if let Some((row, _)) = WEB.cell(id) {
-            if self.web_searches.is_open {
-                self.web_search_written(row);
-            }
-            return true;
-        }
-        match id {
-            EDIT if self.web_searches.is_open => self.web_searches = Editing::default(),
-            EDIT => self.web_searches = Editing::open(&self.settings),
-            RESET => {
-                self.save_web_searches("");
-                self.web_searches = Editing::open(&self.settings);
-            }
-            _ => return false,
-        }
-        self.request_tooltip(None);
-        self.rebuild_web_searches();
-        true
-    }
-
-    fn web_search_written(&mut self, row: usize) {
-        let Some(page) = self.pages[Page::Search as usize].as_mut() else {
-            return;
-        };
-        if let Some(json) = self.web_searches.finish(&mut page.controls, row) {
-            self.save_web_searches(&json);
-        }
-        if self.navigation.page == Page::Search && self.tooltip_pending.is_some() {
-            self.request_tooltip(None);
-        }
-        self.decorate_pages();
-    }
-
-    fn save_web_searches(&mut self, json: &str) {
-        if let Err(e) = self.store.set(KEY_SEARCH_WINDOW_WEB_JSON, json.into()) {
-            error(&self.diag, &format!("save web searches: {e}"));
-        }
-        self.settings = self.store.snapshot();
-    }
-
-    /// Shows what is saved, without the empty boxes.
-    fn rebuild_web_searches(&mut self) {
-        let controls = pages::build(Page::Search, &self.settings);
-        if let Some(page) = self.pages[Page::Search as usize].as_mut() {
-            page.controls = controls;
-            self.binding.load(&mut page.controls, &self.settings);
-        }
-        self.decorate_pages();
-        self.focus_control(EDIT);
-    }
+    pair_list::update(controls, settings, editing);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::controls::TextBox;
     use crate::controls::{
-        control_box_rect, edit_content_rect, next_focus, Card, ControlText, PageLayout,
+        control_box_rect, edit_content_rect, next_focus, ButtonStyle, Card, ControlText,
+        PageLayout, TextBox,
     };
     use oriel_render::{TextEngine, TextStyle};
 
     const URL: &str = "https://example.com/?q={query}";
     const OWN: &str = "d https://duckduckgo.com/?q={query}";
+    const WEB: PairList = WebSearch::LIST;
+    type Editing = pair_list::Editing<WebSearch>;
+    const EDIT: &str = WEB.edit;
+    const RESET: &str = WEB.reset;
 
     fn settings(web: &str) -> Settings {
         let mut settings = Settings::default();
@@ -263,12 +144,7 @@ mod tests {
     }
 
     fn saved(editing: &Editing) -> Vec<String> {
-        editing
-            .saved
-            .iter()
-            .flatten()
-            .map(WebSearch::line)
-            .collect()
+        editing.saved().map(|(_, search)| search.line()).collect()
     }
 
     #[test]
@@ -410,7 +286,7 @@ mod tests {
     fn clearing_an_unsaved_draft_does_not_replace_language_defaults() {
         let mut controls = opened(&settings(""));
         let mut editing = Editing::open(&settings(""));
-        let row = editing.saved.len();
+        let row = editing.saved().count();
         write(&mut controls, row, ["draft", ""]);
         editing.finish(&mut controls, row);
         write(&mut controls, row, ["", ""]);
@@ -474,7 +350,7 @@ mod tests {
             let mut old = opened(&settings);
             write(&mut old, 0, ["draft", ""]);
             let mut new = build(&settings);
-            keep_boxes(&mut new, old, &editing);
+            editing.keep_boxes(&mut new, &mut old);
             let expected = if editing.is_open { "draft" } else { "d" };
             assert_eq!(boxes(&new)[0].text, expected);
             assert_eq!(new.last().unwrap().id, RESET);
@@ -498,12 +374,15 @@ mod tests {
             settings.set_string("Language", lang.code());
             assert_eq!(language::initialize(&settings), lang);
             let mut new = build(&settings);
-            keep_boxes(&mut new, controls, &editing);
+            editing.keep_boxes(&mut new, &mut controls);
             controls = new;
             let rows = boxes(&controls);
             assert_eq!(rows[2].text, "typing");
             assert!(rows[2].committed.is_empty());
-            assert_eq!(native_edit::edit_help(&controls[first + 1]), help());
+            assert_eq!(
+                native_edit::edit_help(&controls[first + 1]),
+                WebSearch::help()
+            );
             assert_eq!(
                 controls[first].name,
                 language::strings().t(TextKey::Settings_WebSearchKeyword)

@@ -33,6 +33,7 @@ mod advanced_page;
 #[cfg(not(feature = "release"))]
 mod appearance_hooks;
 pub(super) mod appearance_page;
+mod command_rows;
 pub(super) mod edit_faces;
 #[cfg(not(feature = "release"))]
 mod gallery;
@@ -204,6 +205,10 @@ pub(super) enum Message {
         success: bool,
         ms: f64,
     },
+    ProgramsMissing {
+        no: registry::WindowNo,
+        missing: Vec<String>,
+    },
     AutostartDone {
         no: registry::WindowNo,
         state: oriel_core::autostart::State,
@@ -357,7 +362,10 @@ pub(super) struct State {
     sidebar_confirming: bool,
     /// While the user chooses another shortcut for the search window.
     search_shortcut: Option<search_window_card::Recorder>,
-    web_searches: web_search_rows::Editing,
+    web_searches: pair_list::Editing<oriel_core::web_search::WebSearch>,
+    commands: pair_list::Editing<oriel_core::custom_command::CustomCommand>,
+    /// Of the commands.
+    programs: command_rows::Programs,
     about: about_page::Model,
     opensource: opensource_page::View,
 }
@@ -462,7 +470,9 @@ pub(super) fn run(
             advanced: advanced_page::Model::new(shared.paths.clone()),
             sidebar_confirming: false,
             search_shortcut: None,
-            web_searches: web_search_rows::Editing::default(),
+            web_searches: Default::default(),
+            commands: Default::default(),
+            programs: Default::default(),
             about: Default::default(),
             opensource: Default::default(),
             store: shared.store,
@@ -924,10 +934,11 @@ impl State {
                 if let Some(p @ (Page::General | Page::Browsing | Page::Search | Page::Tools)) =
                     Page::from_index(i)
                 {
-                    let old =
+                    let mut old =
                         std::mem::replace(&mut page.controls, pages::build(p, &self.settings));
                     if p == Page::Search {
-                        web_search_rows::keep_boxes(&mut page.controls, old, &self.web_searches);
+                        self.web_searches.keep_boxes(&mut page.controls, &mut old);
+                        self.commands.keep_boxes(&mut page.controls, &mut old);
                     }
                 }
                 if i == Page::Recommended as usize {
@@ -2487,6 +2498,14 @@ fn drain(hwnd: HWND) {
                 with(|s| {
                     if s.no == no {
                         s.shortcuts_saved(bindings, success, ms);
+                    }
+                });
+            }
+            Message::ProgramsMissing { no, missing } => {
+                with(|s| {
+                    if s.no == no {
+                        s.programs.accept(missing);
+                        s.decorate_pages();
                     }
                 });
             }

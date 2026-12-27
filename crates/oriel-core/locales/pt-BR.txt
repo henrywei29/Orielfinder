@@ -1109,11 +1109,15 @@ Settings_WebSearchExample	Por exemplo: g clima
 Settings_WebSearchKeyword	Palavra-chave
 Settings_WebSearchUrl	URL
 Settings_WebSearchFormat	Sem espaços. A URL deve começar com http:// ou https:// e incluir {0}.
+Settings_Commands	Comandos personalizados
+Settings_CommandLine	Linha de comando
+Settings_CommandFormat	Sem espaços na palavra-chave. Feche todas as aspas. Use {0} e {1} apenas como argumentos simples do programa.
 SearchWindow_ShortcutTaken	“{0}” está em uso por outro aplicativo e, por isso, não abre a janela de pesquisa.
 SearchWindow_Actions	Ações
 SearchWindow_ControlPanel	Painel de Controle
 SearchWindow_SearchWeb	Pesquisar “{1}” no {0}
 SearchWindow_CopyAddress	Copiar endereço da web
+SearchWindow_CopyCommandLine	Copiar linha de comando
 Settings_IndexBuilding	Índice: em construção ({0} entradas)
 Settings_IndexReady	Índice: pronto ({0} entradas)
 Settings_IndexDisabled	Índice: desabilitado

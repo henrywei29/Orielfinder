@@ -958,6 +958,17 @@ pub(crate) fn set_strip(no: WindowNo, strip: [i32; 4]) {
     }
 }
 
+pub(super) fn set_folder(no: WindowNo, folder: PathBuf) {
+    if let Some(h) = HUB.get() {
+        lock(&h.reg).set_folder(no, folder);
+    }
+}
+
+/// The folder that is open in the main window that was used last, if there is one.
+pub(super) fn last_folder() -> Option<PathBuf> {
+    lock(&HUB.get()?.reg).last_folder()
+}
+
 pub(super) fn session_owner() -> Option<WindowNo> {
     HUB.get().and_then(|h| lock(&h.reg).session_owner())
 }

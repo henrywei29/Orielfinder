@@ -1002,11 +1002,15 @@ Settings_WebSearchExample	For example: g weather
 Settings_WebSearchKeyword	Keyword
 Settings_WebSearchUrl	URL
 Settings_WebSearchFormat	No spaces. Start the URL with http:// or https:// and include {0}.
+Settings_Commands	Custom commands
+Settings_CommandLine	Command line
+Settings_CommandFormat	No spaces in the keyword. Close all quotes. Use {0} and {1} only as plain arguments of the program.
 SearchWindow_ShortcutTaken	“{0}” is in use by another app, so it does not open the search window.
 SearchWindow_Actions	Actions
 SearchWindow_ControlPanel	Control Panel
 SearchWindow_SearchWeb	Search {0} for “{1}”
 SearchWindow_CopyAddress	Copy web address
+SearchWindow_CopyCommandLine	Copy command line
 Settings_IndexBuilding	Index: building ({0} entries)
 Settings_IndexReady	Index: ready ({0} entries)
 Settings_IndexDisabled	Index: disabled

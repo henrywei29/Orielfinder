@@ -92,6 +92,7 @@ fn folder_views_return_the_current_folder_without_following_selection() {
             .selection
             .click(&p.s.model.indices, 0, false, false);
         assert_eq!(p.as_pane().reported_folder_path(), Path::new(r"D:\current"));
+        assert_eq!(p.as_pane().folder_for_commands(), Path::new(r"D:\current"));
     }
 }
 
@@ -187,6 +188,7 @@ fn special_views_logs_and_virtual_locations_offer_no_reported_folder() {
     ] {
         p.s.views.set_mode(mode);
         assert!(p.as_pane().reported_folder_path().as_os_str().is_empty());
+        assert!(p.as_pane().folder_for_commands().as_os_str().is_empty());
     }
     p.s.views.set_mode(ViewMode::Details);
     for path in [

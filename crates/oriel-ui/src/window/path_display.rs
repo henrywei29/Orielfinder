@@ -9,6 +9,7 @@ pub(super) fn sync_path_display() {
         return;
     }
     let snapshot = with_app(|a| {
+        a.publish_folder();
         let text: Vec<_> = a
             .win
             .active_mut()

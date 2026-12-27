@@ -1,6 +1,7 @@
 //! UI-thread `Engine` handle, configuration, and shared inbox/outbox state.
 
 use super::{
+    commands::ProgramFiles,
     rows::Results,
     system_items::{SystemList, SystemSource},
     worker::Worker,
@@ -8,15 +9,17 @@ use super::{
 };
 use crate::strings::Strings;
 use crate::window::{
-    hub::hub_event,
+    hub::{self, hub_event},
     index::{self, StatusLine},
     platform,
 };
 use oriel_core::settings::{RecentItem, RecentItems, SettingsStore};
 use oriel_fs::index::IndexSnapshot;
+use oriel_shell::find_program;
 use std::{
     collections::VecDeque,
     io,
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering},
         mpsc, Arc, Mutex,
@@ -32,6 +35,9 @@ pub(super) type StatusSource = Arc<dyn Fn() -> StatusLine + Send + Sync>;
 pub(super) type ClockFn = Arc<dyn Fn() -> Instant + Send + Sync>;
 pub(super) type RecentFetcher =
     Arc<dyn Fn(RecentItems, Box<dyn FnOnce(Vec<RecentItem>) + Send>) + Send + Sync>;
+/// Finds what starts for the name of a program.
+pub(super) type ProgramFinder = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+pub(super) type FolderSource = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 /// Returns `true` when the wake notification was delivered to its target.
 pub(super) type NotifyFn = Arc<dyn Fn() -> bool + Send + Sync>;
 pub(super) type PerfSink = Arc<dyn Fn(&str, &[(&str, &str)]) + Send + Sync>;
@@ -47,6 +53,10 @@ pub(super) struct EngineConfig {
     pub recent_fetcher: Option<RecentFetcher>,
     /// Programs and settings. Without it the search finds only files.
     pub system_source: Option<SystemSource>,
+    pub program_finder: ProgramFinder,
+    /// The folder that is open in the main window. `None` if there is no such window, or
+    /// if it shows something else.
+    pub open_folder: FolderSource,
     pub notify: NotifyFn,
     pub perf_sink: PerfSink,
 }
@@ -62,6 +72,8 @@ impl Default for EngineConfig {
             batch_budget: INGEST_SLICE,
             recent_fetcher: None,
             system_source: None,
+            program_finder: Arc::new(|_| None),
+            open_folder: Arc::new(|| None),
             notify: Arc::new(|| false),
             perf_sink: Arc::new(hub_event),
         }
@@ -76,6 +88,8 @@ impl EngineConfig {
                 raw != 0 && platform::post(HWND(raw as *mut _), WM_SEARCH_WINDOW_RESULTS).is_ok()
             }),
             system_source: Some(SystemSource::of_this_computer()),
+            program_finder: Arc::new(find_program),
+            open_folder: Arc::new(hub::last_folder),
             ..Self::default()
         }
     }
@@ -127,6 +141,7 @@ pub(super) struct Inbox {
     pub merged_recent: Option<(u64, Vec<RecentItem>)>,
     pub loaded_snapshot: Option<LoadedSnapshot>,
     pub system_lists: Vec<SystemList>,
+    pub program_files: Option<ProgramFiles>,
 }
 
 #[derive(Default)]

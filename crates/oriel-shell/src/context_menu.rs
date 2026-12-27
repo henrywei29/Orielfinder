@@ -172,6 +172,7 @@ pub enum Action {
         dir: Option<PathBuf>,
         /// Only when this folder exists (terminal: local existing folders only).
         require_dir: bool,
+        as_admin: bool,
     },
     /// Something that Windows knows without a path, such as a program from the Store.
     OpenItem {
@@ -935,14 +936,16 @@ mod native {
                 params,
                 dir,
                 require_dir,
+                as_admin,
             } => {
                 if *require_dir && !dir.as_ref().is_some_and(|d| d.is_dir()) {
                     return Err("folder".into());
                 }
                 let dir_text = dir.as_ref().and_then(|d| wide(shell_path(d).as_os_str()));
+                let runas = as_admin.then(|| text("runas"));
                 execute(
                     &text(file),
-                    None,
+                    runas.as_deref(),
                     Some(&text(params)),
                     dir_text.as_deref(),
                     false,

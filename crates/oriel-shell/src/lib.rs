@@ -14,6 +14,7 @@ pub mod default_fm;
 pub mod dragdrop;
 pub mod file_dialog_reg;
 pub mod fileops;
+mod find_program;
 pub mod folder_window;
 pub mod home;
 pub mod icon_files;
@@ -31,9 +32,11 @@ pub use media::{media_playback_available, MediaProperties};
 pub mod office;
 pub mod pdf;
 pub mod recycle;
+mod registry;
 pub mod rotate;
 pub mod shellnew;
 pub mod system_items;
+pub use find_program::find_program;
 pub use home::{
     DriveInfo, DriveKind, FavoritesSource, HomeData, HomeEvent, HomeService, QuickFolder,
 };

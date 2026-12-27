@@ -1,7 +1,9 @@
 //! M9.7 page definitions; existing controls/binding own input and persistence.
 use super::*;
 use crate::controls::{ButtonStyle, Card, CardRow, Combo, TextBox};
-use oriel_core::{autostart, catalogue::Key as TextKey, json::Value};
+use oriel_core::{
+    autostart, catalogue::Key as TextKey, custom_command::CustomCommand, json::Value,
+};
 
 fn text(id: &str, name: TextKey, description: TextKey, kind: Kind) -> Control {
     let s = language::strings();
@@ -557,6 +559,7 @@ fn search(settings: &Settings) -> Vec<Control> {
     }
     c.extend(search_window_card::build());
     c.extend(web_search_rows::build(settings));
+    c.extend(pair_list::build::<CustomCommand>(settings));
     c
 }
 pub(super) fn env_roots_active() -> bool {

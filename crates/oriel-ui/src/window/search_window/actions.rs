@@ -1,7 +1,10 @@
 //! What happens to a chosen result. The rules are those of the file list in a main
 //! window. Files, programs and dialogs start on background threads.
 
-use super::rows::{FileTarget, Row, Setting, Target};
+use super::{
+    commands::{command_start, CommandStart},
+    rows::{FileTarget, Row, Setting, Target},
+};
 use crate::{
     pane::{
         context_menu::Cmd,
@@ -13,6 +16,7 @@ use crate::{
     window::{explorer::allow_explicit_explorer, hub, platform::strings},
 };
 use oriel_core::{
+    command_line::ReadyCommand,
     launch::select_parent,
     location::{local_zip_root, VirtualLocation},
     settings::SettingsStore,
@@ -21,17 +25,19 @@ use oriel_fs::route::WriteRefusal;
 use oriel_shell::{
     clipboard,
     context_menu::{Action as ShellAction, Event, ShellMenus},
-    fileops,
+    fileops, find_program,
     system_items::Program,
     IconService,
 };
 use std::{
     collections::HashMap,
+    io,
     path::{Path, PathBuf},
     rc::Rc,
     sync::mpsc,
     time::Instant,
 };
+use windows::Win32::Foundation::WIN32_ERROR;
 
 /// An error is a text for the user.
 type Started = Result<(), String>;
@@ -41,7 +47,7 @@ pub(super) struct Actions {
     service: Rc<IconService>,
     dialogs: ShellMenus,
     wake: Poster,
-    shortcuts: (mpsc::Sender<Shortcut>, mpsc::Receiver<Shortcut>),
+    checked: (mpsc::Sender<Checked>, mpsc::Receiver<Checked>),
     /// What was started and has not answered yet.
     running: HashMap<u64, Running>,
     last_id: u64,
@@ -61,11 +67,19 @@ enum ProgramAction<'a> {
     Start { as_admin: bool },
 }
 
-/// A shortcut after a look at where it leads.
-struct Shortcut {
-    name: String,
-    path: PathBuf,
-    archive: Option<PathBuf>,
+/// What a background thread has found out about something before it starts.
+enum Checked {
+    Shortcut {
+        name: String,
+        path: PathBuf,
+        /// Where it leads, if that is an archive.
+        archive: Option<PathBuf>,
+    },
+    Command {
+        program: String,
+        start: Result<CommandStart, WIN32_ERROR>,
+        as_admin: bool,
+    },
 }
 
 impl Actions {
@@ -76,7 +90,7 @@ impl Actions {
             service,
             dialogs: ShellMenus::new(move || dialogs_wake.post()),
             wake,
-            shortcuts: mpsc::channel(),
+            checked: mpsc::channel(),
             running: HashMap::new(),
             last_id: 0,
         }
@@ -96,6 +110,12 @@ impl Actions {
             Target::Website(address) => {
                 self.start_dialog(&row.name, launch(address));
                 Ok(())
+            }
+            Target::Command(_) if *command == Cmd::CopyCommandLine => {
+                copied(clipboard::set_text(0, &row.name))
+            }
+            Target::Command(target) => {
+                self.check_command(&target.command, *command == Cmd::RunAsAdmin)
             }
         }
     }
@@ -152,7 +172,7 @@ impl Actions {
         note_recent_file(Some(&self.store), path);
         match local_open(path) {
             LocalOpen::Folder(archive) => hub::open_in_main(archive),
-            LocalOpen::Shortcut if self.check_shortcut(name, path) => {}
+            LocalOpen::Shortcut if self.check_shortcut(name, path).is_ok() => {}
             LocalOpen::Shortcut | LocalOpen::Program => self.start_program(name, path),
         }
         Ok(())
@@ -183,42 +203,99 @@ impl Actions {
         self.last_id
     }
 
-    /// False if no thread could be started.
-    fn check_shortcut(&self, name: &str, link: &Path) -> bool {
-        let (sender, wake) = (self.shortcuts.0.clone(), self.wake.clone());
+    fn check_shortcut(&self, name: &str, link: &Path) -> io::Result<()> {
         let (name, path) = (name.to_owned(), link.to_owned());
-        std::thread::Builder::new()
-            .name("search-window-shortcut".into())
-            .spawn(move || {
-                let archive = archive_behind_shortcut(&path);
-                let checked = Shortcut {
-                    name,
-                    path,
-                    archive,
-                };
-                if sender.send(checked).is_ok() {
-                    wake.post();
+        self.check_in_background(move || Checked::Shortcut {
+            archive: archive_behind_shortcut(&path),
+            name,
+            path,
+        })
+    }
+
+    fn check_command(&self, command: &ReadyCommand, as_admin: bool) -> Started {
+        let (command, program) = (command.clone(), command.line.program());
+        let checked = program.clone();
+        self.check_in_background(move || Checked::Command {
+            program: checked,
+            start: command_start(&command, find_program),
+            as_admin,
+        })
+        .map_err(|error| strings().open_failed(&program, &error.to_string()))
+    }
+
+    /// The disk or the server with the file can take long to answer.
+    fn check_in_background(
+        &self,
+        check: impl FnOnce() -> Checked + Send + 'static,
+    ) -> io::Result<()> {
+        let (sender, wake) = (self.checked.0.clone(), self.wake.clone());
+        let thread = std::thread::Builder::new().name("search-window-check".into());
+        thread.spawn(move || {
+            if sender.send(check()).is_ok() {
+                wake.post();
+            }
+        })?;
+        Ok(())
+    }
+
+    fn start_command(&mut self, program: &str, start: CommandStart, as_admin: bool) {
+        match start {
+            CommandStart::OpenFolder(folder) => hub::open_in_main(folder),
+            CommandStart::Launch {
+                file,
+                arguments,
+                folder,
+            } => {
+                // The user has asked for Explorer and not for a window of OrielFolder.
+                if is_explorer(&file) {
+                    allow_explicit_explorer();
                 }
-            })
-            .is_ok()
+                let action = ShellAction::Launch {
+                    file: file.to_string_lossy().into_owned(),
+                    params: arguments,
+                    dir: Some(folder),
+                    require_dir: false,
+                    as_admin,
+                };
+                self.start_dialog(program, action);
+            }
+        }
     }
 
     /// Goes on with everything that has answered. The result is for the user, if
     /// something could not be done.
     pub fn answers(&mut self) -> Option<String> {
-        while let Ok(shortcut) = self.shortcuts.1.try_recv() {
-            match shortcut.archive {
-                Some(archive) => hub::open_in_main(archive),
-                None => self.start_program(&shortcut.name, &shortcut.path),
-            }
-        }
         let mut failure = None;
+        while let Ok(checked) = self.checked.1.try_recv() {
+            failure = self.go_on_with(checked).err().or(failure);
+        }
         for event in self.dialogs.take_events() {
             if let Event::Action { id, result } = event {
                 failure = self.dialog_finished(id, result).or(failure);
             }
         }
         failure
+    }
+
+    fn go_on_with(&mut self, checked: Checked) -> Started {
+        match checked {
+            Checked::Shortcut {
+                archive: Some(archive),
+                ..
+            } => hub::open_in_main(archive),
+            Checked::Shortcut { name, path, .. } => self.start_program(&name, &path),
+            Checked::Command {
+                program,
+                start: Ok(start),
+                as_admin,
+            } => self.start_command(&program, start, as_admin),
+            Checked::Command {
+                program,
+                start: Err(error),
+                ..
+            } => return Err(strings().open_failed(&program, &error_text(&error.into()))),
+        }
+        Ok(())
     }
 
     fn dialog_finished(&mut self, id: u64, result: Result<(), String>) -> Option<String> {
@@ -282,7 +359,13 @@ fn launch(link: &str) -> ShellAction {
         params: String::new(),
         dir: None,
         require_dir: false,
+        as_admin: false,
     }
+}
+
+fn is_explorer(file: &Path) -> bool {
+    let name = file.file_name();
+    name.is_some_and(|name| name.eq_ignore_ascii_case("explorer.exe"))
 }
 
 fn copied(result: windows::core::Result<u32>) -> Started {
@@ -321,6 +404,18 @@ mod tests {
             action(Cmd::RunAsAdmin),
             ProgramAction::Start { as_admin: true }
         );
+    }
+
+    #[test]
+    fn only_explorer_itself_may_open_a_window_of_explorer() {
+        for (file, expected) in [
+            (r"C:\Windows\explorer.exe", true),
+            (r"C:\WINDOWS\EXPLORER.EXE", true),
+            (r"D:\Tools\my explorer.exe", false),
+            (r"C:\Windows\explorer.exe\tool.exe", false),
+        ] {
+            assert_eq!(is_explorer(Path::new(file)), expected, "{file}");
+        }
     }
 
     #[test]

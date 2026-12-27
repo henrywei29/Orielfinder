@@ -30,6 +30,7 @@ impl Labels for Strings {
             Cmd::Rename => self.t(Key::Rename),
             Cmd::CopyPath => self.t(Key::CopyPath),
             Cmd::CopyAddress => self.t(Key::SearchWindow_CopyAddress),
+            Cmd::CopyCommandLine => self.t(Key::SearchWindow_CopyCommandLine),
             Cmd::OpenInExplorer => self.t(Key::Ui_menu_cmd_4),
             Cmd::Properties => self.t(Key::Properties),
             Cmd::ShellMenu => self.t(Key::Ui_menu_cmd_5),

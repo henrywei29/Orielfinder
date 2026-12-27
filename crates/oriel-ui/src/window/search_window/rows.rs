@@ -1,7 +1,7 @@
 //! Result rows and status returned to the search window UI thread.
 
 use crate::{strings::Strings, window::index::StatusLine};
-use oriel_core::{catalogue::Key, settings::RecentItem};
+use oriel_core::{catalogue::Key, command_line::ReadyCommand, settings::RecentItem};
 use oriel_search::{matched_ranges, Corpus, EntryId, SearchQuery};
 use oriel_shell::{
     system_items::{ControlPanelItem, Program, WindowsSetting},
@@ -20,6 +20,8 @@ const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 pub(super) const SETTINGS_GLYPH: char = '\u{E713}';
 
 const GLOBE_GLYPH: char = '\u{E774}';
+
+const TERMINAL_GLYPH: char = '\u{E756}';
 
 /// Index availability state, mirroring `window::index::StatusLine` without separate copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +67,7 @@ pub(super) enum Target {
     Setting(Arc<Setting>),
     /// Its address.
     Website(String),
+    Command(Arc<CommandTarget>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +77,31 @@ pub(super) struct FileTarget {
     pub is_dir: bool,
     pub extension: String,
     pub attributes: u32,
+}
+
+/// One of the user's own commands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CommandTarget {
+    pub command: ReadyCommand,
+    /// What starts. `None` if it was not found, or not yet.
+    pub file: Option<FileTarget>,
+}
+
+impl FileTarget {
+    /// Only from the text: the path can be on a server that is gone.
+    pub fn at(path: PathBuf, is_dir: bool) -> Self {
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty());
+        let folder_display = parent.map(|parent| parent.to_string_lossy().into_owned());
+        Self {
+            folder_display: folder_display.unwrap_or_default(),
+            is_dir,
+            extension: file_extension(&name_in_path(&path), is_dir),
+            attributes: if is_dir { FILE_ATTRIBUTE_DIRECTORY } else { 0 },
+            path,
+        }
+    }
 }
 
 /// Windows has two programs for settings.
@@ -125,6 +153,14 @@ impl Row {
         }
     }
 
+    pub fn command(command: ReadyCommand, file: Option<FileTarget>) -> Self {
+        Self {
+            name: command.shown(),
+            matched_utf16: Vec::new(),
+            target: Target::Command(Arc::new(CommandTarget { command, file })),
+        }
+    }
+
     /// Tells the rows of a list apart. What the user chose is remembered with it, too.
     pub fn address(&self) -> Cow<'_, str> {
         match &self.target {
@@ -132,15 +168,16 @@ impl Row {
             Target::Program(program) => format!(r"shell:AppsFolder\{}", program.app_id).into(),
             Target::Setting(setting) => setting.address(),
             Target::Website(address) => address.into(),
+            Target::Command(_) => format!("command:{}", self.name).into(),
         }
     }
 
     /// Second line below the name: where a file is, or which settings program owns it.
-    /// Empty for programs, websites and drives, which show only one centered line.
+    /// Empty for programs, websites, commands and drives, which show only one centered line.
     pub fn place(&self, strings: &Strings) -> &str {
         match &self.target {
             Target::File(file) => &file.folder_display,
-            Target::Program(_) | Target::Website(_) => "",
+            Target::Program(_) | Target::Website(_) | Target::Command(_) => "",
             Target::Setting(setting) => match **setting {
                 Setting::Windows(_) => strings.t(Key::Settings_Title),
                 Setting::ControlPanel(_) => strings.t(Key::SearchWindow_ControlPanel),
@@ -156,6 +193,7 @@ impl Row {
                 Setting::ControlPanel(_) => None,
             },
             Target::Website(_) => Some(GLOBE_GLYPH),
+            Target::Command(target) => target.file.is_none().then_some(TERMINAL_GLYPH),
             _ => None,
         }
     }
@@ -167,10 +205,19 @@ impl Row {
         }
     }
 
+    /// Whose icon stands in front of the row, as far as that is a file.
+    pub fn icon_file(&self) -> Option<&FileTarget> {
+        match &self.target {
+            Target::File(file) => Some(file),
+            Target::Command(command) => command.file.as_ref(),
+            _ => None,
+        }
+    }
+
     /// What has no path but an icon and can be opened.
     pub fn item(&self) -> Option<&ItemId> {
         match &self.target {
-            Target::File(_) | Target::Website(_) => None,
+            Target::File(_) | Target::Website(_) | Target::Command(_) => None,
             Target::Program(program) => Some(&program.item),
             Target::Setting(setting) => match &**setting {
                 Setting::Windows(_) => None,
@@ -252,25 +299,10 @@ fn matched_in(name: &str, query: &SearchQuery) -> Vec<Range<usize>> {
 
 /// Convert a `RecentItem` lexically without touching the disk (may point to an offline share).
 pub(super) fn row_from_recent(item: &RecentItem) -> Row {
-    let name = recent_display_name(&item.path);
-    let folder_display = item
-        .path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map(|parent| parent.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let is_dir = item.is_dir;
-    let target = FileTarget {
-        path: item.path.clone(),
-        folder_display,
-        is_dir,
-        extension: file_extension(&name, is_dir),
-        attributes: if is_dir { FILE_ATTRIBUTE_DIRECTORY } else { 0 },
-    };
     Row {
-        name,
+        name: name_in_path(&item.path),
         matched_utf16: Vec::new(),
-        target: Target::File(target),
+        target: Target::File(FileTarget::at(item.path.clone(), item.is_dir)),
     }
 }
 
@@ -338,7 +370,7 @@ fn split_corpus_path(raw_path: &str) -> (PathBuf, String) {
     (PathBuf::from(raw_path), folder_display)
 }
 
-fn recent_display_name(path: &Path) -> String {
+pub(super) fn name_in_path(path: &Path) -> String {
     let raw = path.to_string_lossy();
     raw.trim_end_matches(['\\', '/'])
         .rsplit(['\\', '/'])
@@ -364,7 +396,7 @@ impl Row {
     pub fn at(path: &str, attributes: u32) -> Self {
         let path = PathBuf::from(path);
         let is_dir = attributes & FILE_ATTRIBUTE_DIRECTORY != 0;
-        let name = recent_display_name(&path);
+        let name = name_in_path(&path);
         let target = FileTarget {
             folder_display: String::new(),
             is_dir,

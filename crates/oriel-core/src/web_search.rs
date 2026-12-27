@@ -54,12 +54,6 @@ pub struct WebSearch {
     address: String,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct InvalidFields {
-    pub keyword: bool,
-    pub address: bool,
-}
-
 /// What the browser is to open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WebTarget {
@@ -80,16 +74,15 @@ impl WebSearch {
         Self::from_fields(keyword, address.trim_start()).ok()
     }
 
-    /// Unlike a stored line, the two fields have unambiguous boundaries.
-    pub fn from_fields(keyword: &str, address: &str) -> Result<Self, InvalidFields> {
-        let errors = InvalidFields {
-            keyword: keyword.is_empty() || keyword.contains(char::is_whitespace),
-            address: host_of(address).is_none_or(|host| host.contains('{'))
-                || !address.contains(WORDS)
-                || address.contains(char::is_whitespace),
-        };
-        if errors.keyword || errors.address {
-            return Err(errors);
+    /// Unlike a stored line, the two fields have unambiguous boundaries. The error says
+    /// which of them makes no sense.
+    pub fn from_fields(keyword: &str, address: &str) -> Result<Self, [bool; 2]> {
+        let is_bad_keyword = keyword.is_empty() || keyword.contains(char::is_whitespace);
+        let is_bad_address = host_of(address).is_none_or(|host| host.contains('{'))
+            || !address.contains(WORDS)
+            || address.contains(char::is_whitespace);
+        if is_bad_keyword || is_bad_address {
+            return Err([is_bad_keyword, is_bad_address]);
         }
         Ok(Self {
             keyword: keyword.to_owned(),
@@ -369,13 +362,12 @@ mod tests {
 
     #[test]
     fn keyword_spaces_mark_only_the_keyword() {
-        let error = WebSearch::from_fields("two words", "https://example.org/{query}").unwrap_err();
-        assert!(error.keyword && !error.address);
+        let error = WebSearch::from_fields("two words", "https://example.org/{query}");
+        assert_eq!(error, Err([true, false]));
     }
 
     fn bad_address(address: &str) {
-        let error = WebSearch::from_fields("g", address).unwrap_err();
-        assert!(!error.keyword && error.address);
+        assert_eq!(WebSearch::from_fields("g", address), Err([false, true]));
     }
 
     #[test]

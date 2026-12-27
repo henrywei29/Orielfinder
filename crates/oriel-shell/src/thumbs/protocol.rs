@@ -397,33 +397,6 @@ pub fn pipe_name(base: &str, main_pid: u32, worker: usize, random: u128) -> Stri
     format!("{base}.Thumbs.{main_pid}.{worker}.{random:032x}")
 }
 
-/// Quotes one argument for `CreateProcessW` / `CommandLineToArgvW` rules.
-pub fn quote_arg(arg: &str) -> String {
-    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
-        return arg.into();
-    }
-    let mut out = String::from("\"");
-    let mut backslashes = 0;
-    for c in arg.chars() {
-        match c {
-            '\\' => backslashes += 1,
-            '"' => {
-                out.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
-                out.push('"');
-                backslashes = 0;
-            }
-            _ => {
-                out.extend(std::iter::repeat_n('\\', backslashes));
-                out.push(c);
-                backslashes = 0;
-            }
-        }
-    }
-    out.extend(std::iter::repeat_n('\\', backslashes * 2));
-    out.push('"');
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -605,15 +578,10 @@ mod tests {
     }
 
     #[test]
-    fn pipe_names_and_argument_quoting() {
+    fn pipe_names() {
         assert_eq!(
             pipe_name("OrielFolderDev", 42, 1, 0xabc),
             format!("OrielFolderDev.Thumbs.42.1.{}abc", "0".repeat(29))
         );
-        assert_eq!(quote_arg("plain"), "plain");
-        assert_eq!(quote_arg(""), "\"\"");
-        assert_eq!(quote_arg("C:\\a b\\"), "\"C:\\a b\\\\\"");
-        assert_eq!(quote_arg("a\"b"), "\"a\\\"b\"");
-        assert_eq!(quote_arg("x\\\\\"y z"), "\"x\\\\\\\\\\\"y z\"");
     }
 }

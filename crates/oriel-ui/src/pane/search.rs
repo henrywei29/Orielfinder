@@ -489,6 +489,9 @@ mod tests {
         );
         assert!(p.s.search.active());
         assert!(p.as_pane().reported_folder_path().as_os_str().is_empty());
+        let current = p.s.navigation.current.clone();
+        assert!(!current.as_os_str().is_empty());
+        assert_eq!(p.as_pane().folder_for_commands(), current);
     }
     use super::*;
     use crate::views::{View, ViewMode};

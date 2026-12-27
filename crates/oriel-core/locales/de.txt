@@ -1111,11 +1111,15 @@ Settings_WebSearchExample	Zum Beispiel: g wetter
 Settings_WebSearchKeyword	Stichwort
 Settings_WebSearchUrl	URL
 Settings_WebSearchFormat	Keine Leerzeichen. Die URL muss mit http:// oder https:// beginnen und {0} enthalten.
+Settings_Commands	Eigene Befehle
+Settings_CommandLine	Befehlszeile
+Settings_CommandFormat	Keine Leerzeichen im Stichwort. Alle Anführungszeichen schließen. {0} und {1} nur als einfache Argumente des Programms verwenden.
 SearchWindow_ShortcutTaken	„{0}“ wird von einer anderen App verwendet und öffnet das Suchfenster daher nicht.
 SearchWindow_Actions	Aktionen
 SearchWindow_ControlPanel	Systemsteuerung
 SearchWindow_SearchWeb	{0} nach „{1}“ durchsuchen
 SearchWindow_CopyAddress	Webadresse kopieren
+SearchWindow_CopyCommandLine	Befehlszeile kopieren
 Settings_IndexBuilding	Index: wird erstellt ({0} Einträge)
 Settings_IndexReady	Index: bereit ({0} Einträge)
 Settings_IndexDisabled	Index: deaktiviert

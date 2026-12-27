@@ -606,6 +606,15 @@ pub(super) fn setup_current_folder_query(hwnd: HWND, diag: &SharedDiagnostics) {
     }
 }
 
+impl App {
+    /// Other threads of this process start the commands of the user in this folder.
+    pub(super) fn publish_folder(&mut self) {
+        let folder = self.win.active_pane().folder_for_commands();
+        let folder = ipc::normalize(&folder.to_string_lossy()).to_owned();
+        hub::set_folder(self.no, folder.into());
+    }
+}
+
 pub(super) fn current_folder_reply(msg: u32) -> Option<LRESULT> {
     let snapshot = with_app(|a| {
         if a.folder_message == 0 || a.folder_message != msg {

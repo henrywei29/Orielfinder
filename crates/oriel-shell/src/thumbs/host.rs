@@ -10,6 +10,7 @@ use super::logic::Job;
 use super::pipe::{OwnedHandle, Pipe};
 use super::protocol::{self, ErrorCode, Gen, LineEvent, LineReader, Message};
 use crate::owner_of;
+use oriel_core::command_line::quote_argument;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -578,12 +579,12 @@ impl Inner {
         );
         let mut command = format!(
             "{} --pipe {} --cache {} --parent {main_pid}",
-            protocol::quote_arg(&exe.to_string_lossy()),
-            protocol::quote_arg(&name),
-            protocol::quote_arg(&cache.to_string_lossy()),
+            quote_argument(&exe.to_string_lossy()),
+            quote_argument(&name),
+            quote_argument(&cache.to_string_lossy()),
         );
         if let Some(logs) = &self.config.logs_dir {
-            command += &format!(" --logs {}", protocol::quote_arg(&logs.to_string_lossy()));
+            command += &format!(" --logs {}", quote_argument(&logs.to_string_lossy()));
         }
         let mut command: Vec<u16> = command.encode_utf16().chain([0]).collect();
         let exe_w: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();

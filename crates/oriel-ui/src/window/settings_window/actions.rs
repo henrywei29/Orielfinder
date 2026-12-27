@@ -1,5 +1,5 @@
 use super::*;
-use oriel_core::{autostart, catalogue::Key as TextKey, settings::schema};
+use oriel_core::{autostart, catalogue::Key as TextKey, settings::schema, web_search::WebSearch};
 
 fn decorate_autostart(
     c: &mut Control,
@@ -174,6 +174,12 @@ impl State {
                 search_window::trigger::is_taken(),
             );
             web_search_rows::update(&mut page.controls, &self.settings, &self.web_searches);
+            command_rows::update(
+                &mut page.controls,
+                &self.settings,
+                &self.commands,
+                &self.programs,
+            );
             page.text.clear();
         }
         self.edit_sync = true;
@@ -278,7 +284,11 @@ impl State {
         if page == Page::Sidebar && self.sidebar_action(&id) {
             return true;
         }
-        if page == Page::Search && (self.search_window_action(&id) || self.web_search_action(&id)) {
+        if page == Page::Search
+            && (self.search_window_action(&id)
+                || self.pair_list_action::<WebSearch>(&id)
+                || self.command_action(&id))
+        {
             return true;
         }
         if page == Page::Appearance {

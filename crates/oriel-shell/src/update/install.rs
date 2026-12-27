@@ -5,6 +5,7 @@ use super::{
     net::NetError,
     verify::{verify_signature, Sha256, SignerPolicy},
 };
+use crate::registry::read_text;
 use serde_json::{json, Value};
 use std::{
     fs::{self, OpenOptions},
@@ -14,7 +15,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use windows::{
-    core::{HSTRING, PCWSTR, PWSTR},
+    core::{PCWSTR, PWSTR},
     Win32::{
         Foundation::{CloseHandle, ERROR_ACCESS_DENIED, HANDLE, WAIT_OBJECT_0},
         Storage::FileSystem::{
@@ -22,7 +23,7 @@ use windows::{
             MOVEFILE_WRITE_THROUGH,
         },
         System::{
-            Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ},
+            Registry::HKEY_CURRENT_USER,
             Threading::{
                 CreateProcessW, GetExitCodeProcess, WaitForSingleObject, CREATE_BREAKAWAY_FROM_JOB,
                 CREATE_NO_WINDOW, INFINITE, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
@@ -192,46 +193,8 @@ pub fn current_is_installed_copy(dev_install_dir_override: Option<&Path>) -> boo
 }
 
 fn read_uninstall_install_location(product_id: &str) -> Option<PathBuf> {
-    let subkey = HSTRING::from(format!(
-        r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{{{product_id}}}_is1"
-    ));
-    let value = HSTRING::from("InstallLocation");
-    let mut bytes = 0u32;
-    // SAFETY: query required size for a REG_SZ value under HKCU.
-    let probe = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            &subkey,
-            &value,
-            RRF_RT_REG_SZ,
-            None,
-            None,
-            Some(&mut bytes),
-        )
-    };
-    if probe.0 != 0 || !(2..=64 * 1024).contains(&bytes) {
-        return None;
-    }
-    let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
-    // SAFETY: `buf` is at least `bytes` long.
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            &subkey,
-            &value,
-            RRF_RT_REG_SZ,
-            None,
-            Some(buf.as_mut_ptr().cast()),
-            Some(&mut bytes),
-        )
-    };
-    if status.0 != 0 {
-        return None;
-    }
-    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    let text = String::from_utf16_lossy(&buf[..end]);
-    let trimmed = text.trim();
-    (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+    let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{{{product_id}}}_is1");
+    read_text(HKEY_CURRENT_USER, &key, Some("InstallLocation")).map(PathBuf::from)
 }
 
 pub fn normalize_dir_key(path: &Path) -> String {

@@ -3,7 +3,7 @@
 //! session owner, tab-strip rects (M5.4 docking), and the queue of forwarded
 //! requests that arrive before the primary window is ready (in order, with a
 //! safety valve). No Win32 here; `hub.rs` owns the locking and the messages.
-use std::collections::VecDeque;
+use std::{collections::VecDeque, path::PathBuf};
 
 pub type WindowNo = u32;
 
@@ -48,6 +48,8 @@ pub struct Entry {
     pub activated: u64,
     /// Tab-strip viewport in screen pixels `[left, top, right, bottom]`.
     pub strip: [i32; 4],
+    /// The folder that is open in a main window. Empty if it shows something else.
+    pub folder: PathBuf,
     pub closed: bool,
     pub hidden: bool,
     closing: bool,
@@ -131,6 +133,7 @@ impl<T> Registry<T> {
             primary,
             activated: self.clock,
             strip: [0; 4],
+            folder: PathBuf::new(),
             closed: false,
             hidden: false,
             closing: false,
@@ -147,6 +150,17 @@ impl<T> Registry<T> {
         if let Some(e) = self.entries.iter_mut().find(|e| e.no == no) {
             e.strip = strip;
         }
+    }
+    pub(super) fn set_folder(&mut self, no: WindowNo, folder: PathBuf) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.no == no) {
+            entry.folder = folder;
+        }
+    }
+    /// The folder in the main window that was used last. Another window that was used
+    /// before does not count.
+    pub(super) fn last_folder(&self) -> Option<PathBuf> {
+        let folder = self.targets().into_iter().next()?.folder;
+        (!folder.as_os_str().is_empty()).then_some(folder)
     }
     pub(super) fn set_hidden(&mut self, no: WindowNo, hidden: bool) {
         if let Some(entry) = self.entries.iter_mut().find(|e| e.no == no) {
@@ -467,6 +481,23 @@ mod tests {
         assert_eq!(r.remove(1), (false, None));
         assert_eq!(r.remove(2), (true, None));
         assert!(r.is_empty());
+    }
+
+    #[test]
+    fn the_last_folder_is_the_one_of_the_main_window_that_was_used_last() {
+        let mut r = Registry::<u32>::default();
+        assert_eq!(r.last_folder(), None);
+        r.register(1, 10, 1, true, Kind::Main);
+        r.register(2, 20, 2, false, Kind::Main);
+        r.register(3, 30, 3, false, Kind::Tool(ToolKind::Settings));
+        r.set_folder(1, r"D:\first".into());
+        assert_eq!(r.last_folder(), None, "the second window shows no folder");
+        r.set_folder(2, r"D:\second".into());
+        assert_eq!(r.last_folder(), Some(r"D:\second".into()));
+        r.activated(1);
+        assert_eq!(r.last_folder(), Some(r"D:\first".into()));
+        r.close(1);
+        assert_eq!(r.last_folder(), Some(r"D:\second".into()));
     }
 
     #[test]

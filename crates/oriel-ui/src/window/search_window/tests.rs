@@ -12,8 +12,9 @@ use super::{
 use crate::window::{index::StatusLine, search::worker::boost_for};
 use oriel_core::{
     settings::{
-        decode_search_picks, RecentItem, Settings, SettingsStore, KEY_SEARCH_WINDOW_WEB_ENABLED,
-        KEY_SEARCH_WINDOW_WEB_JSON, SEARCH_PICKS_JSON, SEARCH_WINDOW_PICKS_JSON,
+        decode_search_picks, RecentItem, Settings, SettingsStore, KEY_SEARCH_WINDOW_COMMANDS_JSON,
+        KEY_SEARCH_WINDOW_WEB_ENABLED, KEY_SEARCH_WINDOW_WEB_JSON, SEARCH_PICKS_JSON,
+        SEARCH_WINDOW_PICKS_JSON,
     },
     test_root::TestDir,
 };
@@ -32,6 +33,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+mod commands;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -94,7 +97,10 @@ fn ready_config(snapshot: Arc<IndexSnapshot>) -> EngineConfig {
 
 fn make_store(dir: &Path) -> (PathBuf, SettingsStore) {
     let settings_file = dir.join("settings.json");
-    let store = SettingsStore::new(&Settings::default(), settings_file.clone());
+    // Looking for their programs would wake the worker once more. They have their own tests.
+    let mut settings = Settings::default();
+    settings.set_string(KEY_SEARCH_WINDOW_COMMANDS_JSON, "[]");
+    let store = SettingsStore::new(&settings, settings_file.clone());
     (settings_file, store)
 }
 

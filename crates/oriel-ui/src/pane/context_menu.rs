@@ -30,6 +30,8 @@ pub enum Cmd {
     CopyPath,
     /// Of a website.
     CopyAddress,
+    /// Of a command of the user.
+    CopyCommandLine,
     CompressToZip,
     ExtractHere,
     ExtractToFolder,
@@ -268,6 +270,8 @@ pub enum SearchResultInfo<'a> {
     Program(Option<&'a str>),
     Setting,
     Website,
+    /// One of the user's own commands.
+    Command,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FoundFileInfo<'a> {
@@ -289,6 +293,12 @@ pub fn search_result_menu(labels: &dyn Labels, info: SearchResultInfo<'_>) -> Ve
             open_item(labels),
             Node::Separator,
             item(labels, Cmd::CopyAddress, Some('H'), Some(glyph::LINK)),
+        ],
+        SearchResultInfo::Command => vec![
+            open_item(labels),
+            item(labels, Cmd::RunAsAdmin, None, Some(glyph::ADMIN)),
+            Node::Separator,
+            item(labels, Cmd::CopyCommandLine, Some('H'), Some(glyph::LINK)),
         ],
     }
 }

@@ -1083,11 +1083,15 @@ Settings_WebSearchExample	例: g 天気
 Settings_WebSearchKeyword	キーワード
 Settings_WebSearchUrl	URL
 Settings_WebSearchFormat	空白は使えません。URL は http:// または https:// で始め、{0} を含めてください。
+Settings_Commands	カスタム コマンド
+Settings_CommandLine	コマンド ライン
+Settings_CommandFormat	キーワードに空白は使えません。引用符は必ず閉じてください。{0} と {1} はプログラムの通常の引数としてのみ使えます。
 SearchWindow_ShortcutTaken	「{0}」はほかのアプリで使用されているため、検索ウィンドウは開きません。
 SearchWindow_Actions	アクション
 SearchWindow_ControlPanel	コントロール パネル
 SearchWindow_SearchWeb	{0} で「{1}」を検索
 SearchWindow_CopyAddress	Web アドレスをコピー
+SearchWindow_CopyCommandLine	コマンド ラインをコピー
 Settings_IndexBuilding	インデックス：構築中（{0} 項目）
 Settings_IndexReady	インデックス：準備完了（{0} 項目）
 Settings_IndexDisabled	インデックス：無効

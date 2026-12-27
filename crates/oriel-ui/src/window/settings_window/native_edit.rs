@@ -26,7 +26,7 @@ const OTHERS: std::ops::Range<usize> = 300..350;
 /// M9.6 uses 309 in the gallery. M9.7: 310/311 startup paths. M9.8: 312..318
 /// for Red/Orange/Yellow/Green/Blue/Purple/Gray names (Unicode scalar limit on commit).
 pub(super) fn control_id(_page: Page, index: usize, id: &str) -> usize {
-    if let Some(native_id) = web_search_rows::WEB.native_id(id) {
+    if let Some(native_id) = pair_list::native_id(id) {
         return native_id;
     }
     match id {
@@ -219,7 +219,7 @@ pub(super) fn sync() {
         }
     }
     for (index, outer, text, enabled, visible, native_id, placeholder, name, help) in &specs {
-        if (OTHERS.end..web_search_rows::WEB.first_id).contains(native_id) {
+        if (OTHERS.end..pair_list::FIRST_ID).contains(native_id) {
             continue;
         }
         if !editors
@@ -648,11 +648,13 @@ mod tests {
     }
 
     #[test]
-    fn pairs_have_two_ids_per_row_and_room_for_three_more_lists() {
-        for row in [0, 1, 13, 8192] {
-            for (offset, side) in ["left", "right"].iter().enumerate() {
-                let id = format!("search.windowWeb.{row}.{side}");
-                assert_eq!(control_id(Page::Search, 17, &id), 400 + 8 * row + offset);
+    fn pairs_have_two_ids_per_row_and_room_for_two_more_lists() {
+        for (list, first) in [("windowWeb", 400), ("windowCommands", 402)] {
+            for row in [0, 1, 13, 8192] {
+                for (column, side) in ["left", "right"].iter().enumerate() {
+                    let id = format!("search.{list}.{row}.{side}");
+                    assert_eq!(control_id(Page::Search, 17, &id), first + 8 * row + column);
+                }
             }
         }
     }
@@ -660,12 +662,13 @@ mod tests {
     #[test]
     fn native_pairs_follow_the_painted_boxes_after_scroll_at_each_dpi() {
         use crate::controls::{control_box_rect, Card, PageLayout};
-        let web = web_search_rows::WEB;
+        use oriel_core::web_search::WebSearch;
+        let web = <WebSearch as pair_list::Pair>::LIST;
         let pair = web.boxes(0, ["", ""], ["g", "https://google.com/?q={query}"]);
         let mut controls = vec![Control::new("header", "", Kind::Group)];
         controls.extend(pair);
         let mut card = Card::new(0);
-        card.rows.extend(web.rows(&controls));
+        card.rows.extend(web.box_rows(&controls));
         let layout = PageLayout::new(&controls, &[card], &[], 126., 5., 2.);
         for scale in [1., 1.5, 2.] {
             for (control, slot) in controls.iter().zip(&layout.slots).skip(1) {

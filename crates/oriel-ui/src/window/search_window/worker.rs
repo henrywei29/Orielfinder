@@ -3,19 +3,20 @@
 use super::{
     boosts::BoostTrie,
     catalog::{Catalog, CatalogKey, FoundFiles},
+    commands::{Commands, ProgramFiles},
     engine::{
         EngineConfig, Inbox, LifecycleEvent, LoadedSnapshot, PickRecord, QueryRequest, Shared,
         Wanted, MAX_QUEUED_PICKS,
     },
     found::{merged, settle_first_row, Found},
     recent::{is_blank_query, local_recent_rows, rows_from_recent_items},
-    rows::{IndexStatus, Results, Row},
+    rows::{FileTarget, IndexStatus, Results, Row},
     system_items::{LoadList, SystemItems, SystemList},
     website::Websites,
     PUBLISH_INTERVAL,
 };
 use crate::strings::Strings;
-use crate::window::{index::StatusLine, search::worker::now as current_local_time};
+use crate::window::{index::StatusLine, search::worker::now as current_local_time, split::profile};
 use oriel_core::settings::{
     decode_search_picks, RecentItem, SettingsStore, SEARCH_WINDOW_PICKS_JSON,
 };
@@ -57,6 +58,8 @@ pub(super) struct Worker {
     pinned_first: Option<Found>,
     system: SystemItems,
     websites: Option<Websites>,
+    commands: Commands,
+    is_finding_programs: bool,
 }
 
 impl Worker {
@@ -95,6 +98,8 @@ impl Worker {
             pinned_query: String::new(),
             pinned_first: None,
             websites: None,
+            commands: Commands::default(),
+            is_finding_programs: false,
         }
     }
 
@@ -134,6 +139,10 @@ impl Worker {
 
         for list in inbox.system_lists {
             self.handle_system_list(list);
+        }
+
+        if let Some(files) = inbox.program_files {
+            self.handle_program_files(files);
         }
 
         if inbox.index_changed {
@@ -253,9 +262,13 @@ impl Worker {
         self.recent_rows = local_recent_rows(&self.store);
         self.request_merged_recent();
         self.websites = None;
+        self.commands.clear();
         if wanted == Wanted::Everything {
+            let settings = self.store.snapshot();
             self.load_system_lists();
-            self.websites = Websites::from_settings(&self.store.snapshot(), strings);
+            self.websites = Websites::from_settings(&settings, strings);
+            self.commands.reload(&settings);
+            self.find_programs();
         }
 
         if let Some(active) = self.active_catalog.as_mut() {
@@ -502,6 +515,40 @@ impl Worker {
         }
     }
 
+    /// Somebody can have installed a program since the last time. This takes long if one of
+    /// them is on a server that is gone.
+    fn find_programs(&mut self) {
+        let programs = self.commands.programs();
+        if self.is_finding_programs || programs.is_empty() {
+            return;
+        }
+        let find = self.config.program_finder.clone();
+        let (shared, wake) = (self.shared.clone(), self.wake_tx.clone());
+        let thread = std::thread::Builder::new()
+            .name("oriel-search-programs".into())
+            .spawn(move || {
+                let find_file = |program: String| {
+                    let file = find(&program).map(|path| {
+                        let is_dir = path.is_dir();
+                        FileTarget::at(path, is_dir)
+                    });
+                    (program, file)
+                };
+                let files = programs.into_iter().map(find_file).collect();
+                let mut inbox = shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
+                inbox.program_files = Some(files);
+                drop(inbox);
+                let _ = wake.try_send(());
+            });
+        self.is_finding_programs = thread.is_ok();
+    }
+
+    fn handle_program_files(&mut self, files: ProgramFiles) {
+        self.is_finding_programs = false;
+        self.commands.accept(files);
+        self.reanswer_text_query();
+    }
+
     fn accept_query(&mut self, request: QueryRequest) {
         if !self.picks_loaded {
             self.reload_picks_from_store();
@@ -612,13 +659,12 @@ impl Worker {
         let mut all = self.find_everything(&request.text, now, files);
         let complete = self.has_everything_arrived();
         let first = settle_first_row(&mut all, complete, self.pinned_first.take());
-        let websites = self.websites.as_ref();
-        let website = websites.and_then(|websites| websites.row_for(&request.text));
+        let keyword_rows = self.rows_for_keywords(&request.text);
 
         self.mark_query_answered();
         self.pinned_first = first.kept;
         let entries = self.searched_entries();
-        if website.is_none() && all.is_empty() && entries == 0 && !complete {
+        if keyword_rows.is_empty() && all.is_empty() && entries == 0 && !complete {
             // Saying that there is nothing would be wrong, so the old results stay.
             return;
         }
@@ -627,9 +673,9 @@ impl Worker {
             generation: request.generation,
             text: request.text,
             total_matches: total_files,
-            first_is_settled: website.is_some()
+            first_is_settled: !keyword_rows.is_empty()
                 || (first.is_settled && !self.is_waiting_for_programs()),
-            rows: website
+            rows: keyword_rows
                 .into_iter()
                 .chain(all.into_iter().map(|found| found.row))
                 .collect(),
@@ -642,6 +688,17 @@ impl Worker {
             None => "unavailable",
         };
         self.publish(results, entries, source);
+    }
+
+    /// Somebody who writes a keyword means exactly this, so these rows are the first.
+    fn rows_for_keywords(&self, text: &str) -> Vec<Row> {
+        let open_folder = || (self.config.open_folder)().or_else(profile);
+        let command = self
+            .commands
+            .row_for(text, || open_folder().unwrap_or_default());
+        let websites = self.websites.as_ref();
+        let website = websites.and_then(|websites| websites.row_for(text));
+        command.into_iter().chain(website).collect()
     }
 
     fn find_files(&mut self, text: &str, now: LocalDateTime) -> Option<FoundFiles> {
@@ -782,5 +839,9 @@ fn inbox_has_newer_query(shared: &Shared) -> bool {
 impl Worker {
     pub(super) fn is_loading_snapshot(&self) -> bool {
         self.snapshot_loading
+    }
+
+    pub(super) fn is_finding_programs(&self) -> bool {
+        self.is_finding_programs
     }
 }

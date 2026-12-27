@@ -5,6 +5,7 @@ mod pages;
 mod recovery;
 pub mod schema;
 use crate::{
+    custom_command::{commands_from_json, usual_commands, CustomCommand},
     language::Lang,
     web_search::{searches_from_json, usual_searches, WebSearch},
 };
@@ -43,6 +44,7 @@ pub const KEY_SEARCH_WINDOW_SHORTCUT: &str = "SearchWindowShortcut";
 pub const KEY_SEARCH_WINDOW_IGNORE_FULLSCREEN: &str = "SearchWindowIgnoreFullscreen";
 pub const KEY_SEARCH_WINDOW_WEB_ENABLED: &str = "SearchWindowWebEnabled";
 pub const KEY_SEARCH_WINDOW_WEB_JSON: &str = "SearchWindowWebJson";
+pub const KEY_SEARCH_WINDOW_COMMANDS_JSON: &str = "SearchWindowCommandsJson";
 
 impl Settings {
     pub fn zip_legacy_code_page(&self) -> u32 {
@@ -76,6 +78,11 @@ impl Settings {
         self.string_value(KEY_SEARCH_WINDOW_WEB_JSON)
             .and_then(searches_from_json)
             .unwrap_or_else(|| usual_searches(language))
+    }
+    pub fn custom_commands(&self) -> Vec<CustomCommand> {
+        self.string_value(KEY_SEARCH_WINDOW_COMMANDS_JSON)
+            .and_then(commands_from_json)
+            .unwrap_or_else(usual_commands)
     }
     fn index_paths(&self, key: &str) -> Option<Vec<PathBuf>> {
         let parsed;
@@ -1725,6 +1732,24 @@ mod search_window_settings_tests {
         }
         settings.set_bool(KEY_SEARCH_WINDOW_WEB_ENABLED, false);
         assert!(!settings.search_window_web_enabled());
+    }
+
+    #[test]
+    fn the_usual_commands_are_there_until_the_user_changes_them() {
+        let mut settings = Settings::default();
+        let usual = usual_commands();
+        assert_eq!(settings.custom_commands(), usual);
+        let spec = schema::find(KEY_SEARCH_WINDOW_COMMANDS_JSON).unwrap();
+        assert!(spec.backup);
+        for (saved, expected) in [
+            (r#"[["ed","notepad.exe"]]"#, 1),
+            ("[]", 0),
+            ("", usual.len()),
+        ] {
+            assert_eq!(spec.normalize(saved.into()), saved);
+            settings.set_string(KEY_SEARCH_WINDOW_COMMANDS_JSON, saved);
+            assert_eq!(settings.custom_commands().len(), expected);
+        }
     }
 
     #[test]

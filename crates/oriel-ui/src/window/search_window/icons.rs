@@ -2,7 +2,7 @@
 
 use super::{
     layout::BoxDip,
-    rows::{FileTarget, Row},
+    rows::{name_in_path, FileTarget, Row},
 };
 use crate::{
     pane::icons::{IconStore, IconType, FILE_KEY},
@@ -136,7 +136,7 @@ impl KnownIcons {
             && rows
                 .iter()
                 .zip(&self.rows)
-                .all(|(new, old)| new.address() == old.address);
+                .all(|(new, old)| old.belongs_to(new));
         if same_rows && source == self.source {
             return;
         }
@@ -208,8 +208,8 @@ fn ask_for_item(request: &mut IconRequest, rows: &[IconRow]) {
 
 impl IconRow {
     fn new(row: &Row) -> Self {
-        let icon = match (row.file(), row.item()) {
-            (Some(file), _) => Some(RowIcon::of_file(&row.name, file)),
+        let icon = match (row.icon_file(), row.item()) {
+            (Some(file), _) => Some(RowIcon::of_file(file)),
             (None, Some(item)) => Some(RowIcon::of_item(item)),
             (None, None) => None,
         };
@@ -218,13 +218,22 @@ impl IconRow {
             icon,
         }
     }
+
+    /// The program of a command can be found while its row is on the screen. Only then does
+    /// the row have an icon.
+    fn belongs_to(&self, row: &Row) -> bool {
+        self.address == row.address() && self.icon.is_none() == row.glyph().is_some()
+    }
 }
 
 impl RowIcon {
-    fn of_file(name: &str, file: &FileTarget) -> Self {
+    fn of_file(file: &FileTarget) -> Self {
         let path = file.path.clone();
         let (folder, entry) = match path.parent() {
-            Some(folder) => (folder.to_owned(), entry(name, file.attributes)),
+            Some(folder) => (
+                folder.to_owned(),
+                entry(&name_in_path(&path), file.attributes),
+            ),
             None => {
                 let attributes = file.attributes | FILE_ATTRIBUTE_SYSTEM;
                 (PathBuf::new(), entry(&path.to_string_lossy(), attributes))
@@ -257,6 +266,7 @@ fn entry(name: &str, attributes: u32) -> Entry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oriel_core::{command_line::ReadyCommand, custom_command::CustomCommand};
     use std::path::Path;
 
     const FILE: u32 = 0x20;
@@ -318,6 +328,25 @@ mod tests {
         let batch = known.missing(0..1).unwrap();
         assert_eq!(batch.len(), 1);
         assert!(matches!(batch[0].source, IconSource::Folder));
+    }
+
+    #[test]
+    fn a_command_has_an_icon_as_soon_as_its_program_is_found() {
+        let command = CustomCommand::from_fields("tool", "tool.exe").unwrap();
+        let ready = ReadyCommand {
+            line: command.line().clone(),
+            texts: Vec::new(),
+            folder: PathBuf::new(),
+        };
+        let path = PathBuf::from(r"C:\Tools\tool.exe");
+        let file = FileTarget::at(path.clone(), false);
+        let mut known = KnownIcons::default();
+        known.show(&[Row::command(ready.clone(), None)], RowSource::Index);
+        assert!(known.rows[0].icon.is_none());
+        assert!(paths_in(known.missing(0..1)).is_empty());
+
+        known.show(&[Row::command(ready, Some(file))], RowSource::Index);
+        assert_eq!(paths_in(known.missing(0..1)), [path]);
     }
 
     #[test]

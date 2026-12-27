@@ -1496,6 +1496,8 @@ unsafe extern "system" fn dispatch_window_message(
                         a.on_pane(id, |p, ctx| p.refresh_recent(ctx));
                     }
                     a.request_sidebar_totals();
+                } else {
+                    a.publish_folder();
                 }
                 changed(a, true);
             });

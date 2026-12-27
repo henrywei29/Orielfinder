@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     pane::{
-        context_menu::{search_result_menu, Cmd, FoundFileInfo, SearchResultInfo},
+        context_menu::{runs_as_admin, search_result_menu, Cmd, FoundFileInfo, SearchResultInfo},
         menus::{Origin, Popup},
     },
     window::{file_dialog_picker::FoundItem, hub, platform::strings, popup},
@@ -96,6 +96,10 @@ impl SearchWindow {
     pub fn act(&mut self, RowAction { action, row }: RowAction) {
         match action {
             Action::Open => self.run_command(&Cmd::Open, row),
+            Action::OpenAsAdmin if self.rows().get(row).is_some_and(can_start_as_admin) => {
+                self.run_command(&Cmd::RunAsAdmin, row)
+            }
+            Action::OpenAsAdmin => {}
             Action::Reveal => self.run_command(&Cmd::OpenContainingFolder, row),
             Action::Menu => {
                 let boxes = self.surface.layout.row(row, self.list.scroll());
@@ -110,9 +114,7 @@ impl SearchWindow {
         let Some(row) = self.rows().get(index).cloned() else {
             return;
         };
-        let was_chosen = matches!(command, Cmd::Open | Cmd::OpenContainingFolder)
-            && !matches!(row.target, Target::Website(_));
-        if let (true, Some(results)) = (was_chosen, &self.results) {
+        if let (true, Some(results)) = (is_choice(command, &row), &self.results) {
             self.engine.record_pick(&results.text, &row.address());
         }
         if *command == Cmd::Open && self.give_to_dialog(&row) {
@@ -186,10 +188,35 @@ fn is_repeated(message: &MSG) -> bool {
     message.lParam.0 & WAS_DOWN_BEFORE != 0
 }
 
+/// Whether the search learns from this what the user means with the text. The rows for a
+/// keyword are the first anyway, and what the user has typed behind it is not kept.
+fn is_choice(command: &Cmd, row: &Row) -> bool {
+    let is_for_keyword = matches!(row.target, Target::Website(_) | Target::Command(_));
+    let is_opened = matches!(
+        command,
+        Cmd::Open | Cmd::RunAsAdmin | Cmd::OpenContainingFolder
+    );
+    is_opened && !is_for_keyword
+}
+
+/// The same rows that have this in their menu. Programs from the Store have no file that
+/// would tell, so Windows has to say if it cannot.
+fn can_start_as_admin(row: &Row) -> bool {
+    match &row.target {
+        Target::File(file) => runs_as_admin(&file.extension),
+        Target::Program(program) => {
+            let file = program.file.as_deref();
+            file.is_none_or(|file| runs_as_admin(extension_of(file)))
+        }
+        Target::Command(_) => true,
+        Target::Setting(_) | Target::Website(_) => false,
+    }
+}
+
 /// Copying opens nothing, so the user goes on where they were before.
 fn closing_after(command: &Cmd) -> Closing {
     match command {
-        Cmd::Copy | Cmd::CopyPath | Cmd::CopyAddress => Closing::Dismissed,
+        Cmd::Copy | Cmd::CopyPath | Cmd::CopyAddress | Cmd::CopyCommandLine => Closing::Dismissed,
         _ => Closing::ResultOpened,
     }
 }
@@ -207,6 +234,7 @@ fn menu_info(row: &Row) -> SearchResultInfo<'_> {
         }
         Target::Setting(_) => SearchResultInfo::Setting,
         Target::Website(_) => SearchResultInfo::Website,
+        Target::Command(_) => SearchResultInfo::Command,
     }
 }
 
@@ -228,6 +256,87 @@ fn modifiers() -> Modifiers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::window::search_window::rows::Setting;
+    use oriel_core::{command_line::ReadyCommand, custom_command::CustomCommand};
+    use oriel_shell::{
+        system_items::{Program, WindowsSetting},
+        ItemId,
+    };
+    use std::sync::Arc;
+
+    fn row_for(target: Target) -> Row {
+        let (name, matched_utf16) = (String::new(), Vec::new());
+        Row {
+            name,
+            matched_utf16,
+            target,
+        }
+    }
+
+    fn program(file: Option<&str>) -> Row {
+        row_for(Target::Program(Arc::new(Program {
+            name: "Editor".into(),
+            app_id: "editor".into(),
+            file: file.map(PathBuf::from),
+            item: ItemId::desktop_for_test(),
+        })))
+    }
+
+    fn command() -> Row {
+        let command = CustomCommand::from_fields("tool", "tool.exe").unwrap();
+        let ready = ReadyCommand {
+            line: command.line().clone(),
+            texts: Vec::new(),
+            folder: PathBuf::new(),
+        };
+        Row::command(ready, None)
+    }
+
+    fn setting() -> Row {
+        row_for(Target::Setting(Arc::new(Setting::Windows(
+            WindowsSetting {
+                name: "Display".into(),
+                link: "ms-settings:display".into(),
+                glyph: None,
+                is_page: true,
+                keywords: Default::default(),
+            },
+        ))))
+    }
+
+    fn website() -> Row {
+        row_for(Target::Website("https://example.com".into()))
+    }
+
+    #[test]
+    fn only_programs_and_commands_start_as_administrator() {
+        const FOLDER: u32 = 0x10;
+        for (row, expected) in [
+            (command(), true),
+            (program(Some(r"C:\Editor\editor.exe")), true),
+            (program(Some(r"C:\Editor\help.chm")), false),
+            (program(None), true),
+            (Row::at(r"D:\setup.EXE", 0), true),
+            (Row::at(r"D:\run.cmd", 0), true),
+            (Row::at(r"D:\notes.txt", 0), false),
+            (Row::at(r"D:\folder.exe", FOLDER), false),
+            (setting(), false),
+            (website(), false),
+        ] {
+            assert_eq!(can_start_as_admin(&row), expected, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn the_search_learns_from_what_is_opened_but_not_from_keywords() {
+        let file = Row::at(r"D:\setup.exe", 0);
+        for command in [Cmd::Open, Cmd::RunAsAdmin, Cmd::OpenContainingFolder] {
+            assert!(is_choice(&command, &file), "{command:?}");
+            assert!(!is_choice(&command, &self::command()), "{command:?}");
+            assert!(!is_choice(&command, &website()), "{command:?}");
+        }
+        assert!(!is_choice(&Cmd::CopyPath, &file));
+    }
 
     fn info(path: &str) -> (bool, bool) {
         match menu_info(&Row::at(path, 0)) {
@@ -246,7 +355,7 @@ mod tests {
 
     #[test]
     fn after_copying_the_user_is_back_where_they_were() {
-        for command in [Cmd::Copy, Cmd::CopyPath] {
+        for command in [Cmd::Copy, Cmd::CopyPath, Cmd::CopyCommandLine] {
             assert_eq!(closing_after(&command), Closing::Dismissed);
         }
         for command in [Cmd::Open, Cmd::OpenContainingFolder, Cmd::Properties] {
