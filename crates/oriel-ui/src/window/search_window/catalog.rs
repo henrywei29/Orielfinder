@@ -2,17 +2,20 @@
 
 use super::{
     boosts::{BoostTable, BoostTrie},
+    engine::Wanted,
     found::Found,
     rows::row_from_corpus,
+    system_items::is_setup_or_removal,
     SEARCH_RESULT_LIMIT,
 };
 use crate::window::search::worker::entry_flags;
 use oriel_fs::index::{IndexSnapshot, Subtree};
 use oriel_search::{
-    AppendEntry, Corpus, EntryId, LocalDateTime, Picks, SavedFilters, SearchHooks, SearchQuery,
-    Session, Standing,
+    AppendEntry, Corpus, EntryId, LocalDateTime, MatchClass, Picks, SavedFilters, SearchHooks,
+    SearchQuery, SearchResult, Session, Standing,
 };
 use std::{
+    collections::HashMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -21,6 +24,92 @@ use std::{
 pub(super) struct CatalogKey {
     pub content_version: u64,
     pub show_hidden: bool,
+}
+
+/// The integer part of the search window's tie-breaker. Higher comes first.
+#[derive(Clone, Copy)]
+enum FileTier {
+    DocumentOrComponent,
+    Ordinary,
+    Launchable,
+}
+
+impl FileTier {
+    fn of(name: &str, is_dir: bool) -> Self {
+        let Some((stem, extension)) = name.rsplit_once('.') else {
+            return Self::Ordinary;
+        };
+        if is_dir || stem.is_empty() {
+            return Self::Ordinary;
+        }
+        // Most extensions are already lowercase, even in a large index.
+        let lowercase;
+        let extension = if extension.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            lowercase = extension.to_ascii_lowercase();
+            lowercase.as_str()
+        } else {
+            extension
+        };
+        match extension {
+            "exe" | "lnk" | "bat" | "cmd" | "msi" | "appref-ms" => {
+                if is_setup_or_removal(stem) {
+                    Self::Ordinary
+                } else {
+                    Self::Launchable
+                }
+            }
+            "ppt" | "pptx" | "pptm" | "pps" | "ppsx" | "xls" | "xlsx" | "xlsm" | "xlsb" | "csv"
+            | "doc" | "docx" | "docm" | "dll" | "pdb" | "sys" | "lib" | "obj" => {
+                Self::DocumentOrComponent
+            }
+            _ => Self::Ordinary,
+        }
+    }
+}
+
+/// Only strip a trailing architecture marker, never arbitrary product digits.
+fn stem_without_bitness(file_name: &str) -> Option<&str> {
+    let (stem, _) = file_name.rsplit_once('.')?;
+    if stem.eq_ignore_ascii_case("base64") {
+        return None;
+    }
+    for suffix in ["win64", "win32", "x64", "x86", "64", "32"] {
+        let Some(start) = stem.len().checked_sub(suffix.len()) else {
+            continue;
+        };
+        if stem
+            .get(start..)
+            .is_some_and(|s| s.eq_ignore_ascii_case(suffix))
+        {
+            let name = stem[..start].trim_end_matches(['-', '_', ' ']);
+            return (!name.is_empty() && !is_setup_or_removal(name)).then_some(name);
+        }
+    }
+    None
+}
+
+#[test]
+fn bitness_must_leave_a_nonempty_application_name() {
+    for name in [
+        "64.exe",
+        "32.exe",
+        "x64.exe",
+        "_x86.exe",
+        "-win64.exe",
+        "base64.exe",
+    ] {
+        assert_eq!(stem_without_bitness(name), None, "{name}");
+    }
+    assert_eq!(stem_without_bitness("录屏-x64.exe"), Some("录屏"));
+}
+
+fn use_file_tiers(wanted: Wanted, query: &SearchQuery, text: &str) -> bool {
+    // A bare .xlsx or a prefix like ppt: can still be a name to the parser.
+    wanted == Wanted::Everything
+        && query.is_plain_name()
+        && !text
+            .split_whitespace()
+            .any(|word| word.starts_with('.') || word.contains([':', '：']))
 }
 
 #[derive(Default)]
@@ -40,6 +129,8 @@ pub(super) struct Catalog {
     started_at: Instant,
     corpus: Corpus,
     attributes: Vec<u32>,
+    mixed_boosts: Vec<f32>,
+    launchers_by_stem: HashMap<String, Vec<EntryId>>,
     boosts: BoostTable,
     session: Session,
     build: Option<ActiveBuild>,
@@ -62,6 +153,8 @@ impl Catalog {
             started_at,
             corpus: Corpus::default(),
             attributes: Vec::new(),
+            mixed_boosts: Vec::new(),
+            launchers_by_stem: HashMap::new(),
             boosts: BoostTable::new(boost_trie),
             session: Session::default(),
             build: Some(ActiveBuild { snapshot, cursor }),
@@ -90,6 +183,16 @@ impl Catalog {
 
     pub(super) fn recompute_boosts(&mut self, boost_trie: BoostTrie) {
         self.boosts.recompute(boost_trie, &self.corpus);
+        self.refresh_mixed_boosts(0);
+    }
+
+    // SearchHooks compares one number after pick and match class. The integer part
+    // keeps the tier. Only the fraction changes when recent items (0..=1) change.
+    fn refresh_mixed_boosts(&mut self, start: usize) {
+        for (index, value) in self.mixed_boosts.iter_mut().enumerate().skip(start) {
+            let recent = self.boosts.get(EntryId(index as u32));
+            *value = value.trunc() + recent / 2.0;
+        }
     }
 
     /// Ingest batches from `IndexSnapshot::everything` until `budget` elapses or the cursor finishes.
@@ -121,19 +224,33 @@ impl Catalog {
             return;
         }
         self.attributes.reserve(batch.len());
+        let start = self.mixed_boosts.len();
+        self.mixed_boosts.reserve(batch.len());
         let mut entries = Vec::with_capacity(batch.len());
         for row in batch {
             debug_assert_eq!(row.id, self.corpus.len() + entries.len());
             let parent = row.parent.map(|p| EntryId(p as u32));
             self.attributes.push(row.attributes);
+            let flags = entry_flags(row.attributes);
+            let tier = FileTier::of(row.name.as_str(), flags.is_dir());
+            if matches!(tier, FileTier::Launchable) {
+                if let Some(name) = stem_without_bitness(row.name.as_str()) {
+                    self.launchers_by_stem
+                        .entry(name.to_uppercase())
+                        .or_default()
+                        .push(EntryId(row.id as u32));
+                }
+            }
+            self.mixed_boosts.push(f32::from(tier as u8));
             let mut entry = AppendEntry::new(row.name, parent);
-            entry.flags = entry_flags(row.attributes);
+            entry.flags = flags;
             entry.size = row.size;
             entry.modified = row.modified;
             entries.push(entry);
         }
         let _ = self.corpus.append_batch(entries);
         self.boosts.extend_to(&self.corpus);
+        self.refresh_mixed_boosts(start);
     }
 
     /// Run `text` against the current corpus. Returns `None` when `superseded()` becomes true
@@ -144,6 +261,7 @@ impl Catalog {
         now: LocalDateTime,
         picks: &Picks,
         filters: &SavedFilters,
+        wanted: Wanted,
         superseded: impl Fn() -> bool,
     ) -> Option<RankedFiles> {
         let parsed = SearchQuery::parse_with_filters(text, now, filters);
@@ -151,10 +269,19 @@ impl Catalog {
             return Some(RankedFiles::default());
         }
 
-        let boosts = &self.boosts;
+        let use_tiers = use_file_tiers(wanted, &parsed, text);
+        // These entries already match by prefix and count towards total_matches.
+        // Keep them independently so even a full page of exact names cannot evict them.
+        let launchers = if use_tiers && !self.launchers_by_stem.is_empty() {
+            self.launchers_by_stem.get(&text.trim().to_uppercase())
+        } else {
+            None
+        };
+        let mixed = |id: EntryId| self.mixed_boosts[id.0 as usize];
+        let recent = |id| self.boosts.get(id);
         let hooks = SearchHooks {
             filters,
-            boost: &|id| boosts.get(id),
+            boost: if use_tiers { &mixed } else { &recent },
             picks: Some(picks),
             limit: SEARCH_RESULT_LIMIT,
             ranked: SEARCH_RESULT_LIMIT,
@@ -171,7 +298,14 @@ impl Catalog {
             .and_then(|picked_path| self.corpus.find_relative(picked_path));
         let ranked = self.session.results();
         let mut files = Vec::with_capacity(ranked.len());
-        for result in ranked {
+        let ordinary = ranked.iter().copied().filter(|result| {
+            !launchers.is_some_and(|ids| ids.binary_search(&result.entry).is_ok())
+        });
+        let exact = launchers.into_iter().flatten().map(|&entry| SearchResult {
+            entry,
+            class: MatchClass::Exact,
+        });
+        for result in ordinary.chain(exact) {
             let attrs = self
                 .attributes
                 .get(result.entry.0 as usize)
@@ -179,16 +313,20 @@ impl Catalog {
                 .unwrap_or(0);
             if let Some(row) = row_from_corpus(&self.corpus, result.entry, attrs, &parsed) {
                 let is_picked = picked_entry == Some(result.entry);
-                let boost = boosts.get(result.entry);
                 let found = Found {
                     row,
                     class: result.class,
                     is_picked,
                     program: None,
                 };
-                let standing = Standing::new(&self.corpus, *result, is_picked, boost);
+                let standing =
+                    Standing::new(&self.corpus, result, is_picked, (hooks.boost)(result.entry));
                 files.push((standing, found));
             }
+        }
+        if launchers.is_some() {
+            files.sort_by(|(a, _), (b, _)| a.cmp(b));
+            files.truncate(SEARCH_RESULT_LIMIT);
         }
         (!superseded()).then_some(RankedFiles {
             files,

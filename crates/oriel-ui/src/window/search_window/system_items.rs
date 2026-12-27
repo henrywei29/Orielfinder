@@ -260,8 +260,8 @@ impl SystemItems {
 fn program_rank(program: &Program, normalized_query: &str, class: MatchClass) -> ProgramRank {
     if class == MatchClass::Tolerant {
         ProgramRank::Tolerant
-    } else if is_uninstaller(program) {
-        ProgramRank::Uninstaller
+    } else if is_uninstaller(program) || is_setup_or_removal(&program.name) {
+        ProgramRank::SetupOrRemoval
     } else if !normalized_query.is_empty()
         && normalize_pick_query(&program.name) == normalized_query
     {
@@ -269,6 +269,18 @@ fn program_rank(program: &Program, normalized_query: &str, class: MatchClass) ->
     } else {
         ProgramRank::Matching
     }
+}
+
+/// The same labels occur on Start menu entries and on downloaded files.
+pub(super) fn is_setup_or_removal(name: &str) -> bool {
+    name.contains("安装")
+        || name.contains("卸载")
+        || name.split(|ch: char| !ch.is_alphanumeric()).any(|word| {
+            ["setup", "install", "installer"]
+                .iter()
+                .any(|label| word.eq_ignore_ascii_case(label))
+                || strip_prefix_ignore_case(word, "unins").is_some()
+        })
 }
 
 pub(super) fn is_uninstaller(program: &Program) -> bool {

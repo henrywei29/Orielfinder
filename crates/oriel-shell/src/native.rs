@@ -237,18 +237,41 @@ pub(crate) fn file_index(path: &Path) -> Result<i32> {
 }
 
 pub(crate) fn open(path: &Path) -> Result<()> {
+    with_open_info(path, |execute| {
+        // SAFETY: STA initialized; all strings/output remain live throughout NOASYNC call.
+        // No process handle is requested; no ownership needs releasing afterwards.
+        unsafe { ShellExecuteExW(execute) }
+    })
+}
+
+fn with_open_info(
+    path: &Path,
+    run: impl FnOnce(&mut SHELLEXECUTEINFOW) -> Result<()>,
+) -> Result<()> {
     let name = wide(path.as_os_str())?;
+    // Some executables resolve their resources relative to their working directory.
+    let directory = path
+        .parent()
+        .filter(|parent| {
+            parent.is_absolute()
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+        })
+        .map(|parent| wide(parent.as_os_str()))
+        .transpose()?;
     let mut execute = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
         lpVerb: w!("open"),
         lpFile: PCWSTR(name.as_ptr()),
+        lpDirectory: directory
+            .as_ref()
+            .map_or(PCWSTR::null(), |dir| PCWSTR(dir.as_ptr())),
         nShow: SW_SHOWNORMAL.0,
         ..Default::default()
     };
-    // SAFETY: STA initialized; all strings/output remain live throughout NOASYNC call.
-    // No process handle is requested; no ownership needs releasing afterwards.
-    unsafe { ShellExecuteExW(&mut execute) }
+    run(&mut execute)
 }
 
 pub(crate) fn image_list_for(px: u32) -> i32 {
@@ -364,6 +387,27 @@ impl Native {
 mod tests {
     use super::*;
     use std::os::windows::ffi::OsStringExt;
+
+    #[test]
+    fn executable_opens_in_its_own_directory() {
+        for (path, expected) in [
+            (r"D:\Test App\bin\app.EXE", Some(r"D:\Test App\bin")),
+            (r"D:\app.exe", Some(r"D:\")),
+            (r"D:\Test App\doc.txt", None),
+            (r"D:\Test App\link.lnk", None),
+            ("app.exe", None),
+        ] {
+            with_open_info(Path::new(path), |info| {
+                let actual = (!info.lpDirectory.is_null()).then(|| {
+                    // SAFETY: with_open_info owns the terminated buffer during this call.
+                    unsafe { info.lpDirectory.to_string().unwrap() }
+                });
+                assert_eq!(actual.as_deref(), expected, "{path}");
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
 
     #[test]
     fn list_choice_never_uses_small_for_20_or_24() {

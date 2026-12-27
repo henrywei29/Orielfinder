@@ -124,6 +124,21 @@ fn unc_pick_precedes_a_local_match_and_preserves_the_containing_folder() {
 }
 
 #[test]
+fn file_priority_is_the_same_across_indexes() {
+    let dir = TestDir::new("imp064", "indexes");
+    let (_, store) = make_store(dir.path());
+    let indexes = Indexes::of(
+        snapshot_of(r"C:\", &[file("obs.md"), file("obs.dll")], 1),
+        snapshot_of(r"E:\", &[file("obs.appref-ms"), file("obs64.exe")], 2),
+    );
+    let mut h = indexes.open(store, &PerfLog::default());
+    assert_eq!(
+        names(&search(&mut h, "obs")),
+        ["obs64.exe", "obs.appref-ms", "obs.md", "obs.dll"]
+    );
+}
+
+#[test]
 fn files_of_two_indexes_come_in_the_order_of_a_single_one() {
     let main = [
         file("report"),

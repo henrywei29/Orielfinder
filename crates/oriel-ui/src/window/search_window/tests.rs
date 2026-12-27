@@ -35,6 +35,7 @@ use std::{
 };
 
 mod commands;
+mod file_priority;
 mod saved_filters;
 mod several_indexes;
 mod suggestions;

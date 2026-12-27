@@ -10,8 +10,8 @@ pub(super) enum ProgramRank {
     ExactName,
     /// Its name contains the search text (including pinyin or initials).
     Matching,
-    /// An uninstaller whose name contains the search text.
-    Uninstaller,
+    /// Installers and uninstallers follow the application itself.
+    SetupOrRemoval,
     /// Matched only by tolerating a typo: stays in the normal order with files.
     Tolerant,
 }
@@ -23,7 +23,7 @@ enum Priority {
     ExactProgram,
     Picked,
     Program,
-    Uninstaller,
+    SetupOrRemoval,
     Other,
 }
 
@@ -41,7 +41,7 @@ pub(super) struct Found {
 enum Steadiness {
     Prefix,
     Exact,
-    Uninstaller,
+    SetupOrRemoval,
     Program,
     Picked,
     ExactProgram,
@@ -54,7 +54,7 @@ impl Found {
             Some(ProgramRank::ExactName) => Priority::ExactProgram,
             _ if self.is_picked => Priority::Picked,
             Some(ProgramRank::Matching) => Priority::Program,
-            Some(ProgramRank::Uninstaller) => Priority::Uninstaller,
+            Some(ProgramRank::SetupOrRemoval) => Priority::SetupOrRemoval,
             Some(ProgramRank::Tolerant) | None => Priority::Other,
         }
     }
@@ -64,7 +64,7 @@ impl Found {
             Priority::PickedExactProgram | Priority::ExactProgram => Some(Steadiness::ExactProgram),
             Priority::Picked => Some(Steadiness::Picked),
             Priority::Program => Some(Steadiness::Program),
-            Priority::Uninstaller => Some(Steadiness::Uninstaller),
+            Priority::SetupOrRemoval => Some(Steadiness::SetupOrRemoval),
             Priority::Other => match self.class {
                 MatchClass::Exact => Some(Steadiness::Exact),
                 MatchClass::Prefix => Some(Steadiness::Prefix),
@@ -277,7 +277,7 @@ mod tests {
         let matching_pre = program("微信输入法", ProgramRank::Matching, MatchClass::Prefix);
         let uninstaller = program(
             "Uninstall Listary",
-            ProgramRank::Uninstaller,
+            ProgramRank::SetupOrRemoval,
             MatchClass::Exact,
         );
         let exact_file = found("微信", MatchClass::Exact);

@@ -3,6 +3,7 @@
 use super::{
     boosts::BoostTrie,
     catalog::{Catalog, CatalogKey, RankedFiles},
+    engine::Wanted,
     found::Found,
 };
 use crate::window::index::IndexId;
@@ -213,6 +214,7 @@ impl Catalogs {
         now: LocalDateTime,
         picks: &Picks,
         filters: &SavedFilters,
+        wanted: Wanted,
         superseded: impl Fn() -> bool,
     ) -> Option<FoundFiles> {
         let mut found = Vec::with_capacity(self.all.len());
@@ -221,7 +223,7 @@ impl Catalogs {
             .iter_mut()
             .filter_map(|index| index.active.as_mut())
         {
-            found.push(catalog.evaluate(text, now, picks, filters, &superseded)?);
+            found.push(catalog.evaluate(text, now, picks, filters, wanted, &superseded)?);
         }
         Some(mixed(found))
     }

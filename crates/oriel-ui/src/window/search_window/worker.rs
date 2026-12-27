@@ -731,8 +731,14 @@ impl Worker {
             self.last_status = (self.config.status_source)();
         }
         let has_newer_query = || inbox_has_newer_query(&self.shared);
-        self.catalogs
-            .evaluate(text, now, &self.picks, &self.filters, has_newer_query)
+        self.catalogs.evaluate(
+            text,
+            now,
+            &self.picks,
+            &self.filters,
+            self.wanted,
+            has_newer_query,
+        )
     }
 
     /// Among equally good matches programs come first, then settings, then files.
