@@ -819,6 +819,7 @@ mod remote_tests {
     use super::*;
     #[test]
     fn remote_preview_keeps_listing_metadata_and_never_requests_content_hash_or_shell_icon() {
+        let _language = crate::test_language::ProcessLanguage::capture();
         let now = Instant::now();
         for name in ["note.txt", "image.png", "program.exe", "document.pdf"] {
             let request = Request {
@@ -1005,6 +1006,7 @@ mod archive_tests {
     }
     #[test]
     fn archive_panel_and_quick_look_share_size_type_and_error_cards() {
+        let _language = crate::test_language::ProcessLanguage::capture();
         for quick_look in [false, true] {
             for (name, size, kind) in [
                 ("big.txt", 16 * 1024 * 1024 + 1, PreviewType::Generic),
