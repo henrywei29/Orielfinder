@@ -10,6 +10,7 @@ use oriel_preview::{
 #[path = "../uia/quicklook.rs"]
 mod accessibility;
 mod actions;
+mod for_search;
 mod image_text;
 mod ink;
 mod native;
@@ -18,6 +19,8 @@ mod pdf_reader;
 pub(in crate::window) use accessibility::{
     accessibility_access, accessibility_action, accessibility_ready,
 };
+pub(in crate::window) use for_search::{answer_search_window, Answer};
+pub(crate) use for_search::{Ask, Caller, Item, SearchPreview};
 #[cfg(not(feature = "release"))]
 mod test_hook;
 
@@ -85,13 +88,11 @@ impl<'a> SelectionSource<'a> {
 
     fn snapshot(&self) -> Option<Selected> {
         let model = self.model;
-        if oriel_core::location::VirtualLocation::from_path(&model.root)
-            .is_some_and(|l| l.kind() != oriel_core::location::LocationKind::Archive)
-        {
+        if !can_show(&model.root) {
             return None;
         }
         Some(Selected {
-            stamp: self.stamp(),
+            source: Source::MainWindow(self.stamp()),
             siblings: Siblings::new(model.position(self.row)?, model.indices.len())?,
             target: Target {
                 path: model.path_of(self.row)?,
@@ -103,7 +104,36 @@ impl<'a> SelectionSource<'a> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Folders of this computer and inside archives, but nothing that has to be downloaded.
+pub(in crate::window) fn can_show(path: &std::path::Path) -> bool {
+    use oriel_core::location::{LocationKind, VirtualLocation};
+    VirtualLocation::from_path(path).is_none_or(|location| location.kind() == LocationKind::Archive)
+}
+
+/// Where the shown item comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    /// It is selected in the main window, and Quick Look follows that selection.
+    MainWindow(SelectionStamp),
+    /// The search window has asked for it. It has nothing to do with the panes of the
+    /// main window, so they must stay as they are.
+    SearchWindow(Caller),
+}
+
+impl Source {
+    fn is_main_window(self) -> bool {
+        matches!(self, Self::MainWindow(_))
+    }
+
+    fn pane(self) -> PaneId {
+        match self {
+            Self::MainWindow(stamp) => stamp.pane,
+            Self::SearchWindow(_) => PaneId::WINDOW,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SelectionStamp {
     pane: PaneId,
     column: Option<usize>,
@@ -114,13 +144,15 @@ struct SelectionStamp {
 }
 
 struct Selected {
-    stamp: SelectionStamp,
+    source: Source,
     target: Target,
     siblings: Siblings,
 }
 
 pub(in crate::window) struct OpenRequest {
     selected: Selected,
+    /// Where it goes if the search window has asked for it.
+    beside_search: Option<rules::Rect>,
     started: Instant,
 }
 
@@ -249,7 +281,11 @@ impl App {
             return;
         };
         if platform::post(self.hwnd, WM_OPEN_QUICK_LOOK).is_ok() {
-            self.quick_look_requested = Some(OpenRequest { selected, started });
+            self.quick_look_requested = Some(OpenRequest {
+                selected,
+                beside_search: None,
+                started,
+            });
         }
     }
 
@@ -278,10 +314,13 @@ impl App {
         else {
             return;
         };
+        let Source::MainWindow(shown) = window.selection.source else {
+            return;
+        };
         let source = SelectionSource::current(self);
         if source
             .as_ref()
-            .is_some_and(|source| source.stamp() == window.selection.stamp)
+            .is_some_and(|source| source.stamp() == shown)
         {
             return;
         }
@@ -291,24 +330,32 @@ impl App {
             return;
         }
         if let Some(selected) = selected {
-            let changed = window.selection.stamp.pane != selected.stamp.pane
-                || window.selection.target.path != selected.target.path
-                || window.selection.target.folder != selected.target.folder
-                || window.selection.target.show_hidden != selected.target.show_hidden;
-            window.selection = selected;
-            window.chrome = None;
-            if changed {
-                window.release_hold();
-                window.load(
-                    self.win.services.shell.preview_assets(),
-                    self.settings.bool_value("ShowHexPreview").unwrap_or(false),
-                    Instant::now(),
-                );
-            }
-            invalidate(window.hwnd);
+            self.show_in_quick_look(selected);
         } else {
             window.request_close();
         }
+    }
+
+    /// In the window that is already open.
+    fn show_in_quick_look(&mut self, selected: Selected) {
+        let Some(window) = &mut self.win.quick_look else {
+            return;
+        };
+        let changed = window.selection.source.pane() != selected.source.pane()
+            || window.selection.target.path != selected.target.path
+            || window.selection.target.folder != selected.target.folder
+            || window.selection.target.show_hidden != selected.target.show_hidden;
+        window.selection = selected;
+        window.chrome = None;
+        if changed {
+            window.release_hold();
+            window.load(
+                self.win.services.shell.preview_assets(),
+                self.settings.bool_value("ShowHexPreview").unwrap_or(false),
+                Instant::now(),
+            );
+        }
+        invalidate(window.hwnd);
     }
 
     pub(in crate::window) fn quick_look_theme(&mut self, dark: bool) {
@@ -459,7 +506,7 @@ pub(in crate::window) fn prewarm(hwnd: HWND) {
 }
 
 pub(in crate::window) fn open_requested(main: HWND) {
-    let Some((OpenRequest { selected, started }, parked, diag)) = with_app(|app| {
+    let Some((request, parked, diag)) = with_app(|app| {
         let request = app.quick_look_requested.take()?;
         if !app.can_open_quick_look() {
             return None;
@@ -469,6 +516,11 @@ pub(in crate::window) fn open_requested(main: HWND) {
     .flatten() else {
         return;
     };
+    let OpenRequest {
+        selected,
+        beside_search,
+        started,
+    } = request;
     let shell = match parked {
         Some(mut shell) => match shell.reposition(main) {
             Ok(()) => Ok(shell),
@@ -487,6 +539,11 @@ pub(in crate::window) fn open_requested(main: HWND) {
             return;
         }
     };
+    if let Err(failure) = shell.take_role(beside_search) {
+        error(&diag, &format!("Quick Look role: {failure}"));
+        shell.dispose(true);
+        return;
+    }
     let hwnd = shell.hwnd;
     let no = hub::reserve();
     if !hub::register(
@@ -505,7 +562,9 @@ pub(in crate::window) fn open_requested(main: HWND) {
             return None;
         }
         // PR-41: the panel's player stops when Quick Look opens.
-        app.stop_preview_media();
+        if beside_search.is_none() {
+            app.stop_preview_media();
+        }
         Some((
             Window::new(app, selected, no, shell.take()?),
             app.win.services.shell.preview_assets(),
@@ -531,10 +590,15 @@ pub(in crate::window) fn open_requested(main: HWND) {
         close_window(*window, false, true);
         return;
     }
+    // The user goes on typing in the search window.
+    let show = match beside_search {
+        Some(_) => SW_SHOWNA,
+        None => SW_SHOWNORMAL,
+    };
     // SAFETY: the open tool belongs to this thread. Drop the App borrow before
     // visibility and activation messages reach either window.
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+        let _ = ShowWindow(hwnd, show);
     }
     // A GPU initialized while parked didn't have a live wake slot.
     let _ = platform::post(hwnd, WM_APP_GPU);
@@ -589,6 +653,9 @@ pub(in crate::window) fn close() {
     })
     .flatten()
     {
+        if let Source::SearchWindow(caller) = window.selection.source {
+            caller.give_front_back(window.hwnd);
+        }
         close_window(*window, !closing, !closing);
     }
 }
@@ -666,6 +733,9 @@ fn close_window(mut window: Window, reuse: bool, destroy: bool) {
     };
     #[cfg(not(feature = "release"))]
     step("quicklook_hide");
+    if let Source::SearchWindow(caller) = window.selection.source {
+        caller.answer(Answer::Closed);
+    }
     let drop_started = Instant::now();
     let recovering = window.recovering;
     let shell = window.into_shell();
@@ -787,7 +857,7 @@ impl Window {
             ((rect[3] - rect[1]) * dpi).ceil().max(1.0) as u32,
         ];
         let request = worker::Request {
-            pane: self.selection.stamp.pane,
+            pane: self.selection.source.pane(),
             generation: self.generation,
             target: self.selection.target.clone(),
             show_hex,

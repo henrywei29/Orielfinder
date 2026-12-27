@@ -17,7 +17,9 @@ use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
-use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsWindow, KillTimer, PostMessageW, SetTimer, WM_APP,
+};
 
 pub(crate) const WM_FRAME_PUMP: u32 = WM_APP + 96;
 /// Four visible pane scrolls, the animation clock and one touchpad viewport.
@@ -163,6 +165,53 @@ pub(crate) fn forget(hwnd: HWND) {
 /// `WM_FRAME_PUMP`: the armed ids to run as `WM_TIMER` now.
 pub(crate) fn due(hwnd: HWND) -> Due {
     registry().due(hwnd.0 as isize)
+}
+
+/// Frames for one movement in a window that has its own message loop. They come from
+/// the pump, or from an ordinary timer if the pump could not start.
+pub(crate) struct Frames {
+    id: usize,
+    source: Source,
+}
+#[derive(PartialEq, Eq)]
+enum Source {
+    None,
+    Pump,
+    Timer,
+}
+impl Frames {
+    pub(crate) const fn new(id: usize) -> Self {
+        Self {
+            id,
+            source: Source::None,
+        }
+    }
+    /// False if no frame will come. The movement has to end at once then.
+    pub(crate) fn start(&mut self, hwnd: HWND) -> bool {
+        if self.source != Source::None {
+            return true;
+        }
+        self.source = if start(hwnd, self.id) {
+            Source::Pump
+        // SAFETY: a timer of the caller's own window, without a callback.
+        } else if unsafe { SetTimer(hwnd, self.id, FALLBACK.as_millis() as u32, None) } != 0 {
+            Source::Timer
+        } else {
+            Source::None
+        };
+        self.source != Source::None
+    }
+    pub(crate) fn stop(&mut self, hwnd: HWND) {
+        match self.source {
+            Source::Pump => stop(hwnd, self.id),
+            Source::Timer => {
+                // SAFETY: the timer started above, on the window's own thread.
+                let _ = unsafe { KillTimer(hwnd, self.id) };
+            }
+            Source::None => {}
+        }
+        self.source = Source::None;
+    }
 }
 
 fn run() {

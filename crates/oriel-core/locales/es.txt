@@ -1097,6 +1097,13 @@ Settings_AddFolder	Añadir carpeta…
 Settings_IndexRebuild	Reconstruir ahora
 Settings_IndexRebuildNote	Volver a examinar todas las carpetas raíz.
 Settings_IndexIdle	Índice: inactivo
+Settings_SearchWindow	Abrir la ventana de búsqueda con un atajo
+Settings_SearchWindowShortcut	Atajo
+Settings_SearchWindowDoubleCtrl	Pulsar Ctrl dos veces
+Settings_SearchWindowFullScreen	No responder si hay una aplicación a pantalla completa
+Settings_SearchWindowTaken	En uso por otra aplicación
+Settings_SearchWindowNeedsModifier	{0} — Añada Ctrl o Alt, o use una tecla de función
+SearchWindow_ShortcutTaken	«{0}» está en uso por otra aplicación, por lo que no abre la ventana de búsqueda.
 Settings_IndexBuilding	Índice: en construcción ({0} entradas)
 Settings_IndexReady	Índice: listo ({0} entradas)
 Settings_IndexDisabled	Índice: deshabilitado

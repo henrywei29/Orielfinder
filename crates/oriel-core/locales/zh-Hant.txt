@@ -1070,6 +1070,13 @@ Settings_AddFolder	新增資料夾…
 Settings_IndexRebuild	立即重建
 Settings_IndexRebuildNote	重新掃描所有根資料夾。
 Settings_IndexIdle	索引：閒置
+Settings_SearchWindow	用快速鍵開啟搜尋視窗
+Settings_SearchWindowShortcut	快速鍵
+Settings_SearchWindowDoubleCtrl	按兩下 Ctrl
+Settings_SearchWindowFullScreen	全螢幕時不回應
+Settings_SearchWindowTaken	已被其他程式佔用
+Settings_SearchWindowNeedsModifier	{0} — 請加上 Ctrl 或 Alt，或使用功能鍵
+SearchWindow_ShortcutTaken	「{0}」已被其他程式佔用，按下後不會開啟搜尋視窗。
 Settings_IndexBuilding	索引：正在建立（{0} 個項目）
 Settings_IndexReady	索引：已就緒（{0} 個項目）
 Settings_IndexDisabled	索引：已停用

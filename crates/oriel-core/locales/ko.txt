@@ -1069,6 +1069,13 @@ Settings_AddFolder	폴더 추가…
 Settings_IndexRebuild	지금 다시 빌드
 Settings_IndexRebuildNote	모든 루트 폴더를 다시 검색합니다.
 Settings_IndexIdle	인덱스: 대기 중
+Settings_SearchWindow	단축키로 검색 창 열기
+Settings_SearchWindowShortcut	단축키
+Settings_SearchWindowDoubleCtrl	Ctrl 두 번 누르기
+Settings_SearchWindowFullScreen	전체 화면일 때 반응하지 않음
+Settings_SearchWindowTaken	다른 앱에서 사용 중
+Settings_SearchWindowNeedsModifier	{0} — Ctrl 또는 Alt를 추가하거나 기능 키를 사용하세요
+SearchWindow_ShortcutTaken	“{0}”은(는) 다른 앱에서 사용 중이어서 검색 창이 열리지 않습니다.
 Settings_IndexBuilding	인덱스: 빌드 중(항목 {0}개)
 Settings_IndexReady	인덱스: 준비됨(항목 {0}개)
 Settings_IndexDisabled	인덱스: 비활성화됨

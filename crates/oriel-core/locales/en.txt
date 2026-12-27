@@ -990,6 +990,13 @@ Settings_AddFolder	Add folder…
 Settings_IndexRebuild	Rebuild now
 Settings_IndexRebuildNote	Rescan all root folders.
 Settings_IndexIdle	Index: idle
+Settings_SearchWindow	Open the search window with a shortcut
+Settings_SearchWindowShortcut	Shortcut
+Settings_SearchWindowDoubleCtrl	Double-press Ctrl
+Settings_SearchWindowFullScreen	Ignore while an app is full screen
+Settings_SearchWindowTaken	In use by another app
+Settings_SearchWindowNeedsModifier	{0} — Add Ctrl or Alt, or use a function key
+SearchWindow_ShortcutTaken	“{0}” is in use by another app, so it does not open the search window.
 Settings_IndexBuilding	Index: building ({0} entries)
 Settings_IndexReady	Index: ready ({0} entries)
 Settings_IndexDisabled	Index: disabled

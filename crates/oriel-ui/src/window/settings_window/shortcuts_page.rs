@@ -4,6 +4,7 @@ use super::{shortcuts_model::*, *};
 use crate::{
     command::{Bindings, Category, CommandEntry, Conflict, KeyChord, RecordOutcome, REGISTRY},
     controls::{Accessibility, ButtonStyle, Role},
+    strings::Strings,
     theme::{PaintColor, Palette},
 };
 use oriel_render::Frame;
@@ -115,6 +116,24 @@ fn opacity(mut color: PaintColor, a: f32) -> PaintColor {
 fn contains(r: [f32; 4], point: [f32; 2]) -> bool {
     point[0] >= r[0] && point[0] < r[2] && point[1] >= r[1] && point[1] < r[3]
 }
+/// Why the keys cannot be used just like that, or `None` if they can.
+pub(super) fn conflict_text(
+    keys: KeyChord,
+    conflict: &Conflict,
+    strings: &Strings,
+) -> Option<String> {
+    let text = match conflict {
+        Conflict::None => return None,
+        Conflict::SystemReserved => strings.fmt(TextKey::Settings_KeysReserved, &[&keys]),
+        Conflict::Structural => strings.fmt(TextKey::Settings_KeysStructural, &[&keys]),
+        Conflict::AlreadyAssigned { display_name, .. } => {
+            let values: [&dyn std::fmt::Display; 2] = [&keys, display_name];
+            strings.fmt(TextKey::Settings_KeysConflict, &values)
+        }
+    };
+    Some(text)
+}
+
 impl View {
     pub(super) fn uia_elements(
         &self,
@@ -408,24 +427,11 @@ impl View {
                 })
                 .collect();
             let notice = if self.editor.target == Some(entry.id) {
-                Some(match &self.editor.conflict {
-                    Conflict::SystemReserved => strings.fmt(
-                        TextKey::Settings_KeysReserved,
-                        &[&self.editor.chord.map(|c| c.to_string()).unwrap_or_default()],
-                    ),
-                    Conflict::Structural => strings.fmt(
-                        TextKey::Settings_KeysStructural,
-                        &[&self.editor.chord.map(|c| c.to_string()).unwrap_or_default()],
-                    ),
-                    Conflict::AlreadyAssigned { display_name, .. } => strings.fmt(
-                        TextKey::Settings_KeysConflict,
-                        &[
-                            &self.editor.chord.map(|c| c.to_string()).unwrap_or_default(),
-                            display_name,
-                        ],
-                    ),
-                    Conflict::None => t(TextKey::Settings_KeysWaiting).into(),
-                })
+                let conflict = self
+                    .editor
+                    .chord
+                    .and_then(|chord| conflict_text(chord, &self.editor.conflict, strings));
+                Some(conflict.unwrap_or_else(|| t(TextKey::Settings_KeysWaiting).into()))
             } else if !entry.remappable {
                 Some(t(TextKey::Settings_KeysFixed).into())
             } else {

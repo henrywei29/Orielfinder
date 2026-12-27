@@ -1071,6 +1071,13 @@ Settings_AddFolder	フォルダーを追加…
 Settings_IndexRebuild	今すぐ再構築
 Settings_IndexRebuildNote	すべてのルート フォルダーを再スキャンします。
 Settings_IndexIdle	インデックス：待機中
+Settings_SearchWindow	ショートカットで検索ウィンドウを開く
+Settings_SearchWindowShortcut	ショートカット
+Settings_SearchWindowDoubleCtrl	Ctrl を 2 回押す
+Settings_SearchWindowFullScreen	全画面表示中は反応しない
+Settings_SearchWindowTaken	ほかのアプリで使用中
+Settings_SearchWindowNeedsModifier	{0} — Ctrl か Alt を加えるか、ファンクション キーを使用してください
+SearchWindow_ShortcutTaken	「{0}」はほかのアプリで使用されているため、検索ウィンドウは開きません。
 Settings_IndexBuilding	インデックス：構築中（{0} 項目）
 Settings_IndexReady	インデックス：準備完了（{0} 項目）
 Settings_IndexDisabled	インデックス：無効

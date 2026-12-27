@@ -328,8 +328,6 @@ impl Palette {
     }
     pub fn settings_link_text(self, hover: bool, pressed: bool) -> PaintColor {
         let t = self.controls();
-        // Lightened link-state tokens can lose text contrast on a light card.
-        // Keep a palette-provided accent shade that is readable on this surface.
         let state = if pressed {
             t.hyperlink_pressed
         } else if hover {
@@ -337,18 +335,23 @@ impl Palette {
         } else {
             t.hyperlink
         };
+        self.readable_accent(state, self.card)
+            .unwrap_or(self.text_primary)
+    }
+    /// `preferred`, or another accent shade of this palette, for text on `surface`.
+    /// Lightened shades can lose text contrast on a light surface.
+    pub fn readable_accent(self, preferred: PaintColor, surface: PaintColor) -> Option<PaintColor> {
+        let [darker, dark, darkest] = self.controls().accent_dark;
         [
-            state,
+            preferred,
             self.hyperlink,
             self.accent,
-            t.accent_dark[0],
-            t.accent_dark[1],
-            t.accent_dark[2],
-            self.text_primary,
+            darker,
+            dark,
+            darkest,
         ]
         .into_iter()
-        .find(|color| contrast_ratio(*color, self.card) >= 4.5)
-        .unwrap_or(self.text_primary)
+        .find(|color| contrast_ratio(*color, surface) >= 4.5)
     }
     pub fn settings_header_text(self) -> PaintColor {
         // Some custom palettes deliberately use low-contrast muted secondary

@@ -542,6 +542,13 @@ pub(super) fn painted(diag: &SharedDiagnostics, target: &str, s: &PaletteSnapsho
         ],
     );
 }
+/// Gives the current colors to a small window that has its own thread.
+pub(super) fn follow_current(hwnd: HWND) {
+    if let Some(snapshot) = current() {
+        theme::apply(snapshot.palette, snapshot.generation);
+        apply_window_dwm(hwnd, &snapshot.palette);
+    }
+}
 pub(super) fn apply_window_dwm(hwnd: HWND, p: &Palette) {
     let dark = BOOL::from(p.is_dark && !p.is_high_contrast);
     let border = theme::rgb_to_colorref(p.dwm_border);

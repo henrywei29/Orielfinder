@@ -36,6 +36,11 @@ impl WildcardMatcher {
         self.matches_with_scratch(name, &mut MatchScratch::default())
     }
 
+    /// Collapsed wildcard pattern characters, shared with highlight range extraction.
+    pub(crate) fn pattern(&self) -> &[char] {
+        &self.pattern
+    }
+
     /// Match the entire name with caller-owned candidate storage.
     pub fn matches_with_scratch(&self, name: &str, scratch: &mut MatchScratch) -> bool {
         self.matches_prepared(name, name.is_ascii(), scratch)

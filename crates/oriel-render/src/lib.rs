@@ -368,6 +368,18 @@ pub struct DrawError {
     pub source: &'static str,
     pub error: Error,
 }
+impl DrawError {
+    fn new(source: &'static str, error: Error) -> Self {
+        Self { source, error }
+    }
+}
+
+/// What every frame draws with, on a target that is ready.
+struct FrameTarget<'a> {
+    dc: &'a ID2D1DeviceContext,
+    brush: &'a ID2D1SolidColorBrush,
+    placeholder: &'a Placeholder,
+}
 
 fn placeholder_fonts(write: &IDWriteFactory) -> Result<IDWriteFontCollection> {
     // This English-only M1.2 placeholder needs one Windows-shipped face. Avoid
@@ -767,21 +779,8 @@ impl Gfx {
         _inject_loss: bool,
     ) -> std::result::Result<(), DrawError> {
         let started = std::time::Instant::now();
-        let fail = |source, error| DrawError { source, error };
-        let dc = self
-            .resources
-            .dc
-            .as_ref()
-            .ok_or_else(|| fail("target", Error::from_win32()))?;
-        let brush = self
-            .resources
-            .brush
-            .as_ref()
-            .ok_or_else(|| fail("brush", Error::from_win32()))?;
-        let placeholder = self
-            .placeholder
-            .as_ref()
-            .ok_or_else(|| fail("format", Error::from_win32()))?;
+        let fail = DrawError::new;
+        let target = self.frame_target()?;
         let mut hdc = None;
         if let Some(soft) = &self.resources.soft {
             // SAFETY: acquire a DC for this live HWND, bind its client rect, release
@@ -802,6 +801,57 @@ impl Gfx {
                 hdc = Some(h);
             }
         }
+        let mut result = self.paint_frame(&target, paint);
+        if let Some(h) = hdc {
+            // SAFETY: the DC acquired above; released even after a failed draw.
+            unsafe {
+                if result.as_ref().is_err_and(|e| blit_had_no_target(e, h)) {
+                    result = Ok(());
+                }
+                ReleaseDC(self.hwnd, h);
+            }
+        }
+        result.map_err(|e| fail("end_draw", e))?;
+        self.submission_cpu = started.elapsed();
+        if let Some(swap) = &self.resources.swap {
+            #[cfg(not(feature = "release"))]
+            if _inject_loss {
+                return Err(fail("present", Error::from(DXGI_ERROR_DEVICE_REMOVED)));
+            }
+            // SAFETY: flip swap chain and all back-buffer operations are UI-owned.
+            unsafe {
+                swap.Present(1, DXGI_PRESENT(0))
+                    .ok()
+                    .map_err(|e| fail("present", e))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn frame_target(&self) -> std::result::Result<FrameTarget<'_>, DrawError> {
+        let missing = |source| DrawError::new(source, Error::from_win32());
+        Ok(FrameTarget {
+            dc: self
+                .resources
+                .dc
+                .as_ref()
+                .ok_or_else(|| missing("target"))?,
+            brush: self
+                .resources
+                .brush
+                .as_ref()
+                .ok_or_else(|| missing("brush"))?,
+            placeholder: self.placeholder.as_ref().ok_or_else(|| missing("format"))?,
+        })
+    }
+
+    /// Everything from BeginDraw to EndDraw. The caller has bound the target.
+    fn paint_frame(&self, target: &FrameTarget<'_>, paint: impl FnOnce(&Frame<'_>)) -> Result<()> {
+        let FrameTarget {
+            dc,
+            brush,
+            placeholder,
+        } = *target;
         // SAFETY: UI-thread context; Frame borrows resources only for this draw.
         unsafe {
             dc.BeginDraw();
@@ -843,32 +893,28 @@ impl Gfx {
             upload_count: &self.upload_count,
             upload_deferred: &self.upload_deferred,
         });
-        // SAFETY: balanced BeginDraw/EndDraw; release acquired DC even on failure.
-        let end = unsafe {
-            let mut result = dc.EndDraw(None, None);
-            if let Some(h) = hdc {
-                if result.as_ref().is_err_and(|e| blit_had_no_target(e, h)) {
-                    result = Ok(());
-                }
-                ReleaseDC(self.hwnd, h);
-            }
-            result
-        };
-        end.map_err(|e| fail("end_draw", e))?;
-        self.submission_cpu = started.elapsed();
-        if let Some(swap) = &self.resources.swap {
-            #[cfg(not(feature = "release"))]
-            if _inject_loss {
-                return Err(fail("present", Error::from(DXGI_ERROR_DEVICE_REMOVED)));
-            }
-            // SAFETY: flip swap chain and all back-buffer operations are UI-owned.
+        // SAFETY: balances the BeginDraw above.
+        unsafe { dc.EndDraw(None, None) }
+    }
+
+    /// Draws one frame of the software target into memory instead of the window, so
+    /// tests can look at it. The result is premultiplied BGRA, first row on top.
+    #[cfg(not(feature = "release"))]
+    pub fn draw_in_memory(
+        &self,
+        size: [u32; 2],
+        paint: impl FnOnce(&Frame<'_>),
+    ) -> Result<Vec<u8>> {
+        let soft = self.resources.soft.as_ref().ok_or(E_NOTIMPL)?;
+        let target = self.frame_target().map_err(|e| e.error)?;
+        offscreen::draw_with_dc(size, |dc, bounds| {
+            // SAFETY: `dc` stays selected and alive until this closure has returned.
             unsafe {
-                swap.Present(1, DXGI_PRESENT(0))
-                    .ok()
-                    .map_err(|e| fail("present", e))?;
+                soft.BindDC(dc, bounds)?;
+                soft.SetDpi(self.dpi, self.dpi);
             }
-        }
-        Ok(())
+            self.paint_frame(&target, paint)
+        })
     }
 
     pub fn shutdown(mut self) {

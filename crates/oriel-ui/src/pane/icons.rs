@@ -225,11 +225,19 @@ impl IconStore {
         &mut self,
         items: &[oriel_core::settings::RecentItem],
     ) -> Option<Vec<IconRequest>> {
+        let files = items.iter().filter(|item| !item.is_dir);
+        self.plan_types(files.map(|item| item.path.as_path()))
+    }
+    /// The batch for files whose icon may only come from their type: reading the files
+    /// themselves could wait for a server that is gone.
+    pub(crate) fn plan_types<'a>(
+        &mut self,
+        files: impl Iterator<Item = &'a Path>,
+    ) -> Option<Vec<IconRequest>> {
         let mut keys = Vec::new();
         let mut batch = Vec::new();
-        for item in items.iter().filter(|i| !i.is_dir) {
-            let ext = item
-                .path
+        for file in files {
+            let ext = file
                 .extension()
                 .unwrap_or_default()
                 .to_string_lossy()

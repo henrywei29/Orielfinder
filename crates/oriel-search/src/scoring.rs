@@ -367,12 +367,14 @@ pub(crate) enum Hans<'a> {
     Packed(&'a [u8], &'a [Readings]),
 }
 impl Hans<'_> {
-    fn len(self) -> usize {
+    /// Number of indexed Han characters with pinyin readings.
+    pub(crate) fn len(self) -> usize {
         match self {
             Self::Plain(v) => v.len(),
             Self::Packed(v, _) => v.len() / 4,
         }
     }
+
     fn get(self, i: usize) -> (usize, bool, Readings) {
         match self {
             Self::Plain(v) => (v[i].position as usize, v[i].consecutive, v[i].readings),
@@ -418,7 +420,9 @@ impl<'a> NameView<'a> {
             start: None,
         }
     }
-    fn initials(self) -> impl Iterator<Item = (usize, char)> + Clone + 'a {
+
+    /// Compact scalar positions and characters of word/CamelCase initials.
+    pub(crate) fn initials(self) -> impl Iterator<Item = (usize, char)> + Clone + 'a {
         self.marks
             .iter()
             .filter(|m| m & INITIAL != 0)
@@ -430,12 +434,12 @@ impl<'a> NameView<'a> {
 }
 
 #[derive(Clone, Debug)]
-struct Term {
-    text: String,
-    scalars: Vec<char>,
+pub(crate) struct Term {
+    pub(crate) text: String,
+    pub(crate) scalars: Vec<char>,
     bits: u128,
     ascii: bool,
-    pinyin: bool,
+    pub(crate) pinyin: bool,
 }
 impl Term {
     fn new(text: &str) -> Self {
@@ -477,6 +481,7 @@ impl NameScorer {
             (!joined.is_empty() && wildcard.is_none()).then(|| NameMatcher::new(&joined, &tokens));
         Self::prepare(joined, legacy, wildcard)
     }
+    /// Build a name scorer from the name/wildcard portion of a parsed query.
     pub(crate) fn from_query(q: &SearchQuery) -> Self {
         Self::prepare(
             q.name_filter().unwrap_or_default().into(),
@@ -484,6 +489,17 @@ impl NameScorer {
             q.wildcard_matcher().cloned(),
         )
     }
+
+    /// Normalized space-joined name tokens before compact stripping.
+    pub(crate) fn raw(&self) -> &str {
+        &self.raw
+    }
+
+    /// Prepared compact terms used for per-term scoring and highlighting.
+    pub(crate) fn terms(&self) -> &[Term] {
+        &self.terms
+    }
+
     fn prepare(
         raw: String,
         legacy: Option<NameMatcher>,
@@ -614,7 +630,9 @@ fn equals(data: Scalars<'_>, term: &Term) -> bool {
         _ => data.iter().eq(term.scalars.iter().copied()),
     }
 }
-fn find(data: Scalars<'_>, term: &Term) -> Option<usize> {
+
+/// First compact-scalar offset where `term` appears verbatim in `data`.
+pub(crate) fn find(data: Scalars<'_>, term: &Term) -> Option<usize> {
     if term.scalars.is_empty() {
         return Some(0);
     }
@@ -630,6 +648,7 @@ fn find(data: Scalars<'_>, term: &Term) -> Option<usize> {
         }
     }
 }
+
 fn find_bytes(data: &[u8], term: &[u8]) -> Option<usize> {
     let (&first, tail) = term.split_first()?;
     if term.len() > data.len() {
@@ -692,14 +711,52 @@ fn prefix_edit(term: &Term, name: NameView<'_>) -> bool {
             .any(|n| n <= word.len() && edit(term, name.scalars.slice(word.start..word.start + n)))
     })
 }
+
+#[inline]
+fn can_try_tolerant(term: &Term, name: NameView<'_>, missing: u128) -> bool {
+    let at_most_one_missing = missing & missing.wrapping_sub(1) == 0;
+    let len = term.scalars.len();
+    at_most_one_missing
+        && len >= 4
+        && (len.saturating_sub(1)..=len + 1).any(|n| name.word_lengths & length_bit(n) != 0)
+}
+
+/// First compact-scalar offset where consecutive word/CamelCase initials match `term`.
+pub(crate) fn initials_start(term: &Term, name: NameView<'_>) -> Option<usize> {
+    let len = term.scalars.len();
+    if len == 0 || (term.bits & !name.bitmap) != 0 {
+        return None;
+    }
+    let mut initials = name.initials();
+    while let Some((position, c)) = initials.next() {
+        if c == term.scalars[0]
+            && initials
+                .clone()
+                .map(|(_, ch)| ch)
+                .take(len - 1)
+                .eq(term.scalars[1..].iter().copied())
+        {
+            return Some(position);
+        }
+    }
+    None
+}
+
+/// Compact-scalar span of the first word within one edit of `term`, if eligible.
+pub(crate) fn tolerant_word_match(term: &Term, name: NameView<'_>) -> Option<Range<usize>> {
+    let missing = term.bits & !name.bitmap;
+    if !can_try_tolerant(term, name, missing) {
+        return None;
+    }
+    let len = term.scalars.len();
+    name.words()
+        .find(|r| len.abs_diff(r.len()) <= 1 && edit(term, name.scalars.slice(r.clone())))
+}
+
 fn term_score(term: &Term, name: NameView<'_>, scratch: &mut ScoreScratch) -> Option<MatchClass> {
     let missing = term.bits & !name.bitmap;
-    let at_most_one = missing & missing.wrapping_sub(1) == 0;
     let phonetic = term.pinyin && name.han.len() != 0;
-    let len = term.scalars.len();
-    let tolerant = len >= 4
-        && (len.saturating_sub(1)..=len + 1).any(|n| name.word_lengths & length_bit(n) != 0);
-    if missing != 0 && !phonetic && (!tolerant || !at_most_one) {
+    if missing != 0 && !phonetic && !can_try_tolerant(term, name, missing) {
         return None;
     }
     let mut best = if missing == 0 {
@@ -710,48 +767,34 @@ fn term_score(term: &Term, name: NameView<'_>, scratch: &mut ScoreScratch) -> Op
     if best == Some(MatchClass::Prefix) {
         return best;
     }
-    if missing == 0 {
-        let mut initials = name.initials();
-        while let Some((position, c)) = initials.next() {
-            if Some(&c) == term.scalars.first()
-                && initials
-                    .clone()
-                    .map(|(_, c)| c)
-                    .take(len - 1)
-                    .eq(term.scalars[1..].iter().copied())
-            {
-                let class = name.class(position);
-                best = Some(best.map_or(class, |b| b.min(class)));
-                break;
-            }
-        }
+    if let Some(position) = initials_start(term, name) {
+        let class = name.class(position);
+        best = Some(best.map_or(class, |b| b.min(class)));
     }
     if phonetic {
-        if let Some(class) = pinyin_score(term, name, scratch) {
+        if let Some((class, _)) = pinyin_match(term, name, scratch) {
             best = Some(best.map_or(class, |b| b.min(class)));
         }
     }
     if best.is_some() {
         return best;
     }
-    if tolerant
-        && at_most_one
-        && name
-            .words()
-            .any(|r| len.abs_diff(r.len()) <= 1 && edit(term, name.scalars.slice(r)))
-    {
-        return Some(MatchClass::Tolerant);
-    }
-    None
+    tolerant_word_match(term, name).map(|_| MatchClass::Tolerant)
 }
-fn pinyin_score(term: &Term, name: NameView<'_>, scratch: &mut ScoreScratch) -> Option<MatchClass> {
+
+/// Best match class and compact-scalar span matched across consecutive Han readings.
+pub(crate) fn pinyin_match(
+    term: &Term,
+    name: NameView<'_>,
+    scratch: &mut ScoreScratch,
+) -> Option<(MatchClass, Range<usize>)> {
     let bytes = term.text.as_bytes();
     let n = bytes.len();
     scratch.current.clear();
     scratch.current.resize(n + 1, usize::MAX);
     scratch.next.clear();
     scratch.next.resize(n + 1, usize::MAX);
-    let mut best = None;
+    let mut best: Option<(MatchClass, Range<usize>)> = None;
     for i in 0..name.han.len() {
         let (position, consecutive, readings) = name.han.get(i);
         if !consecutive {
@@ -783,8 +826,14 @@ fn pinyin_score(term: &Term, name: NameView<'_>, scratch: &mut ScoreScratch) -> 
                     .count();
                 if common == remaining.len() {
                     let class = name.class(start);
-                    best = Some(best.map_or(class, |b: MatchClass| b.min(class)));
-                    if best == Some(MatchClass::Prefix) {
+                    let span = start..position + 1;
+                    if best
+                        .as_ref()
+                        .is_none_or(|(best_class, _)| class < *best_class)
+                    {
+                        best = Some((class, span));
+                    }
+                    if class == MatchClass::Prefix {
                         return best;
                     }
                 }
@@ -813,6 +862,7 @@ pub(crate) fn same_constraints(a: &SearchQuery, b: &SearchQuery) -> bool {
         return false;
     }
     a.path_terms() == b.path_terms()
+        && a.directory_filter() == b.directory_filter()
         && a.kind_filter() == b.kind_filter()
         && a.size_filter() == b.size_filter()
         && a.date_filter() == b.date_filter()

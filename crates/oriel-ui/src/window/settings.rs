@@ -246,6 +246,13 @@ pub(super) fn publish(change: ChangeRecord) {
     if change.keys.iter().any(|key| key == "ExplorerTakeover") {
         explorer::cancel_pending();
     }
+    if change
+        .keys
+        .iter()
+        .any(|key| key.starts_with("SearchWindow"))
+    {
+        search_window::trigger::settings_changed();
+    }
     hub::with_settings_targets(|targets| fan_out(change, targets));
     hub::notify_pickers(WM_SETTINGS_CHANGED);
 }

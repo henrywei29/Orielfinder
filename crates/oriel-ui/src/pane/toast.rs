@@ -64,10 +64,19 @@ impl Anim {
     }
 }
 
+/// What a click on the toast does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ToastAction {
+    /// M9.9 local diagnostics.
+    OpenFolder(std::path::PathBuf),
+    /// Opens the settings where the shortcut of the search window can be changed.
+    ChangeSearchShortcut,
+}
+
 #[derive(Default)]
 pub struct Toast {
-    /// M9.9 local-diagnostics action; ordinary toasts remain passive.
-    pub(crate) open_folder: Option<std::path::PathBuf>,
+    /// Ordinary toasts remain passive.
+    pub(crate) action: Option<ToastAction>,
     pub(crate) action_pressed: bool,
     text: String,
     kind: Option<ToastKind>,
@@ -94,7 +103,7 @@ impl Toast {
         let from = self.visual(now).unwrap_or(HIDDEN);
         self.text = text.into();
         crate::window::uia::notify(&self.text);
-        self.open_folder = None;
+        self.action = None;
         self.action_pressed = false;
         self.kind = Some(kind);
         self.hiding = false;
@@ -169,7 +178,7 @@ impl Toast {
     }
     pub fn clear(&mut self) {
         crate::window::uia::toast_changed();
-        self.open_folder = None;
+        self.action = None;
         self.action_pressed = false;
         self.kind = None;
         self.anim = None;
@@ -177,7 +186,7 @@ impl Toast {
         self.hiding = false;
     }
     pub(crate) fn action_hit(&self, point: [f32; 2], now: Instant) -> bool {
-        if self.open_folder.is_none() || !self.visual(now).is_some_and(|(alpha, _)| alpha > 0.) {
+        if self.action.is_none() || !self.visual(now).is_some_and(|(alpha, _)| alpha > 0.) {
             return false;
         }
         let Some((_, text, _)) = &self.layout else {

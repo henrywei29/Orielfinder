@@ -1097,6 +1097,13 @@ Settings_AddFolder	Adicionar pasta…
 Settings_IndexRebuild	Reconstruir agora
 Settings_IndexRebuildNote	Examinar novamente todas as pastas raiz.
 Settings_IndexIdle	Índice: ocioso
+Settings_SearchWindow	Abrir a janela de pesquisa com um atalho
+Settings_SearchWindowShortcut	Atalho
+Settings_SearchWindowDoubleCtrl	Pressionar Ctrl duas vezes
+Settings_SearchWindowFullScreen	Não responder quando um aplicativo estiver em tela cheia
+Settings_SearchWindowTaken	Em uso por outro aplicativo
+Settings_SearchWindowNeedsModifier	{0} — Adicione Ctrl ou Alt, ou use uma tecla de função
+SearchWindow_ShortcutTaken	“{0}” está em uso por outro aplicativo e, por isso, não abre a janela de pesquisa.
 Settings_IndexBuilding	Índice: em construção ({0} entradas)
 Settings_IndexReady	Índice: pronto ({0} entradas)
 Settings_IndexDisabled	Índice: desabilitado

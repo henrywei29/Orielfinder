@@ -121,6 +121,7 @@ pub(super) fn cards(page: Page, controls: &[Control]) -> Vec<Card> {
             }
             cards.push(card);
         }
+        cards.extend(search_window_card::card(controls));
     }
     cards
 }
@@ -549,6 +550,7 @@ fn tools(settings: &Settings) -> Vec<Control> {
     if let Some(header) = c.iter_mut().find(|c| c.id == "tools.indexEnabled") {
         header.row_label = Some(language::strings().t(TextKey::Settings_Index).into());
     }
+    c.extend(search_window_card::build());
     c
 }
 pub(super) fn env_roots_active() -> bool {
@@ -630,7 +632,7 @@ mod tests {
                 if page == Page::General {
                     3
                 } else if page == Page::Tools {
-                    1
+                    2
                 } else {
                     0
                 }

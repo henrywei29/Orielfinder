@@ -990,6 +990,13 @@ Settings_AddFolder	添加文件夹…
 Settings_IndexRebuild	立即重建
 Settings_IndexRebuildNote	重新扫描所有根目录。
 Settings_IndexIdle	索引：空闲
+Settings_SearchWindow	用快捷键打开搜索窗
+Settings_SearchWindowShortcut	快捷键
+Settings_SearchWindowDoubleCtrl	双击 Ctrl
+Settings_SearchWindowFullScreen	全屏时不响应
+Settings_SearchWindowTaken	已被其他程序占用
+Settings_SearchWindowNeedsModifier	{0} — 请加上 Ctrl 或 Alt，或者用功能键
+SearchWindow_ShortcutTaken	“{0}”已被其他程序占用，按下后不会打开搜索窗。
 Settings_IndexBuilding	索引：正在建立（{0} 项）
 Settings_IndexReady	索引：就绪（{0} 项）
 Settings_IndexDisabled	索引：已禁用

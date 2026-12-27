@@ -1,0 +1,291 @@
+//! UI-thread `Engine` handle, configuration, and shared inbox/outbox state.
+
+use super::{
+    rows::Results, worker::Worker, INGEST_SLICE, LARGE_CORPUS_IDLE_RELEASE,
+    RETAINED_CORPUS_MAX_BYTES, WM_SEARCH_WINDOW_RESULTS,
+};
+use crate::window::{
+    hub::hub_event,
+    index::{self, StatusLine},
+    platform,
+};
+use oriel_core::settings::{RecentItem, RecentItems, SettingsStore};
+use oriel_fs::index::IndexSnapshot;
+use std::{
+    collections::VecDeque,
+    io,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering},
+        mpsc, Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+use windows::Win32::Foundation::HWND;
+
+pub(super) const MAX_QUEUED_PICKS: usize = 256;
+
+pub(super) type SnapshotSource = Arc<dyn Fn() -> Option<Arc<IndexSnapshot>> + Send + Sync>;
+pub(super) type StatusSource = Arc<dyn Fn() -> StatusLine + Send + Sync>;
+pub(super) type ClockFn = Arc<dyn Fn() -> Instant + Send + Sync>;
+pub(super) type RecentFetcher =
+    Arc<dyn Fn(RecentItems, Box<dyn FnOnce(Vec<RecentItem>) + Send>) + Send + Sync>;
+/// Returns `true` when the wake notification was delivered to its target.
+pub(super) type NotifyFn = Arc<dyn Fn() -> bool + Send + Sync>;
+pub(super) type PerfSink = Arc<dyn Fn(&str, &[(&str, &str)]) + Send + Sync>;
+
+#[derive(Clone)]
+pub(super) struct EngineConfig {
+    pub snapshot_source: SnapshotSource,
+    pub status_source: StatusSource,
+    pub clock: ClockFn,
+    pub max_retained_bytes: usize,
+    pub idle_release_after: Duration,
+    pub batch_budget: Duration,
+    pub recent_fetcher: Option<RecentFetcher>,
+    pub notify: NotifyFn,
+    pub perf_sink: PerfSink,
+}
+
+impl Default for EngineConfig {
+    fn default() -> Self {
+        Self {
+            snapshot_source: Arc::new(index::full_snapshot),
+            status_source: Arc::new(index::status_line),
+            clock: Arc::new(Instant::now),
+            max_retained_bytes: RETAINED_CORPUS_MAX_BYTES,
+            idle_release_after: LARGE_CORPUS_IDLE_RELEASE,
+            batch_budget: INGEST_SLICE,
+            recent_fetcher: None,
+            notify: Arc::new(|| false),
+            perf_sink: Arc::new(hub_event),
+        }
+    }
+}
+
+impl EngineConfig {
+    fn for_window(window: Arc<AtomicIsize>) -> Self {
+        Self {
+            notify: Arc::new(move || {
+                let raw = window.load(Ordering::Acquire);
+                raw != 0 && platform::post(HWND(raw as *mut _), WM_SEARCH_WINDOW_RESULTS).is_ok()
+            }),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PickRecord {
+    pub query: String,
+    pub path: String,
+}
+
+#[derive(Clone)]
+pub(super) struct QueryRequest {
+    pub generation: u64,
+    pub text: String,
+    pub started: Instant,
+}
+
+pub(super) enum LifecycleEvent {
+    Opened,
+    Closed(Instant),
+}
+
+pub(super) struct LoadedSnapshot {
+    pub snapshot: Option<Arc<IndexSnapshot>>,
+    pub status: StatusLine,
+}
+
+#[derive(Default)]
+pub(super) struct Inbox {
+    pub lifecycle: VecDeque<LifecycleEvent>,
+    pub index_changed: bool,
+    pub query: Option<QueryRequest>,
+    pub picks: VecDeque<PickRecord>,
+    pub merged_recent: Option<(u64, Vec<RecentItem>)>,
+    pub loaded_snapshot: Option<LoadedSnapshot>,
+}
+
+#[derive(Default)]
+pub(super) struct Shared {
+    pub inbox: Mutex<Inbox>,
+    pub outbox: Mutex<Option<Results>>,
+    pub posted: AtomicBool,
+    pub quit: AtomicBool,
+}
+
+/// UI-thread handle to the global search window's background worker.
+/// None of its methods wait on I/O, long locks, or `JoinHandle::join`.
+pub(super) struct Engine {
+    store: SettingsStore,
+    config: EngineConfig,
+    shared: Arc<Shared>,
+    wake: Option<mpsc::SyncSender<()>>,
+    next_generation: AtomicU64,
+}
+
+impl Engine {
+    /// Nothing starts here; the thread is created by the first `opened`.
+    pub fn new(store: SettingsStore, window: Arc<AtomicIsize>) -> Self {
+        Self::with_config(store, EngineConfig::for_window(window))
+    }
+
+    pub(super) fn with_config(store: SettingsStore, config: EngineConfig) -> Self {
+        Self {
+            store,
+            config,
+            shared: Arc::default(),
+            wake: None,
+            next_generation: AtomicU64::new(0),
+        }
+    }
+
+    /// The window is shown: refreshes recent items/boosts and submits an empty-text search,
+    /// returning the generation that the initial `Results` will carry.
+    pub fn opened(&mut self, started: Instant) -> io::Result<u64> {
+        if self.wake.is_none() {
+            let (tx, rx) = mpsc::sync_channel(1);
+            let worker = Worker::new(
+                self.shared.clone(),
+                self.store.clone(),
+                self.config.clone(),
+                tx.clone(),
+            );
+            std::thread::Builder::new()
+                .name("oriel-search-window".into())
+                .spawn(move || worker.run(rx))?;
+            self.wake = Some(tx);
+        }
+        let generation = self.allocate_generation();
+        let mut inbox = self.shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
+        inbox.lifecycle.push_back(LifecycleEvent::Opened);
+        inbox.query = Some(QueryRequest {
+            generation,
+            text: String::new(),
+            started,
+        });
+        drop(inbox);
+        self.wake();
+        Ok(generation)
+    }
+
+    /// The window is hidden: a large catalog is released after `LARGE_CORPUS_IDLE_RELEASE`.
+    pub fn closed(&self) {
+        if self.wake.is_none() {
+            return;
+        }
+        let now = (self.config.clock)();
+        let mut inbox = self.shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
+        inbox.lifecycle.push_back(LifecycleEvent::Closed(now));
+        drop(inbox);
+        self.wake();
+    }
+
+    /// Returns the generation the matching `Results` will carry.
+    pub fn search(&self, text: &str, started: Instant) -> u64 {
+        let generation = self.allocate_generation();
+        let mut inbox = self.shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
+        inbox.query = Some(QueryRequest {
+            generation,
+            text: text.to_owned(),
+            started,
+        });
+        drop(inbox);
+        self.wake();
+        generation
+    }
+
+    pub fn record_pick(&self, query: &str, path: &Path) {
+        let query = normalize_pick_query(query);
+        let path = normalize_pick_path(path);
+        if query.is_empty() || path.is_empty() {
+            return;
+        }
+        let mut inbox = self.shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
+        if inbox.picks.len() == MAX_QUEUED_PICKS {
+            inbox.picks.pop_front();
+        }
+        inbox.picks.push_back(PickRecord { query, path });
+        drop(inbox);
+        self.wake();
+    }
+
+    pub fn index_changed(&self) {
+        if self.wake.is_none() {
+            return;
+        }
+        let mut inbox = self.shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
+        inbox.index_changed = true;
+        drop(inbox);
+        self.wake();
+    }
+
+    /// Latest results, replacing any that were not taken.
+    pub fn take(&self) -> Option<Results> {
+        let mut outbox = self.shared.outbox.lock().unwrap_or_else(|e| e.into_inner());
+        self.shared.posted.store(false, Ordering::Release);
+        outbox.take()
+    }
+
+    fn allocate_generation(&self) -> u64 {
+        self.next_generation.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn wake(&self) {
+        if let Some(tx) = &self.wake {
+            let _ = tx.try_send(());
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        // `Worker` keeps its own sender for async callbacks, so set `quit` and wake it once.
+        self.shared.quit.store(true, Ordering::Release);
+        self.wake();
+    }
+}
+
+fn normalize_pick_query(query: &str) -> String {
+    query
+        .split_whitespace()
+        .map(|token| {
+            token
+                .chars()
+                .flat_map(char::to_uppercase)
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn normalize_pick_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_owned()
+}
+
+#[cfg(test)]
+impl Engine {
+    /// Pair an `Engine` and `Worker` without spawning the worker thread so tests can advance
+    /// one turn at a time on the test thread.
+    pub(super) fn manual(
+        store: SettingsStore,
+        config: EngineConfig,
+    ) -> (Self, Worker, mpsc::Receiver<()>) {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let shared: Arc<Shared> = Arc::default();
+        let worker = Worker::new(shared.clone(), store.clone(), config.clone(), tx.clone());
+        let engine = Self {
+            store,
+            config,
+            shared,
+            wake: Some(tx),
+            next_generation: AtomicU64::new(0),
+        };
+        (engine, worker, rx)
+    }
+}

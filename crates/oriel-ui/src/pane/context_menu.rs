@@ -257,6 +257,41 @@ pub fn remote_menu(labels: &dyn Labels, blank: bool) -> Vec<Node> {
         .map(|cmd| item(labels, cmd, None, None))
         .collect()
 }
+/// What a result of the search window is, as far as its menu is concerned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchResultInfo<'a> {
+    pub dir: bool,
+    /// Lower-case extension without the dot.
+    pub ext: &'a str,
+    /// A drive is in no folder.
+    pub in_folder: bool,
+    /// Not inside an archive or on a server.
+    pub local: bool,
+}
+/// The search window finds things. What changes them stays in the main window.
+pub fn search_result_menu(labels: &dyn Labels, info: SearchResultInfo<'_>) -> Vec<Node> {
+    use glyph::*;
+    let mut nodes = vec![item(labels, Cmd::Open, Some('O'), Some(OPEN))];
+    if !info.dir {
+        nodes.push(item(labels, Cmd::OpenWith, Some('A'), Some(OPEN_WITH)));
+        if runs_as_admin(info.ext) {
+            nodes.push(item(labels, Cmd::RunAsAdmin, None, Some(ADMIN)));
+        }
+    }
+    if info.local && info.in_folder {
+        nodes.push(item(labels, Cmd::OpenContainingFolder, None, Some(0xED53)));
+    }
+    nodes.push(Node::Separator);
+    if info.local {
+        nodes.push(item(labels, Cmd::Copy, Some('C'), Some(COPY)));
+    }
+    nodes.push(item(labels, Cmd::CopyPath, Some('H'), Some(LINK)));
+    if info.local {
+        nodes.push(Node::Separator);
+        nodes.push(item(labels, Cmd::Properties, Some('R'), Some(INFO)));
+    }
+    nodes
+}
 impl ItemInfo {
     pub(crate) fn menu(&self, strings: &dyn Labels, pinned: Option<bool>) -> Vec<Node> {
         if self.dir {

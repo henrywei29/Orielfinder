@@ -2,7 +2,9 @@
 //! as content. Snapshots are plain owned data; they never own COM interfaces.
 pub(in crate::window) use super::node::Surface;
 use super::*;
+use crate::pane::toast::ToastAction;
 use node::Kind;
+use oriel_core::catalogue::Key;
 pub(in crate::window) fn accelerator(bindings: &crate::command::Bindings, id: &str) -> String {
     bindings.first_text(id).unwrap_or_default()
 }
@@ -566,17 +568,16 @@ fn toast_elements(app: &App) -> Vec<ElementInfo> {
                 text,
                 rect,
             )];
-            if app.win.services.ops.toast.open_folder.is_some() {
+            if let Some(action) = &app.win.services.ops.toast.action {
                 let mut button = ElementInfo::new(
                     Surface::Toast,
                     1,
                     0,
                     UIA_ButtonControlTypeId,
-                    app.win
-                        .active()
-                        .model
-                        .strings
-                        .t(oriel_core::catalogue::Key::Settings_OpenFolder),
+                    app.win.active().model.strings.t(match action {
+                        ToastAction::OpenFolder(_) => Key::Settings_OpenFolder,
+                        ToastAction::ChangeSearchShortcut => Key::Text_OpenSettings,
+                    }),
                     rect,
                 )
                 .parent(Surface::Toast, 0, 0);

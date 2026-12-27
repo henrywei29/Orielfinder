@@ -406,7 +406,7 @@ pub(super) fn on_hub_message(hwnd: HWND, action: usize) {
         1 => start_on_hub(hwnd),
         2 => {
             if let Some((title, body)) = lock_state().pending_balloon.take() {
-                let shown = tray::show_balloon(&title, &body);
+                let shown = tray::show_balloon(tray::Balloon::Update, &title, &body);
                 hub::hub_event("update_balloon", &[("shown", &shown.to_string())]);
             }
         }

@@ -59,10 +59,7 @@ impl Picker {
         } else if system {
             appearance::refresh(None, None, true);
         }
-        if let Some(snapshot) = appearance::current() {
-            crate::theme::apply(snapshot.palette, snapshot.generation);
-            appearance::apply_window_dwm(self.hwnd, &snapshot.palette);
-        }
+        appearance::follow_current(self.hwnd);
         let assets = appearance_assets::prepare_tool(s, &mut self.engine, self.fonts)?;
         self.fonts = assets.font_generation;
         let product = assets.product;
@@ -76,11 +73,7 @@ impl Picker {
                 )
             });
         }
-        let family = settings_window::edit_faces::resolve(
-            self.hwnd,
-            s.string_value("FontFamily").unwrap_or("Segoe UI Variable"),
-            language::strings().lang().code(),
-        );
+        let family = settings_window::edit_faces::for_settings(self.hwnd, s);
         for host in [&mut self.name, &mut self.address] {
             host.configure_font(self.dpi, appearance_assets::chrome_font(14.), &family)?;
         }

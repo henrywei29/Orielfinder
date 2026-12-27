@@ -93,6 +93,11 @@ impl Origin {
         }
     }
 }
+/// What "copy path" puts on the clipboard for one item.
+pub(crate) fn text_of_path(path: &Path) -> String {
+    oriel_core::location::VirtualLocation::from_path(path)
+        .map_or_else(|| path.to_string_lossy().into_owned(), |l| l.copy_text())
+}
 /// An app menu for the window layer to show (client px anchor).
 pub(crate) struct Popup {
     pub nodes: Vec<Node>,
@@ -1096,10 +1101,7 @@ impl Pane<'_> {
         }
         let text = paths
             .iter()
-            .map(|p| {
-                oriel_core::location::VirtualLocation::from_path(p)
-                    .map_or_else(|| p.to_string_lossy().into_owned(), |l| l.copy_text())
-            })
+            .map(|path| text_of_path(path))
             .collect::<Vec<_>>()
             .join("\r\n");
         let strings = self.s.model.strings;

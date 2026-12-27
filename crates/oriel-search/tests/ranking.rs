@@ -869,3 +869,73 @@ fn query_grouping_and_normalized_picks_do_not_reuse_wrong_results() {
     assert!(s.stats().refined);
     assert_eq!(s.stats().evaluated_names, 0);
 }
+
+#[test]
+fn session_transitions_across_folder_file_and_shorthand_kind_filters_match_fresh_sessions() {
+    let mut c = Corpus::default();
+    let work_dir = add(&mut c, "工作", None, true);
+    let report_dir = add(&mut c, "报告", None, true);
+    let nested_report_dir = add(&mut c, "年度报告", Some(work_dir), true);
+    let report_doc = add(&mut c, "年度报告.pdf", Some(work_dir), false);
+    let report_pic = add(&mut c, "报告封面.png", None, false);
+    let report_video = add(&mut c, "报告录像.mp4", None, false);
+    let report_audio = add(&mut c, "报告录音.mp3", None, false);
+    let repo_dir = add(&mut c, "repository", None, true);
+    let repo_file = add(&mut c, "report_notes.txt", None, false);
+
+    let mut session = Session::default();
+    let transitions = [
+        "报告",
+        "folder:报告",
+        "报告",
+        "file:报告",
+        "doc:报告",
+        "pic:报告",
+        "video:报告",
+        "audio:报告",
+        r"folder:工作\ 报告",
+        "folder:",
+        "file:",
+        "报告",
+        "rep",
+        "folder:repo",
+        "file:repo",
+        "repo",
+    ];
+    for query in transitions {
+        let actual = session
+            .update(&c, query, now(), &SearchHooks::default())
+            .to_vec();
+        let fresh = search(&c, query);
+        assert_eq!(actual, fresh, "{query}");
+    }
+
+    let folder_hits: Vec<_> = search(&c, "folder:报告").iter().map(|r| r.entry).collect();
+    assert_eq!(folder_hits, [report_dir, nested_report_dir]);
+
+    let work_folder_hits: Vec<_> = search(&c, r"folder:工作\ 报告")
+        .iter()
+        .map(|r| r.entry)
+        .collect();
+    assert_eq!(work_folder_hits, [nested_report_dir]);
+
+    let file_hits: Vec<_> = search(&c, "file:报告").iter().map(|r| r.entry).collect();
+    assert_eq!(
+        file_hits,
+        [report_pic, report_video, report_audio, report_doc]
+    );
+    assert_eq!(
+        search(&c, "folder:repo")
+            .iter()
+            .map(|r| r.entry)
+            .collect::<Vec<_>>(),
+        [repo_dir]
+    );
+    assert_eq!(
+        search(&c, "file:repo")
+            .iter()
+            .map(|r| r.entry)
+            .collect::<Vec<_>>(),
+        [repo_file]
+    );
+}

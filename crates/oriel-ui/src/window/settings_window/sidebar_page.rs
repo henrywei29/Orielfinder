@@ -151,7 +151,7 @@ impl State {
     }
 
     /// Focuses a control of the current page, or the nearest usable one above it.
-    fn focus_control(&mut self, id: &str) {
+    pub(super) fn focus_control(&mut self, id: &str) {
         let controls = &self.page().controls;
         let Some(wanted) = controls.iter().position(|c| c.id == id) else {
             return;

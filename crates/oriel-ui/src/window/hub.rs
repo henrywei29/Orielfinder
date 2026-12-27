@@ -9,6 +9,7 @@
 //! activated main window by `PostMessage` with an owned payload in that
 //! window's inbox — never `SendMessage` across threads.
 use super::registry::{CloseToTray, Kind, OpenTool, Registry, ToolKind, WindowNo};
+use super::search_window::trigger;
 use super::*;
 use crate::pane::special::Location;
 use oriel_core::{
@@ -56,6 +57,10 @@ pub(crate) enum Forward {
         name: String,
     },
     Special(Location),
+    /// The shortcut of the search window does nothing. The text says why.
+    ShortcutTaken(String),
+    /// The search window has no Quick Look of its own.
+    SearchPreview(super::preview::quicklook::SearchPreview),
     /// M5.4: a tab released over this window's strip at screen `point`.
     Dock {
         tab: crate::workspace::tabs::TabSnapshot,
@@ -296,6 +301,21 @@ pub fn shared() -> Option<Shared> {
     HUB.get().map(|h| h.shared.clone())
 }
 
+/// False for a second process with its own settings (`--new-instance`).
+pub(super) fn is_owner() -> bool {
+    HUB.get().is_some_and(|h| h.owner)
+}
+
+/// Wakes the thread of the hub. Without a window there is nobody to wake: a starting hub
+/// looks at everything itself, and an ending one no longer needs to.
+pub(super) fn post(message: u32) {
+    let Some(h) = HUB.get() else { return };
+    let raw = h.hwnd.load(Ordering::Acquire);
+    if raw != 0 && raw != HUB_UNAVAILABLE {
+        let _ = platform::post(HWND(raw as *mut _), message);
+    }
+}
+
 fn hub_thread(owner: bool) {
     let (class, owner_name) = hub_names();
     let class_w: Vec<u16> = class.encode_utf16().chain(Some(0)).collect();
@@ -368,6 +388,7 @@ fn hub_thread(owner: bool) {
     let update = unsafe { RegisterWindowMessageW(&HSTRING::from(CURRENT.exit_for_update)) };
     hub_event("hub_ready", &[]);
     initialize_pending_tray();
+    trigger::follow_settings(hwnd);
     if HUB
         .get()
         .is_some_and(|h| h.updater_init.swap(false, Ordering::AcqRel))
@@ -457,6 +478,23 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_TIMER if wp.0 == updater::TIMER_HUB_UPDATE => {
             updater::on_hub_timer(hwnd);
+            LRESULT(0)
+        }
+        trigger::WM_SHORTCUT_CHANGED => {
+            trigger::follow_settings(hwnd);
+            LRESULT(0)
+        }
+        WM_INPUT => {
+            trigger::on_raw_input(hwnd, lp);
+            // SAFETY: unchanged arguments. Windows releases the data of the message there.
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+        }
+        WM_TIMER if wp.0 == trigger::GESTURE_TIMER => {
+            trigger::on_gesture_timer(hwnd);
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            trigger::on_hot_key(wp.0);
             LRESULT(0)
         }
         // SAFETY: unchanged arguments of our own window procedure.
@@ -977,6 +1015,7 @@ pub(crate) fn closed(no: WindowNo) {
         if lock(&h.reg).main_count() == 0 {
             #[cfg(not(feature = "release"))]
             let mut step = super::shutdown_trace(None);
+            super::search_window::begin_exit();
             super::index::stop();
             #[cfg(not(feature = "release"))]
             step("index_stop");
@@ -1254,13 +1293,12 @@ pub(super) fn post_update_balloon() {
     }
 }
 
-pub(super) fn open_about_from_tray() {
+/// Brings the windows back from the tray. Returns the one that was used last.
+pub(super) fn main_window_from_tray() -> HWND {
     show_hidden(true);
-    let opener = HUB
-        .get()
+    HUB.get()
         .and_then(|h| lock(&h.reg).targets().into_iter().next())
-        .map_or(HWND::default(), |e| HWND(e.hwnd as *mut _));
-    open_settings(opener, Some(crate::controls::Page::About));
+        .map_or(HWND::default(), |e| HWND(e.hwnd as *mut _))
 }
 
 fn tray_hub_unavailable() {
@@ -1370,6 +1408,18 @@ fn post_show_hidden(activate: bool, only_if_all_hidden: bool) -> bool {
         hub_event("tray_show", &[("windows", &windows.to_string())]);
     }
     windows != 0
+}
+
+/// The main window that was used last. It may be in the tray.
+pub(super) fn last_main() -> Option<WindowNo> {
+    let windows = lock(&HUB.get()?.reg).targets();
+    windows.first().map(|entry| entry.no)
+}
+
+/// The main window that was used last, unless all of them are in the tray.
+pub(super) fn visible_main() -> Option<WindowNo> {
+    let mut windows = lock(&HUB.get()?.reg).targets().into_iter();
+    windows.find(|entry| !entry.hidden).map(|entry| entry.no)
 }
 
 pub(super) fn show_hidden(activate: bool) {
@@ -1598,6 +1648,9 @@ pub fn release() -> io::Result<()> {
     let Some(h) = HUB.get() else { return Ok(()) };
     lock(&h.reg).exiting = true;
     explorer::cancel_pending();
+    super::search_window::finish_exit();
+    #[cfg(not(feature = "release"))]
+    step("search_window");
     lock(&h.probe).take();
     let hwnd = h.hwnd.load(Ordering::Acquire);
     if hwnd > 0 {

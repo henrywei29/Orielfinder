@@ -170,6 +170,47 @@ pub(crate) fn note_recent_file(
     }
 }
 
+/// How a local file opens. An archive that can be browsed is shown like a folder.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LocalOpen {
+    Folder(PathBuf),
+    /// It depends on where the shortcut leads: see `archive_behind_shortcut`.
+    Shortcut,
+    Program,
+}
+
+pub(crate) fn local_open(path: &std::path::Path) -> LocalOpen {
+    if let Some(archive) = oriel_core::location::local_zip_root(path, false) {
+        return LocalOpen::Folder(archive);
+    }
+    let is_shortcut = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("lnk"));
+    if is_shortcut {
+        LocalOpen::Shortcut
+    } else {
+        LocalOpen::Program
+    }
+}
+
+/// The archive a shortcut leads to, to be shown like a folder. Reads the disk, so call
+/// it on a background thread.
+pub(crate) fn archive_behind_shortcut(link: &std::path::Path) -> Option<PathBuf> {
+    let target = oriel_shell::fileops::shortcut_target(link).ok()?;
+    let archive = oriel_core::location::local_zip_root(&target, false)?;
+    target.is_file().then_some(archive)
+}
+
+/// What Windows says about an error, or its number if it says nothing.
+pub(crate) fn error_text(error: &windows::core::Error) -> String {
+    let text = error.message();
+    if text.is_empty() {
+        format!("0x{:08X}", error.code().0 as u32)
+    } else {
+        text.trim().to_owned()
+    }
+}
+
 pub(super) fn archive_open(path: &std::path::Path, explicit: bool) -> Option<ArchiveOpen> {
     use oriel_core::location::{archive_location, is_browsable_archive_name};
     if !explicit {
@@ -541,48 +582,35 @@ impl Pane<'_> {
             return;
         }
         note_recent_file(ctx.store, &path);
-        if let Some(zip) = oriel_core::location::local_zip_root(&path, false) {
-            self.request_folder(ctx, zip, None);
-            return;
+        match local_open(&path) {
+            LocalOpen::Folder(archive) => self.request_folder(ctx, archive, None),
+            LocalOpen::Shortcut if self.check_shortcut(&name, &path) => {}
+            LocalOpen::Shortcut | LocalOpen::Program => self.shell_open(ctx, name, path),
         }
-        if path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
-        {
-            let tx = self.s.shortcut.tx.clone();
-            let location = self.s.location;
-            let generation = self.s.load.generation;
-            let wake = crate::workspace::Wake::new(self.s.load.wake.window.clone(), self.s.id);
-            let link = path.clone();
-            let label = name.clone();
-            if std::thread::Builder::new()
-                .name("zip-shortcut".into())
-                .spawn(move || {
-                    let zip = oriel_shell::fileops::shortcut_target(&link)
-                        .ok()
-                        .and_then(|p| {
-                            let root = oriel_core::location::local_zip_root(&p, false)?;
-                            p.is_file().then_some(root)
-                        });
-                    if tx
-                        .send(ShortcutResult {
-                            location,
-                            generation,
-                            zip,
-                            path: link,
-                            name: label,
-                        })
-                        .is_ok()
-                    {
-                        wake.post(WM_ZIP);
-                    }
-                })
-                .is_ok()
-            {
-                return;
-            }
-        }
-        self.shell_open(ctx, name, path);
+    }
+    /// The answer arrives in `shortcut_ready`. False if no thread could be started.
+    fn check_shortcut(&self, name: &str, link: &std::path::Path) -> bool {
+        let tx = self.s.shortcut.tx.clone();
+        let location = self.s.location;
+        let generation = self.s.load.generation;
+        let wake = crate::workspace::Wake::new(self.s.load.wake.window.clone(), self.s.id);
+        let path = link.to_owned();
+        let name = name.to_owned();
+        std::thread::Builder::new()
+            .name("zip-shortcut".into())
+            .spawn(move || {
+                let result = ShortcutResult {
+                    location,
+                    generation,
+                    zip: archive_behind_shortcut(&path),
+                    path,
+                    name,
+                };
+                if tx.send(result).is_ok() {
+                    wake.post(WM_ZIP);
+                }
+            })
+            .is_ok()
     }
     pub(crate) fn shortcut_ready(&mut self, ctx: &mut PaneContext<'_>) {
         while let Ok(result) = self.s.shortcut.rx.try_recv() {
@@ -640,14 +668,9 @@ impl Pane<'_> {
                 ShellResult::Opened { key, result, .. } => {
                     let name = self.w.shell.opening.remove(&key).unwrap_or_default();
                     if let Err(e) = result {
-                        let text = e.message();
-                        let text = if text.is_empty() {
-                            format!("0x{:08X}", e.code().0 as u32)
-                        } else {
-                            text.trim().to_owned()
-                        };
                         error(ctx.diag, &format!("open_default: {e}"));
-                        self.w.shell.message = Some(browse::strings().open_failed(&name, &text));
+                        let text = browse::strings().open_failed(&name, &error_text(&e));
+                        self.w.shell.message = Some(text);
                         changed = true;
                     }
                 }
@@ -1040,5 +1063,31 @@ fn s2_archive_navigation_keeps_miller_icon_batches() {
         assert!(oriel_core::location::VirtualLocation::from_path(root).is_some());
         assert!(virtual_icon_batch(root, true));
         assert!(!virtual_icon_batch(root, false));
+    }
+}
+
+#[cfg(test)]
+mod local_open_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn archives_open_like_folders_and_everything_else_in_its_program() {
+        let open = |path: &str| local_open(Path::new(path));
+        assert_eq!(open(r"D:\Work\notes.txt"), LocalOpen::Program);
+        assert_eq!(open(r"D:\Work\setup.exe"), LocalOpen::Program);
+        assert_eq!(open(r"D:\Work\Notes.LNK"), LocalOpen::Shortcut);
+        for archive in [r"D:\Work\old.zip", r"D:\Work\old.7z"] {
+            let folder = PathBuf::from(format!("archive://{archive}"));
+            assert_eq!(open(archive), LocalOpen::Folder(folder));
+        }
+    }
+
+    #[test]
+    fn a_shortcut_that_leads_nowhere_is_no_archive() {
+        assert_eq!(
+            archive_behind_shortcut(Path::new(r"D:\missing\old.lnk")),
+            None
+        );
     }
 }

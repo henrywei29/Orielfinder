@@ -754,3 +754,123 @@ fn wildcard_matches_small_exhaustive_reference() {
         }
     }
 }
+
+#[test]
+fn listary_shorthand_filters_case_quotes_trailing_terms_and_overrides() {
+    let dir_entry = |name| EntryFacts {
+        is_dir: true,
+        ..entry(name)
+    };
+
+    // Standalone `folder:` and `file:` are non-empty filters.
+    let folder_only = parse("folder:");
+    assert!(!folder_only.is_empty());
+    assert_eq!(folder_only.directory_filter(), Some(true));
+    assert_eq!(folder_only.name_filter(), None);
+    assert!(folder_only.matches(&dir_entry("Projects")));
+    assert!(folder_only.matches(&dir_entry("archive.pdf")));
+    assert!(!folder_only.matches(&entry("Projects")));
+    assert!(!folder_only.matches(&entry("archive.pdf")));
+
+    let file_only = parse("file:");
+    assert!(!file_only.is_empty());
+    assert_eq!(file_only.directory_filter(), Some(false));
+    assert_eq!(file_only.name_filter(), None);
+    assert!(file_only.matches(&entry("README")));
+    assert!(file_only.matches(&entry("archive.pdf")));
+    assert!(!file_only.matches(&dir_entry("README")));
+    assert!(!file_only.matches(&dir_entry("archive.pdf")));
+
+    // `doc:`, `pic:`, `video:`, `audio:` match their corresponding FileKind and exclude folders.
+    let kind_cases = [
+        ("doc:", FileKind::Document, "report.pdf", "photo.png"),
+        ("pic:", FileKind::Image, "photo.png", "report.pdf"),
+        ("video:", FileKind::Video, "clip.mp4", "song.mp3"),
+        ("audio:", FileKind::Audio, "song.mp3", "clip.mp4"),
+    ];
+    for (filter, expected_kind, hit, miss) in kind_cases {
+        for candidate in [filter.to_owned(), filter.to_uppercase()] {
+            let q = parse(&candidate);
+            assert!(!q.is_empty(), "{candidate}");
+            assert_eq!(q.kind_filter(), Some(expected_kind), "{candidate}");
+            assert_eq!(q.name_filter(), None, "{candidate}");
+            assert!(q.matches(&entry(hit)), "{candidate} hit {hit}");
+            assert!(!q.matches(&entry(miss)), "{candidate} miss {miss}");
+            assert!(!q.matches(&dir_entry(hit)), "{candidate} dir {hit}");
+        }
+    }
+
+    // Case-insensitive prefixes and inline trailing text / path terms.
+    for query in ["doc:报告", "doc: 报告", "DoC:报告", "DOC: 报告"] {
+        let q = parse(query);
+        assert_eq!(q.kind_filter(), Some(FileKind::Document), "{query}");
+        assert_eq!(q.name_filter(), Some("报告"), "{query}");
+        assert!(q.matches(&entry("年度报告.pdf")), "{query}");
+        assert!(!q.matches(&entry("其他说明.pdf")), "{query}");
+        assert!(!q.matches(&entry("年度报告.png")), "{query}");
+    }
+
+    let folder_path = parse(r"FoLdEr:工作\");
+    assert_eq!(folder_path.directory_filter(), Some(true));
+    assert_eq!(folder_path.path_terms(), &["工作"]);
+    assert_eq!(folder_path.name_filter(), None);
+
+    let file_path_and_name = parse(r"FILE:2026/预算\ 报表");
+    assert_eq!(file_path_and_name.directory_filter(), Some(false));
+    assert_eq!(file_path_and_name.path_terms(), &["2026", "预算"]);
+    assert_eq!(file_path_and_name.name_filter(), Some("报表"));
+
+    // Text after `:` is treated as an ordinary token, never re-parsed as another filter.
+    for (input, expected_name) in [("folder:kind", "kind"), ("folder:kind:doc", "kind:doc")] {
+        let q = parse(input);
+        assert_eq!(q.directory_filter(), Some(true), "{input}");
+        assert_eq!(q.kind_filter(), None, "{input}");
+        assert_eq!(q.name_filter(), Some(expected_name), "{input}");
+    }
+
+    // Quoted tokens remain literal name queries.
+    for quoted in [
+        "\"doc:报告\"",
+        "'doc:报告'",
+        "\"folder:工作\\\"",
+        "'file:report'",
+        "\"pic:\"",
+        "\"video:clip\"",
+        "\"audio:song\"",
+    ] {
+        let q = parse(quoted);
+        let unquoted = &quoted[1..quoted.len() - 1];
+        assert_eq!(q.directory_filter(), None, "{quoted}");
+        assert_eq!(q.kind_filter(), None, "{quoted}");
+        assert!(q.path_terms().is_empty(), "{quoted}");
+        assert_eq!(q.name_filter(), Some(unquoted), "{quoted}");
+    }
+
+    // Later filters of the same category override earlier ones.
+    assert_eq!(parse("folder: file:").directory_filter(), Some(false));
+    assert_eq!(parse("file: folder:").directory_filter(), Some(true));
+    assert_eq!(
+        parse("doc: pic: video: audio:").kind_filter(),
+        Some(FileKind::Audio)
+    );
+    assert_eq!(
+        parse("audio: kind:doc").kind_filter(),
+        Some(FileKind::Document)
+    );
+    assert_eq!(
+        parse("kind:video pic:").kind_filter(),
+        Some(FileKind::Image)
+    );
+
+    // Combining `folder:` with file-only filters naturally matches nothing.
+    for impossible in [
+        "folder: doc:",
+        "folder: kind:image",
+        "folder: size:>0",
+        "folder: ext:pdf",
+    ] {
+        let q = parse(impossible);
+        assert!(!q.matches(&dir_entry("report.pdf")), "{impossible}");
+        assert!(!q.matches(&entry("report.pdf")), "{impossible}");
+    }
+}

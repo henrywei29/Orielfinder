@@ -133,6 +133,9 @@ impl Window {
         if oriel_core::location::archive_location(&self.selection.target.path).is_some() {
             actions.retain(|a| !matches!(a, Act::OpenWith | Act::Terminal | Act::SaveRotation));
         }
+        if !self.selection.source.is_main_window() {
+            actions.retain(|act| act.is_for_search(&self.selection.target.path));
+        }
         actions
     }
 
@@ -320,21 +323,23 @@ impl Window {
 impl App {
     /// PR-29: Explorer with the exported PDF selected; Quick Look stays open.
     pub(super) fn quick_look_reveal_export(&mut self) {
-        let Some(path) = self
-            .win
-            .quick_look
-            .as_ref()
-            .filter(|w| !w.closing)
-            .and_then(|w| w.toast_reveal.clone())
-        else {
+        let Some(window) = self.win.quick_look.as_ref().filter(|w| !w.closing) else {
             return;
         };
+        let Some(path) = window.toast_reveal.clone() else {
+            return;
+        };
+        let source = window.selection.source;
         record(
             &self.diag,
             "quicklook_action",
             &[("action", "RevealExport")],
         );
-        self.with_pane(|p, _| p.reveal_paths(vec![path]));
+        if source.is_main_window() {
+            self.with_pane(|p, _| p.reveal_paths(vec![path]));
+        } else {
+            crate::window::search_window::show_in_folder(&path);
+        }
     }
 
     pub(super) fn quick_look_act(&mut self, act: Act) {
@@ -379,6 +384,11 @@ impl App {
             "quicklook_action",
             &[("action", &format!("{act:?}"))],
         );
+        if !window.selection.source.is_main_window() {
+            // The dialog comes to the front, so this window closes by itself.
+            for_search::show_properties(&path, &self.diag);
+            return;
+        }
         window.request_close();
         self.with_pane(|p, ctx| p.quick_look_command(ctx, leave, &path, folder));
     }
@@ -391,6 +401,9 @@ impl App {
         let Some(window) = self.win.quick_look.as_mut().filter(|w| !w.closing) else {
             return;
         };
+        if !window.selection.source.is_main_window() {
+            return; // the file that is selected in the main window is another one
+        }
         if window.selection.target.folder
             || oriel_core::location::archive_location(&window.selection.target.path).is_some()
         {
@@ -439,7 +452,7 @@ impl App {
         self.win
             .quick_look
             .as_ref()
-            .filter(|w| !w.closing)
+            .filter(|w| !w.closing && w.selection.source.is_main_window())
             .map(|w| w.hwnd)
     }
 }

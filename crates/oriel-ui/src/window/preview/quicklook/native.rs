@@ -114,6 +114,10 @@ impl ParkedQuickLook {
 
     pub(super) fn reposition(&mut self, main: HWND) -> Result<()> {
         let (rect, _) = shell_placement(main);
+        self.move_to(rect)
+    }
+
+    pub(super) fn move_to(&mut self, rect: rules::Rect) -> Result<()> {
         let before = client_size(self.hwnd);
         // SAFETY: the detached tool is still hidden and belongs to this thread.
         // SetWindowPos can re-enter its wndproc, with no App borrow held.
@@ -195,7 +199,6 @@ impl Window {
             product_icons,
             font_generation,
             state,
-            selection,
             diag: app.diag.clone(),
             theme: paint::Palette::new(dark),
             logo: Arc::from(&include_bytes!("logo.bgra")[..]),
@@ -207,7 +210,8 @@ impl Window {
             rotation: Rotation::default(),
             busy: false,
             closing: false,
-            active: true,
+            active: selection.source.is_main_window(),
+            selection,
             hover: None,
             pressed: None,
             drag: None,
@@ -726,10 +730,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             window(hwnd, Window::paint);
         }
         WM_ACTIVATE => {
-            window(hwnd, |window| {
-                window.active = (wp.0 & 0xffff) != WA_INACTIVE as usize;
+            let active = (wp.0 & 0xffff) != WA_INACTIVE as usize;
+            let source = window(hwnd, |window| {
+                window.active = active;
                 invalidate(hwnd);
+                window.selection.source
             });
+            if let (Some(Source::SearchWindow(caller)), false) = (source, active) {
+                caller.answer(Answer::LostFront);
+            }
         }
         WM_PREVIEW_READY => {
             with_open_app(hwnd, |app| {
@@ -737,6 +746,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     return;
                 };
                 w.receive();
+                if !w.selection.source.is_main_window() {
+                    return;
+                }
                 if let Some(r) = w.state.result.as_ref().filter(|r| r.locked_entry()) {
                     let id = r.request.pane;
                     let path = r.request.target.path.clone();

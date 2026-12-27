@@ -1,6 +1,7 @@
 //! M9.9 WM_APP+91: wParam=0 drains owned notices/folder actions; 1 is the
 //! watchdog ping. No HWND timer and no work before the primary first_frame.
 use super::*;
+use crate::pane::toast::ToastAction;
 use oriel_core::{
     catalogue::Key,
     crash_session::{self, Notice, Reason},
@@ -87,7 +88,7 @@ pub(super) fn receive(hwnd: HWND, _wp: WPARAM) {
                             crate::pane::toast::ToastKind::Info,
                             Some(Duration::from_secs(10)),
                         );
-                        p.w.ops.toast.open_folder = Some(folder);
+                        p.w.ops.toast.action = Some(ToastAction::OpenFolder(folder));
                     });
                     let log = notice.log.to_string_lossy();
                     let dump = notice.dump.as_ref().map(|p| p.to_string_lossy());
@@ -155,7 +156,7 @@ pub(super) fn open_folder(owner: registry::WindowNo, path: PathBuf, target: &'st
 }
 
 pub(super) fn toast_pointer(hwnd: HWND, msg: u32, lp: LPARAM) -> bool {
-    let mut open = None;
+    let mut action = None;
     let used = with_app(|a| {
         let scale = a.g.dpi().max(96.) / 96.;
         let p = screen_point(lp);
@@ -167,8 +168,7 @@ pub(super) fn toast_pointer(hwnd: HWND, msg: u32, lp: LPARAM) -> bool {
         }
         if msg == WM_LBUTTONUP && std::mem::take(&mut toast.action_pressed) {
             if hit {
-                open = toast.open_folder.take().map(|path| (a.no, path));
-                toast.clear();
+                action = take_action(a);
             }
             return true;
         }
@@ -186,22 +186,36 @@ pub(super) fn toast_pointer(hwnd: HWND, msg: u32, lp: LPARAM) -> bool {
         }
         invalidate(hwnd);
     }
-    if let Some((owner, path)) = open {
-        open_folder(owner, path, "crash_notice");
+    if let Some((owner, action)) = action {
+        run_action(hwnd, owner, action);
     }
     used
 }
 
 pub(super) fn activate_toast() {
     let action = with_app(|a| {
-        let path = a.win.services.ops.toast.open_folder.take()?;
-        a.win.services.ops.toast.clear();
+        let action = take_action(a)?;
         changed(a, true);
-        Some((a.no, path))
+        Some((a.hwnd, action))
     })
     .flatten();
-    if let Some((owner, path)) = action {
-        open_folder(owner, path, "crash_notice");
+    if let Some((hwnd, (owner, action))) = action {
+        run_action(hwnd, owner, action);
+    }
+}
+
+/// The toast has done its work, so it goes away.
+fn take_action(a: &mut App) -> Option<(registry::WindowNo, ToastAction)> {
+    let toast = &mut a.win.services.ops.toast;
+    let action = toast.action.take()?;
+    toast.clear();
+    Some((a.no, action))
+}
+
+fn run_action(hwnd: HWND, owner: registry::WindowNo, action: ToastAction) {
+    match action {
+        ToastAction::OpenFolder(path) => open_folder(owner, path, "crash_notice"),
+        ToastAction::ChangeSearchShortcut => search_window::notice::open_setting(hwnd),
     }
 }
 
@@ -213,9 +227,8 @@ pub(super) fn test_hook(a: &mut App, op: &str) -> bool {
         return true;
     }
     if op == "crash:open" {
-        if let Some(path) = a.win.services.ops.toast.open_folder.take() {
-            a.win.services.ops.toast.clear();
-            open_folder(a.no, path, "crash_notice");
+        if let Some((owner, action)) = take_action(a) {
+            run_action(a.hwnd, owner, action);
         }
         return true;
     }

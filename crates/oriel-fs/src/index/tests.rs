@@ -322,3 +322,267 @@ fn hdd_busy_wait_is_cancellable_and_ssd_never_checks_input() {
         &token
     ));
 }
+
+fn collect_everything(s: &IndexSnapshot, show_hidden: bool) -> Vec<WalkEntry> {
+    let mut cursor = s.everything(show_hidden);
+    let mut rows = Vec::new();
+    while let Some(batch) = cursor.next_batch(s) {
+        rows.extend(batch);
+    }
+    rows
+}
+
+fn build_corpus(rows: Vec<WalkEntry>) -> oriel_search::Corpus {
+    let mut corpus = oriel_search::Corpus::default();
+    let entries: Vec<_> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(index, row)| {
+            assert_eq!(row.id, index);
+            if let Some(parent) = row.parent {
+                assert!(
+                    parent < row.id,
+                    "parent {parent} must precede child {}",
+                    row.id
+                );
+            }
+            let mut entry = oriel_search::AppendEntry::new(
+                row.name,
+                row.parent.map(|p| oriel_search::EntryId(p as u32)),
+            );
+            entry.flags = oriel_search::EntryFlags(
+                (if row.attributes & 16 != 0 { 1 } else { 0 })
+                    | (if row.attributes & 2 != 0 { 2 } else { 0 }),
+            );
+            entry.size = row.size;
+            entry.modified = row.modified;
+            entry
+        })
+        .collect();
+    corpus.append_batch(entries).unwrap();
+    corpus
+}
+
+#[test]
+fn everything_combines_drive_verbatim_deep_shared_and_nested_roots_into_corpus() {
+    let mut s = IndexSnapshot::default();
+
+    // 1. Drive root marked HIDDEN itself: its own hidden bit must not hide visible descendants.
+    let c_root = s.push(ROOT, "", DIR | HIDDEN, 999, 999);
+    s.roots.push(Root {
+        path: PathBuf::from(r"C:\"),
+        entry: c_root,
+        ..Default::default()
+    });
+    let win = s.push(c_root, "Windows", DIR, 0, 100);
+    s.push(win, "notepad.exe", ARCHIVE, 2048, 200);
+    s.push(c_root, "pagefile.sys", HIDDEN, 4096, 300);
+    let hidden_dir = s.push(c_root, "ProgramData", DIR | HIDDEN, 0, 300);
+    s.push(hidden_dir, "config.ini", 0, 64, 300);
+    let unreadable = s.push(
+        c_root,
+        "System Volume Information",
+        DIR | UNREADABLE,
+        0,
+        300,
+    );
+    s.push(unreadable, "secret.dat", 0, 128, 300);
+    let junction = s.push(c_root, "Documents and Settings", DIR | REPARSE, 0, 300);
+    s.push(junction, "never.txt", 0, 32, 300);
+    let part_name = format!("video.mp4{}0123456789abcdef", crate::remote::PART_MARKER);
+    s.push(win, &part_name, 0, 512, 300);
+
+    // 2. Deep root.
+    let deep_root = s.push(ROOT, "", DIR, 0, 0);
+    s.roots.push(Root {
+        path: PathBuf::from(r"E:\Projects\Oriel\Docs"),
+        entry: deep_root,
+        ..Default::default()
+    });
+    s.push(deep_root, "design.md", 0, 512, 400);
+
+    // 3. Two roots sharing ancestors with different casing (`D:\Work\Alpha` and `d:\work\Beta`).
+    let shared_a = s.push(ROOT, "", DIR, 0, 0);
+    s.roots.push(Root {
+        path: PathBuf::from(r"D:\Work\Alpha"),
+        entry: shared_a,
+        ..Default::default()
+    });
+    s.push(shared_a, "a.rs", 0, 100, 500);
+
+    let shared_b = s.push(ROOT, "", DIR, 0, 0);
+    s.roots.push(Root {
+        path: PathBuf::from(r"d:\work\Beta"),
+        entry: shared_b,
+        ..Default::default()
+    });
+    s.push(shared_b, "b.rs", 0, 200, 600);
+
+    // 4. Nested roots (`D:\Work\Nested\Inner` listed BEFORE `D:\Work\Nested`) must not duplicate `Inner`.
+    let inner_root = s.push(ROOT, "", DIR, 0, 0);
+    s.roots.push(Root {
+        path: PathBuf::from(r"D:\Work\Nested\Inner"),
+        entry: inner_root,
+        ..Default::default()
+    });
+    s.push(inner_root, "once.txt", 0, 77, 700);
+
+    let outer_root = s.push(ROOT, "", DIR, 0, 0);
+    s.roots.push(Root {
+        path: PathBuf::from(r"D:\Work\Nested"),
+        entry: outer_root,
+        ..Default::default()
+    });
+    s.push(outer_root, "outer.txt", 0, 88, 700);
+    let outer_inner_dir = s.push(outer_root, "Inner", DIR, 0, 700);
+    s.push(outer_inner_dir, "once.txt", 0, 77, 700);
+
+    // 5. Verbatim disk prefix (`\\?\F:\...`) normalizes to `F:` and deduplicates shared drive root.
+    let verbatim_root = s.push(ROOT, "", DIR, 0, 0);
+    s.roots.push(Root {
+        path: PathBuf::from(r"\\?\F:\Vault\Notes"),
+        entry: verbatim_root,
+        ..Default::default()
+    });
+    s.push(verbatim_root, "todo.txt", 0, 64, 800);
+    s.reindex();
+
+    let visible_rows = collect_everything(&s, false);
+    // Synthetic root ancestor rows must be directories with zero size and unknown modified time.
+    let c_row = visible_rows
+        .iter()
+        .find(|r| r.name.as_str() == "C:")
+        .unwrap();
+    assert_eq!(c_row.parent, None);
+    assert_eq!(c_row.size, 0);
+    assert_eq!(c_row.modified, None);
+    assert_eq!(c_row.attributes, 16);
+
+    let f_roots: Vec<_> = visible_rows
+        .iter()
+        .filter(|r| r.parent.is_none() && r.name.as_str().eq_ignore_ascii_case("F:"))
+        .collect();
+    assert_eq!(f_roots.len(), 1);
+    assert_eq!(f_roots[0].name.as_str(), "F:");
+
+    let d_roots: Vec<_> = visible_rows
+        .iter()
+        .filter(|r| r.parent.is_none() && r.name.as_str().eq_ignore_ascii_case("D:"))
+        .collect();
+    assert_eq!(d_roots.len(), 1);
+
+    let corpus = build_corpus(visible_rows);
+    let paths: Vec<String> = (0..corpus.len())
+        .map(|i| corpus.entry_path(oriel_search::EntryId(i as u32), '\\'))
+        .collect();
+
+    let work_count = paths
+        .iter()
+        .filter(|p| p.eq_ignore_ascii_case(r"D:\Work"))
+        .count();
+    assert_eq!(
+        work_count, 1,
+        "shared ancestor D:\\Work duplicated: {paths:?}"
+    );
+
+    let once_count = paths
+        .iter()
+        .filter(|p| p.eq_ignore_ascii_case(r"D:\Work\Nested\Inner\once.txt"))
+        .count();
+    assert_eq!(once_count, 1, "nested root content duplicated: {paths:?}");
+
+    for expected in [
+        r"C:\Windows\notepad.exe",
+        r"C:\System Volume Information",
+        r"C:\Documents and Settings",
+        r"E:\Projects\Oriel\Docs\design.md",
+        r"D:\Work\Alpha\a.rs",
+        r"D:\Work\Beta\b.rs",
+        r"D:\Work\Nested\outer.txt",
+        r"D:\Work\Nested\Inner\once.txt",
+        r"F:\Vault\Notes\todo.txt",
+    ] {
+        assert!(
+            paths.contains(&expected.to_owned()),
+            "missing {expected} in {paths:?}"
+        );
+    }
+
+    for excluded in [
+        r"C:\pagefile.sys",
+        r"C:\ProgramData",
+        r"C:\ProgramData\config.ini",
+        r"C:\System Volume Information\secret.dat",
+        r"C:\Documents and Settings\never.txt",
+    ] {
+        assert!(
+            !paths.contains(&excluded.to_owned()),
+            "unexpected {excluded} in {paths:?}"
+        );
+    }
+    assert!(!paths.iter().any(|p| p.contains(crate::remote::PART_MARKER)));
+
+    // `Corpus::find_relative` resolves full absolute paths for both drive roots and deep roots.
+    for resolvable in [
+        r"C:\Windows\notepad.exe",
+        r"c:\windows\NOTEPAD.EXE",
+        r"E:\Projects\Oriel\Docs\design.md",
+        r"D:\Work\Alpha\a.rs",
+        r"d:\work\beta\b.rs",
+        r"D:\Work\Nested\Inner\once.txt",
+    ] {
+        let id = corpus
+            .find_relative(resolvable)
+            .unwrap_or_else(|| panic!("find_relative failed for {resolvable}"));
+        assert!(
+            corpus.entry_path(id, '\\').eq_ignore_ascii_case(resolvable),
+            "{resolvable}"
+        );
+    }
+
+    // Enabling `show_hidden` reveals hidden files and directories while still skipping unreadable/reparse/part.
+    let hidden_corpus = build_corpus(collect_everything(&s, true));
+    assert!(hidden_corpus.find_relative(r"C:\pagefile.sys").is_some());
+    assert!(hidden_corpus
+        .find_relative(r"C:\ProgramData\config.ini")
+        .is_some());
+    assert!(hidden_corpus
+        .find_relative(r"C:\System Volume Information\secret.dat")
+        .is_none());
+    assert!(hidden_corpus
+        .find_relative(r"C:\Documents and Settings\never.txt")
+        .is_none());
+}
+
+#[test]
+fn everything_has_no_entry_cap_across_multiple_batches_and_handles_empty_roots() {
+    let empty = IndexSnapshot::default();
+    assert!(empty.everything(true).next_batch(&empty).is_none());
+
+    let mut only_root = IndexSnapshot::default();
+    let r = only_root.push(ROOT, "", DIR, 0, 0);
+    only_root.roots.push(Root {
+        path: PathBuf::from(r"D:\EmptyRoot"),
+        entry: r,
+        ..Default::default()
+    });
+    let corpus = build_corpus(collect_everything(&only_root, false));
+    assert_eq!(corpus.len(), 2);
+    assert!(corpus.find_relative(r"D:\EmptyRoot").is_some());
+
+    let mut large = IndexSnapshot::default();
+    let root = large.push(ROOT, "", DIR, 0, 0);
+    large.roots.push(Root {
+        path: PathBuf::from(r"D:\Large"),
+        entry: root,
+        ..Default::default()
+    });
+    for i in 0..2500 {
+        large.push(root, &format!("file-{i}.txt"), 0, i, 100);
+    }
+    let rows = collect_everything(&large, false);
+    assert_eq!(rows.len(), 2 + 2500);
+    let corpus = build_corpus(rows);
+    assert!(corpus.find_relative(r"D:\Large\file-0.txt").is_some());
+    assert!(corpus.find_relative(r"D:\Large\file-2499.txt").is_some());
+}

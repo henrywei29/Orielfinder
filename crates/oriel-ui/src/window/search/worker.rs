@@ -494,7 +494,12 @@ pub(crate) fn boost_for(path: &Path, recent: &[(String, f32)]) -> f32 {
         .map(|(_, boost)| *boost)
         .fold(0.0, f32::max)
 }
-fn now() -> LocalDateTime {
+pub(crate) fn entry_flags(attributes: u32) -> EntryFlags {
+    EntryFlags(
+        (if attributes & 0x10 != 0 { 1 } else { 0 }) | (if attributes & 0x2 != 0 { 2 } else { 0 }),
+    )
+}
+pub(crate) fn now() -> LocalDateTime {
     // SAFETY: returns a value, no pointers retained.
     let time = unsafe { GetSystemTimeAsFileTime() };
     oriel_fs::search::local_time(time)
@@ -791,10 +796,7 @@ fn run(
                                 .and_then(|id| search.ids.get(id).copied().flatten());
                             facts.push((row.attributes, row.modified_ticks, search.root_boost));
                             let mut entry = AppendEntry::new(row.name, parent);
-                            entry.flags = EntryFlags(
-                                (if row.attributes & 0x10 != 0 { 1 } else { 0 })
-                                    | (if row.attributes & 2 != 0 { 2 } else { 0 }),
-                            );
+                            entry.flags = entry_flags(row.attributes);
                             entry.size = row.size;
                             entry.modified = row.modified;
                             entries.push(entry);

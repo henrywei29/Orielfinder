@@ -1097,6 +1097,13 @@ Settings_AddFolder	Ajouter un dossier…
 Settings_IndexRebuild	Reconstruire maintenant
 Settings_IndexRebuildNote	Analyser à nouveau tous les dossiers racines.
 Settings_IndexIdle	Index : inactif
+Settings_SearchWindow	Ouvrir la fenêtre de recherche avec un raccourci
+Settings_SearchWindowShortcut	Raccourci
+Settings_SearchWindowDoubleCtrl	Appuyer deux fois sur Ctrl
+Settings_SearchWindowFullScreen	Ne pas réagir quand une application est en plein écran
+Settings_SearchWindowTaken	Utilisé par une autre application
+Settings_SearchWindowNeedsModifier	{0} — Ajoutez Ctrl ou Alt, ou utilisez une touche de fonction
+SearchWindow_ShortcutTaken	« {0} » est utilisé par une autre application et n’ouvre donc pas la fenêtre de recherche.
 Settings_IndexBuilding	Index : construction ({0} entrées)
 Settings_IndexReady	Index : prêt ({0} entrées)
 Settings_IndexDisabled	Index : désactivé

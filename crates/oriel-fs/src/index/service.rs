@@ -1391,6 +1391,55 @@ mod tests {
         service.release();
     }
 
+    #[test]
+    fn content_version_stays_stable_across_eviction_and_increments_on_file_changes() {
+        let (_guard, service, events, root, _) =
+            live_with_evict(Duration::ZERO, Duration::from_millis(200), |_, _| {});
+        let first = service.snapshot().unwrap();
+        let v1 = first.content_version();
+        assert!(v1 > 0);
+        let weak = Arc::downgrade(&first);
+        drop(first);
+
+        // Wait until idle eviction drops the in-memory snapshot.
+        wait_until("snapshot did not evict", || {
+            weak.upgrade().is_none() && service.shared.snapshot.read().unwrap().is_none()
+        });
+
+        // Reloading from disk with no file changes returns a new Arc with the same version.
+        let reloaded = std::cell::RefCell::new(None);
+        wait_until("index did not reload from disk", || {
+            *reloaded.borrow_mut() = service.snapshot();
+            reloaded.borrow().is_some()
+        });
+        let reloaded = reloaded.into_inner().unwrap();
+        assert!(weak.upgrade().is_none(), "must be a freshly loaded Arc");
+        assert_eq!(reloaded.content_version(), v1);
+
+        // An unchanged directory refresh must not advance the content version.
+        refresh(&service, &events, &root);
+        assert_eq!(service.snapshot().unwrap().content_version(), v1);
+
+        // Adding a file advances the content version.
+        fs::write(root.join("version-added.txt"), b"hello").unwrap();
+        service.shared.pending.dirty([key(&root)]);
+        let after_add = snapshot_when(&service, "added file not indexed", |s| {
+            finds(s, &root, "version-added.txt")
+        });
+        let v2 = after_add.content_version();
+        assert!(v2 > v1, "expected version > {v1}, got {v2}");
+
+        // Removing a file advances the content version again.
+        fs::remove_file(root.join("version-added.txt")).unwrap();
+        service.shared.pending.dirty([key(&root)]);
+        let after_remove = snapshot_when(&service, "removed file still indexed", |s| {
+            !finds(s, &root, "version-added.txt")
+        });
+        let v3 = after_remove.content_version();
+        assert!(v3 > v2, "expected version > {v2}, got {v3}");
+        service.release();
+    }
+
     fn restart(
         root: &Path,
         file: &Path,
@@ -2464,6 +2513,11 @@ fn ms(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
 }
 
+fn next_content_version() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 fn run_usn_catchup(
     s: &mut IndexSnapshot,
     shared: &Shared,
@@ -2643,6 +2697,7 @@ fn run(
     };
 
     let mut published: Option<Arc<IndexSnapshot>> = None;
+    let mut content_version = 0u64;
     let mut dormant_dirty: HashSet<PathBuf> = HashSet::new();
     let mut last_scan: LastScan = None;
     let mut usn_checked = false;
@@ -2761,6 +2816,10 @@ fn run(
                     if mutated && alive.len() - entries > alive.len() / 4 {
                         Arc::make_mut(&mut snap).compact(alive);
                     }
+                    if content_version == 0 || mutated {
+                        content_version = next_content_version();
+                    }
+                    Arc::make_mut(&mut snap).content_version = content_version;
                     let old = shared.snapshot.write().unwrap().replace(snap.clone());
                     drop(old);
                     published = Some(snap);
@@ -2894,6 +2953,8 @@ fn run(
                 if mutated && alive.len() - entries > alive.len() / 4 {
                     Arc::make_mut(snap).compact(alive);
                 }
+                content_version = next_content_version();
+                Arc::make_mut(snap).content_version = content_version;
                 let old = shared.snapshot.write().unwrap().replace(snap.clone());
                 drop(old);
                 let mut st = shared.state.lock().unwrap();

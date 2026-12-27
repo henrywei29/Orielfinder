@@ -8,6 +8,7 @@
 mod corpus;
 mod date;
 mod filters;
+mod highlight;
 mod name;
 mod pinyin;
 mod ranking;
@@ -17,6 +18,7 @@ mod wildcard;
 pub use corpus::{AppendEntry, AppendError, Corpus, Entry, EntryFlags, EntryId, NameId, NameInput};
 pub use date::LocalDateTime;
 pub use filters::{CompareOp, FileKind};
+pub use highlight::matched_ranges;
 pub use name::{compact, one_edit_apart, split_words, MatchScratch, NameMatcher};
 pub use ranking::{
     Picks, SearchHooks, SearchResult, Session, SessionStats, Threading, THREAD_THRESHOLD,
@@ -43,12 +45,43 @@ pub struct SearchQuery {
     name: Option<String>,
     matcher: Option<NameMatcher>,
     wildcard: Option<WildcardMatcher>,
+    directory: Option<bool>,
     kind: Option<FileKind>,
     size: Option<(CompareOp, u64)>,
     date: Option<(CompareOp, LocalDateTime)>,
     extensions: Option<Vec<String>>,
     path_terms: Vec<String>,
     content: Option<String>,
+}
+
+enum FilterToken<'a> {
+    Consumed,
+    Remainder(&'a str),
+    NotFilter,
+}
+
+fn parse_content_value(value: &str) -> &str {
+    value
+        .strip_prefix(['"', '\''])
+        .and_then(|rest| rest.strip_suffix(value.chars().next()?))
+        .unwrap_or(value)
+        .trim()
+}
+
+fn parse_extensions(value: &str) -> Option<Vec<String>> {
+    let extensions: Vec<_> = value
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            if s.starts_with('.') {
+                s.to_owned()
+            } else {
+                format!(".{s}")
+            }
+        })
+        .collect();
+    (!extensions.is_empty()).then_some(extensions)
 }
 
 impl SearchQuery {
@@ -58,66 +91,15 @@ impl SearchQuery {
         let mut query = Self::default();
         let mut terms = Vec::new();
         for (token, quoted) in tokenize_groups(text, true) {
-            let recognized = if let Some((prefix, value)) = token.split_once(':') {
-                let value = value.trim();
-                if prefix.eq_ignore_ascii_case("content") {
-                    let term = value
-                        .strip_prefix(['"', '\''])
-                        .and_then(|rest| rest.strip_suffix(value.chars().next()?))
-                        .unwrap_or(value)
-                        .trim();
-                    if term.is_empty() {
-                        false
-                    } else {
-                        query.content = Some(term.to_owned());
-                        true
-                    }
-                } else if prefix.eq_ignore_ascii_case("kind") {
-                    FileKind::parse(value)
-                        .map(|v| query.kind = Some(v))
-                        .is_some()
-                } else if prefix.eq_ignore_ascii_case("size") {
-                    filters::parse_size(value)
-                        .map(|v| query.size = Some(v))
-                        .is_some()
-                } else if prefix.eq_ignore_ascii_case("date") {
-                    date::parse_date(value, now)
-                        .map(|v| query.date = Some(v))
-                        .is_some()
-                } else if prefix.eq_ignore_ascii_case("ext") {
-                    let extensions: Vec<_> = value
-                        .split(';')
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(|s| {
-                            if s.starts_with('.') {
-                                s.to_owned()
-                            } else {
-                                format!(".{s}")
-                            }
-                        })
-                        .collect();
-                    if extensions.is_empty() {
-                        false
-                    } else {
-                        query.extensions = Some(extensions);
-                        true
-                    }
-                } else {
-                    false
+            match query.apply_filter(token, quoted, now) {
+                FilterToken::Consumed => {}
+                FilterToken::Remainder(rest) if !rest.is_empty() => {
+                    query.push_term(rest, false, &mut terms);
                 }
-            } else {
-                false
-            };
-            if !recognized && !quoted && token.ends_with(['/', '\\']) {
-                query.path_terms.extend(
-                    token
-                        .split(['/', '\\'])
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned),
-                );
-            } else if !recognized {
-                terms.push(token);
+                FilterToken::Remainder(_) => {}
+                FilterToken::NotFilter => {
+                    query.push_term(token, quoted, &mut terms);
+                }
             }
         }
         if !terms.is_empty() {
@@ -132,10 +114,94 @@ impl SearchQuery {
         query
     }
 
+    fn apply_filter<'a>(
+        &mut self,
+        token: &'a str,
+        quoted: bool,
+        now: LocalDateTime,
+    ) -> FilterToken<'a> {
+        let Some((prefix, raw_value)) = token.split_once(':') else {
+            return FilterToken::NotFilter;
+        };
+        if !prefix.is_ascii() {
+            return FilterToken::NotFilter;
+        }
+        let prefix = prefix.to_ascii_lowercase();
+        let value = raw_value.trim();
+        match prefix.as_str() {
+            "content" => {
+                let term = parse_content_value(value);
+                if term.is_empty() {
+                    FilterToken::NotFilter
+                } else {
+                    self.content = Some(term.to_owned());
+                    FilterToken::Consumed
+                }
+            }
+            "kind" => match FileKind::parse(value) {
+                Some(kind) => {
+                    self.kind = Some(kind);
+                    FilterToken::Consumed
+                }
+                None => FilterToken::NotFilter,
+            },
+            "size" => match filters::parse_size(value) {
+                Some(size) => {
+                    self.size = Some(size);
+                    FilterToken::Consumed
+                }
+                None => FilterToken::NotFilter,
+            },
+            "date" => match date::parse_date(value, now) {
+                Some(date) => {
+                    self.date = Some(date);
+                    FilterToken::Consumed
+                }
+                None => FilterToken::NotFilter,
+            },
+            "ext" => match parse_extensions(value) {
+                Some(extensions) => {
+                    self.extensions = Some(extensions);
+                    FilterToken::Consumed
+                }
+                None => FilterToken::NotFilter,
+            },
+            // Listary-style shorthand prefixes take optional trailing name/path text;
+            // quoting the token escapes the prefix back into literal name text.
+            "folder" if !quoted => {
+                self.directory = Some(true);
+                FilterToken::Remainder(raw_value)
+            }
+            "file" if !quoted => {
+                self.directory = Some(false);
+                FilterToken::Remainder(raw_value)
+            }
+            "doc" | "pic" | "video" | "audio" if !quoted => {
+                self.kind = FileKind::parse(&prefix);
+                FilterToken::Remainder(raw_value)
+            }
+            _ => FilterToken::NotFilter,
+        }
+    }
+
+    fn push_term<'a>(&mut self, token: &'a str, quoted: bool, terms: &mut Vec<&'a str>) {
+        if !quoted && token.ends_with(['/', '\\']) {
+            self.path_terms.extend(
+                token
+                    .split(['/', '\\'])
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+            );
+        } else {
+            terms.push(token);
+        }
+    }
+
     /// Whether no effective name or metadata filters are present.
     pub fn is_empty(&self) -> bool {
         self.name.as_ref().is_none_or(|s| s.is_empty())
             && self.content.is_none()
+            && self.directory.is_none()
             && self.kind.is_none()
             && self.size.is_none()
             && self.date.is_none()
@@ -171,6 +237,11 @@ impl SearchQuery {
     /// Prepared anchored wildcard matcher, absent for plain name queries.
     pub fn wildcard_matcher(&self) -> Option<&WildcardMatcher> {
         self.wildcard.as_ref()
+    }
+
+    /// Directory constraint: `Some(true)` for `folder:`, `Some(false)` for `file:`.
+    pub fn directory_filter(&self) -> Option<bool> {
+        self.directory
     }
 
     /// Selected kind category.
@@ -219,7 +290,10 @@ impl SearchQuery {
     }
 
     pub(crate) fn excludes_directories(&self) -> bool {
-        self.kind.is_some() || self.size.is_some() || self.extensions.is_some()
+        self.directory == Some(false)
+            || self.kind.is_some()
+            || self.size.is_some()
+            || self.extensions.is_some()
     }
 
     pub(crate) fn matches_name_metadata(&self, name: &str) -> bool {
@@ -240,6 +314,9 @@ impl SearchQuery {
         size: u64,
         modified: Option<LocalDateTime>,
     ) -> bool {
+        if self.directory.is_some_and(|want_dir| want_dir != is_dir) {
+            return false;
+        }
         if self.excludes_directories() {
             if is_dir {
                 return false;

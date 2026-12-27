@@ -2,6 +2,7 @@
 mod disk;
 mod journal;
 mod service;
+mod synthetic;
 #[cfg(test)]
 mod tests;
 use crate::search::{local_time, WalkEntry};
@@ -12,6 +13,8 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
+#[doc(hidden)]
+pub use synthetic::SyntheticRow;
 use windows::Win32::Foundation::FILETIME;
 
 const ROOT: u32 = u32::MAX;
@@ -198,6 +201,7 @@ struct Root {
 
 #[derive(Clone, Default)]
 pub struct IndexSnapshot {
+    content_version: u64,
     roots: Vec<Root>,
     excluded: Vec<PathBuf>,
     strings: StringPool,
@@ -244,6 +248,26 @@ fn eq_lower(stored: &str, lowered_want: &str) -> bool {
     } else {
         stored.to_lowercase() == lowered_want
     }
+}
+
+// Indexed roots are always local drive paths (`service::roots` enforces `is_local_drive_path`),
+// so UNC prefixes and `..` segments never appear in valid roots.
+fn split_root_path(path: &Path) -> Vec<String> {
+    use std::path::{Component, Prefix};
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => match prefix.kind() {
+                Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => {
+                    parts.push(format!("{}:", char::from(drive)));
+                }
+                _ => return Vec::new(),
+            },
+            Component::Normal(name) => parts.push(name.to_string_lossy().into_owned()),
+            _ => {}
+        }
+    }
+    parts
 }
 
 fn skipped(path: &Path, excluded: &[PathBuf]) -> bool {
@@ -484,6 +508,7 @@ impl IndexSnapshot {
         let live_total = alive.iter().filter(|&&live| live).count();
         let mut remap = vec![ROOT; alive.len()];
         let mut next = Self {
+            content_version: self.content_version,
             roots: self.roots.clone(),
             excluded: self.excluded.clone(),
             strings: StringPool::with_capacity(
@@ -530,6 +555,12 @@ impl IndexSnapshot {
         *self = next;
     }
 
+    /// In-memory monotonic version assigned by `IndexService` whenever indexed content changes.
+    /// Evicting an unchanged snapshot to disk and reloading it preserves this version.
+    pub fn content_version(&self) -> u64 {
+        self.content_version
+    }
+
     pub fn is_root_covered(&self, root: &Path) -> bool {
         !skipped(root, &self.excluded) && self.lookup_dir(root).is_some()
     }
@@ -547,6 +578,7 @@ impl IndexSnapshot {
     pub fn subtree(&self, root: &Path, show_hidden: bool, cap: usize) -> Subtree {
         let base = self.lookup_dir(root);
         Subtree {
+            prefix: Vec::new(),
             next: base.map_or(self.flags.len(), |i| i as usize + 1),
             count: 0,
             cap,
@@ -555,10 +587,126 @@ impl IndexSnapshot {
             dates: HashMap::new(),
         }
     }
+
+    fn outermost_roots(&self) -> Vec<&Root> {
+        let mut candidates: Vec<RootCandidate<'_>> = self
+            .roots
+            .iter()
+            .enumerate()
+            .filter(|(_, root)| {
+                let idx = root.entry as usize;
+                idx < self.flags.len()
+                    && self.flags[idx] & (DEAD | UNREADABLE) == 0
+                    && crate::is_local_drive_path(&root.path)
+            })
+            .map(|(order, root)| RootCandidate {
+                order,
+                root,
+                key: key(&root.path),
+            })
+            .collect();
+        // Check shallower roots first so nested or duplicate roots are skipped even when
+        // listed before their enclosing root in `self.roots`.
+        candidates.sort_by_key(|candidate| candidate.key.components().count());
+
+        let mut chosen: Vec<RootCandidate<'_>> = Vec::with_capacity(candidates.len());
+        for candidate in candidates {
+            if !chosen
+                .iter()
+                .any(|outer| candidate.key.starts_with(&outer.key))
+            {
+                chosen.push(candidate);
+            }
+        }
+        chosen.sort_by_key(|candidate| candidate.order);
+        chosen.into_iter().map(|candidate| candidate.root).collect()
+    }
+
+    /// Walk all indexed roots as a single forest with synthetic ancestor directory rows
+    /// prepended so joining any entry's ancestor chain with `\` yields its absolute path.
+    pub fn everything(&self, show_hidden: bool) -> Subtree {
+        let active_roots = self.outermost_roots();
+        let mut prefix = PrefixTree::default();
+        let mut parents = HashMap::with_capacity(active_roots.len());
+        for root in &active_roots {
+            parents.insert(root.entry, prefix.insert_root_path(&root.path));
+        }
+
+        let next = active_roots
+            .iter()
+            .map(|root| root.entry as usize + 1)
+            .min()
+            .unwrap_or(self.flags.len());
+        let count = prefix.rows.len();
+        Subtree {
+            prefix: prefix.rows,
+            next,
+            count,
+            cap: usize::MAX,
+            show_hidden,
+            parents,
+            dates: HashMap::new(),
+        }
+    }
+}
+
+struct RootCandidate<'a> {
+    order: usize,
+    root: &'a Root,
+    key: PathBuf,
+}
+
+struct PrefixFolder {
+    parent: Option<usize>,
+    lowered_name: String,
+    id: usize,
+}
+
+#[derive(Default)]
+struct PrefixTree {
+    rows: Vec<WalkEntry>,
+    folders: Vec<PrefixFolder>,
+}
+
+impl PrefixTree {
+    fn find_or_insert(&mut self, parent: Option<usize>, name: &str) -> usize {
+        if let Some(existing) = self
+            .folders
+            .iter()
+            .find(|folder| folder.parent == parent && eq_lower(name, &folder.lowered_name))
+        {
+            return existing.id;
+        }
+        let id = self.rows.len();
+        self.rows.push(WalkEntry {
+            id,
+            parent,
+            name: PreparedName::new(name),
+            size: 0,
+            modified_ticks: 0,
+            modified: None,
+            attributes: 16,
+        });
+        self.folders.push(PrefixFolder {
+            parent,
+            lowered_name: name.to_lowercase(),
+            id,
+        });
+        id
+    }
+
+    fn insert_root_path(&mut self, path: &Path) -> Option<usize> {
+        let mut parent = None;
+        for segment in split_root_path(path) {
+            parent = Some(self.find_or_insert(parent, &segment));
+        }
+        parent
+    }
 }
 
 /// Incremental parent-first extraction; only visible directories need a mapping.
 pub struct Subtree {
+    prefix: Vec<WalkEntry>,
     next: usize,
     count: usize,
     cap: usize,
@@ -569,10 +717,10 @@ pub struct Subtree {
 
 impl Subtree {
     pub fn next_batch(&mut self, s: &IndexSnapshot) -> Option<Vec<WalkEntry>> {
-        if self.next >= s.flags.len() || self.count >= self.cap {
+        if self.prefix.is_empty() && (self.next >= s.flags.len() || self.count >= self.cap) {
             return None;
         }
-        let mut rows = Vec::new();
+        let mut rows = std::mem::take(&mut self.prefix);
         let end = (self.next + 1024).min(s.flags.len());
         while self.next < end && self.count < self.cap {
             let i = self.next;

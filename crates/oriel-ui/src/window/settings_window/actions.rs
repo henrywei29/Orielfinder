@@ -167,6 +167,12 @@ impl State {
                     header.description = description;
                 }
             }
+            search_window_card::update(
+                &mut page.controls,
+                &self.settings,
+                self.search_shortcut.as_ref(),
+                search_window::trigger::is_taken(),
+            );
             page.text.clear();
         }
         self.edit_sync = true;
@@ -269,6 +275,9 @@ impl State {
             return true;
         }
         if page == Page::Sidebar && self.sidebar_action(&id) {
+            return true;
+        }
+        if page == Page::Tools && self.search_window_action(&id) {
             return true;
         }
         if page == Page::Appearance {

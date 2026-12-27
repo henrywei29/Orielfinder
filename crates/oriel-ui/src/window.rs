@@ -78,6 +78,7 @@ pub(crate) mod registry;
 mod rename;
 mod render;
 pub(crate) mod search;
+mod search_window;
 mod session;
 mod settings;
 mod settings_window;

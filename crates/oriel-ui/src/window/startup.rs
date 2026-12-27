@@ -555,7 +555,8 @@ fn place_follower(hwnd: HWND, follow: Option<&tear::Follow>) {
     }
 }
 
-fn cloak(hwnd: HWND, on: bool) -> bool {
+/// A cloaked window counts as shown, but nobody can see it yet.
+pub(super) fn cloak(hwnd: HWND, on: bool) -> bool {
     let value = i32::from(on);
     // SAFETY: attribute reads a stack i32 of the specified size synchronously.
     unsafe {
@@ -1067,6 +1068,7 @@ fn run_window(
                 error(&diag, &format!("crash dump worker: {e}"));
             }
             hub::start_updater();
+            search_window::trigger::start();
             autostart_hook::follow_moved_program(&shared.store, &shared.log);
         }
         #[cfg(not(feature = "release"))]

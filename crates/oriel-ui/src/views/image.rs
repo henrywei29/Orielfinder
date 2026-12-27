@@ -2,6 +2,7 @@
 use crate::window::folder_icons;
 use oriel_render::Frame;
 use oriel_shell::{thumbs::ThumbBitmap, IconBitmap};
+use std::path::PathBuf;
 
 pub fn small_icon_dip(metrics: crate::views::Metrics) -> f32 {
     16.0 * metrics.icon_font / 20.0
@@ -91,8 +92,18 @@ fn draw_in_order(
 ) -> Option<[f32; 4]> {
     preferred().or_else(|| if pack() { None } else { shell() })
 }
-/// The icon the user chose wins over everything else. After it, a thumbnail or
-/// per-file/custom folder bitmap wins over a pack glyph.
+/// Every picture that could stand for one file or folder.
+pub(crate) struct IconChoices<'a> {
+    pub extension: &'a [u16],
+    pub is_dir: bool,
+    pub thumb: Option<&'a ThumbBitmap>,
+    /// The icon of this one item, for example of a program.
+    pub own: Option<&'a IconBitmap>,
+    /// The icon of its type.
+    pub shell: Option<&'a IconBitmap>,
+    pub generic: Option<&'a IconBitmap>,
+}
+/// `style` is: open folder, ink of the text beside it, opacity.
 pub(crate) fn draw_entry_icon(
     frame: &Frame<'_>,
     rect: [f32; 4],
@@ -102,40 +113,49 @@ pub(crate) fn draw_entry_icon(
     style: (bool, u32, f32),
 ) -> Option<[f32; 4]> {
     let entry = model.entry(id)?;
-    let (open, ink, opacity) = style;
-    if entry.is_dir() && folder_icons::any() {
-        let path = model.path_of(id)?;
-        let chosen = folder_icons::draw(frame, &path, rect, ink, opacity);
+    let choices = IconChoices {
+        extension: entry.extension(),
+        is_dir: entry.is_dir(),
+        thumb: model.thumbs.bitmap(id),
+        own: model.icons.per_file_icon(id),
+        shell: model.icons.icon(id, entry),
+        generic: model.icons.generic_icon(entry.is_dir()),
+    };
+    draw_best_icon(frame, rect, fit, &choices, || model.path_of(id), style)
+}
+/// The icon the user chose wins over everything else. After it, a thumbnail or
+/// per-file/custom folder bitmap wins over a pack glyph.
+/// `path` is only asked for if some folder has a chosen icon.
+pub(crate) fn draw_best_icon(
+    frame: &Frame<'_>,
+    rect: [f32; 4],
+    fit: Fit,
+    choices: &IconChoices<'_>,
+    path: impl FnOnce() -> Option<PathBuf>,
+    (open, ink, opacity): (bool, u32, f32),
+) -> Option<[f32; 4]> {
+    if choices.is_dir && folder_icons::any() {
+        let chosen = folder_icons::draw(frame, &path()?, rect, ink, opacity);
         if chosen.is_some() {
             return chosen;
         }
     }
-    let thumb = model.thumbs.bitmap(id);
-    let custom = model.icons.per_file_icon(id);
+    let bitmap =
+        |thumb, icon, generic| draw_bitmap(frame, rect, fit, thumb, icon, generic, opacity);
     draw_in_order(
-        || draw_bitmap(frame, rect, fit, thumb, custom, None, opacity),
+        || bitmap(choices.thumb, choices.own, None),
         || {
             crate::window::appearance_assets::file_icon(
                 frame,
-                entry.extension(),
-                entry.is_dir(),
+                choices.extension,
+                choices.is_dir,
                 open,
                 rect,
                 ink,
                 opacity,
             )
         },
-        || {
-            draw_bitmap(
-                frame,
-                rect,
-                fit,
-                None,
-                model.icons.icon(id, entry),
-                model.icons.generic_icon(entry.is_dir()),
-                opacity,
-            )
-        },
+        || bitmap(None, choices.shell, choices.generic),
     )
 }
 /// 9 DIP at small sizes; up to 18 DIP for large icon cells. The +2 DIP

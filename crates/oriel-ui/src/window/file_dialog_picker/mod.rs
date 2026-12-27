@@ -123,12 +123,6 @@ enum Address {
     Path,
     NewFolder,
 }
-#[derive(PartialEq, Eq, Clone, Copy)]
-enum Driver {
-    Idle,
-    Pump,
-    Timer,
-}
 
 type IconMap = std::collections::HashMap<PathBuf, oriel_shell::IconBitmap>;
 struct Picker {
@@ -165,7 +159,7 @@ struct Picker {
     pressed: Option<BoxDip>,
     list_axis: scroll::Axis,
     side_axis: scroll::Axis,
-    driver: Driver,
+    frames: frame_pump::Frames,
     started: Instant,
     lines: u32,
     hover: Option<[f32; 2]>,
@@ -220,7 +214,7 @@ impl Picker {
             side: vec![],
             list_axis: Default::default(),
             side_axis: Default::default(),
-            driver: Driver::Idle,
+            frames: frame_pump::Frames::new(SCROLL),
             started: Instant::now(),
             icons: Default::default(),
             product: None,
@@ -458,16 +452,8 @@ impl Picker {
             self.prefs.animate,
         );
         self.dirty = true;
-        if axis.position != axis.target && self.driver == Driver::Idle {
-            self.driver = if frame_pump::start(self.hwnd, SCROLL) {
-                Driver::Pump
-            // SAFETY: fallback only when the process frame pump is unavailable.
-            } else if unsafe { SetTimer(self.hwnd, SCROLL, 16, None) } != 0 {
-                Driver::Timer
-            } else {
-                axis.jump(axis.target, (count as f32 * self.geo.row - page).max(0.));
-                Driver::Idle
-            };
+        if axis.position != axis.target && !self.frames.start(self.hwnd) {
+            axis.jump(axis.target, (count as f32 * self.geo.row - page).max(0.));
         }
     }
     fn tick(&mut self) {
@@ -478,14 +464,6 @@ impl Picker {
         }
     }
     fn stop(&mut self) {
-        match self.driver {
-            Driver::Pump => frame_pump::stop(self.hwnd, SCROLL),
-            Driver::Timer => {
-                // SAFETY: stop the fallback timer on its owning thread.
-                let _ = unsafe { KillTimer(self.hwnd, SCROLL) };
-            }
-            Driver::Idle => {}
-        }
-        self.driver = Driver::Idle;
+        self.frames.stop(self.hwnd);
     }
 }

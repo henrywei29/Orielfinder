@@ -78,3 +78,44 @@ pub(crate) fn software_target(
     // SAFETY: the target keeps its own reference to the live bitmap.
     unsafe { factory.CreateWicBitmapRenderTarget(bitmap, &properties) }
 }
+
+/// Lets `draw` paint on a memory DC and returns its pixels: BGRA, first row on top.
+#[cfg(not(feature = "release"))]
+pub(crate) fn draw_with_dc(
+    [width, height]: [u32; 2],
+    draw: impl FnOnce(HDC, &RECT) -> Result<()>,
+) -> Result<Vec<u8>> {
+    let bounds = RECT {
+        right: width as i32,
+        bottom: height as i32,
+        ..Default::default()
+    };
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: bounds.right,
+            biHeight: -bounds.bottom,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    // SAFETY: both GDI objects are owned here. The bitmap is selected only while `draw`
+    // runs, and its pixels are copied before it is deleted.
+    unsafe {
+        let bitmap = CreateDIBSection(HDC::default(), &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+        let dc = CreateCompatibleDC(HDC::default());
+        let previous = SelectObject(dc, bitmap);
+        let result = draw(dc, &bounds);
+        let _ = GdiFlush();
+        let length = width as usize * height as usize * 4;
+        let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), length).to_vec();
+        SelectObject(dc, previous);
+        let _ = DeleteDC(dc);
+        let _ = DeleteObject(bitmap);
+        result.map(|()| pixels)
+    }
+}

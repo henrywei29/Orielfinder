@@ -42,6 +42,7 @@ fn publish_status(next: StatusLine) {
     };
     if changed {
         super::hub::settings_message(super::settings_window::Message::IndexChanged);
+        super::search_window::index_changed();
         hub_event(
             "index_status_line",
             &[
@@ -192,6 +193,14 @@ pub(super) fn snapshot(
         .as_ref()
         .cloned()?;
     service.snapshot_for(root, cancel)
+}
+pub(super) fn full_snapshot() -> Option<Arc<IndexSnapshot>> {
+    let service = SERVICE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .cloned()?;
+    service.snapshot()
 }
 pub(super) fn query(ms: f64, entries: usize, source: &'static str) {
     *LAST_SOURCE.lock().unwrap() = source;

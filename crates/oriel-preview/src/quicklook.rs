@@ -95,6 +95,9 @@ pub struct Siblings {
 }
 
 impl Siblings {
+    /// An item that was not chosen from a list.
+    pub const ALONE: Self = Self { index: 0, total: 1 };
+
     pub fn new(index: usize, total: usize) -> Option<Self> {
         (index < total).then_some(Self { index, total })
     }

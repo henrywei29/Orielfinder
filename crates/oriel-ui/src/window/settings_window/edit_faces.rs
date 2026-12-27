@@ -192,6 +192,21 @@ fn probe(hwnd: HWND, face: &str, sample: &str) -> Option<(String, i32)> {
     }
 }
 
+/// The font of the interface that the user chose, as a native text box needs it.
+pub(in crate::window) fn for_settings(
+    hwnd: HWND,
+    settings: &oriel_core::settings::Settings,
+) -> String {
+    let family = settings
+        .string_value("FontFamily")
+        .unwrap_or("Segoe UI Variable");
+    resolve(
+        hwnd,
+        family,
+        crate::window::language::strings().lang().code(),
+    )
+}
+
 pub(in crate::window) fn resolve(hwnd: HWND, family: &str, language: &'static str) -> String {
     let generation = GENERATION.load(Ordering::Acquire);
     if let Some(face) = CACHE.with_borrow(|cache| {

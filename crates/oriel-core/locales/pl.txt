@@ -1097,6 +1097,13 @@ Settings_AddFolder	Dodaj folder…
 Settings_IndexRebuild	Odbuduj teraz
 Settings_IndexRebuildNote	Ponownie przeskanuj wszystkie foldery główne.
 Settings_IndexIdle	Indeks: bezczynny
+Settings_SearchWindow	Otwieraj okno wyszukiwania skrótem
+Settings_SearchWindowShortcut	Skrót
+Settings_SearchWindowDoubleCtrl	Naciśnij dwukrotnie Ctrl
+Settings_SearchWindowFullScreen	Nie reaguj, gdy aplikacja jest na pełnym ekranie
+Settings_SearchWindowTaken	Używany przez inną aplikację
+Settings_SearchWindowNeedsModifier	{0} — Dodaj Ctrl lub Alt albo użyj klawisza funkcyjnego
+SearchWindow_ShortcutTaken	„{0}” jest używany przez inną aplikację, więc nie otwiera okna wyszukiwania.
 Settings_IndexBuilding	Indeks: tworzenie ({0} wpisów)
 Settings_IndexReady	Indeks: gotowy ({0} wpisów)
 Settings_IndexDisabled	Indeks: wyłączony

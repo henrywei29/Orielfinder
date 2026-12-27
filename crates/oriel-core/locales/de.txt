@@ -1099,6 +1099,13 @@ Settings_AddFolder	Ordner hinzufügen…
 Settings_IndexRebuild	Jetzt neu erstellen
 Settings_IndexRebuildNote	Alle Stammordner erneut durchsuchen.
 Settings_IndexIdle	Index: inaktiv
+Settings_SearchWindow	Suchfenster mit einer Tastenkombination öffnen
+Settings_SearchWindowShortcut	Tastenkombination
+Settings_SearchWindowDoubleCtrl	Ctrl zweimal drücken
+Settings_SearchWindowFullScreen	Bei Vollbild-Apps nicht reagieren
+Settings_SearchWindowTaken	Wird von einer anderen App verwendet
+Settings_SearchWindowNeedsModifier	{0} — Ctrl oder Alt hinzufügen oder eine Funktionstaste verwenden
+SearchWindow_ShortcutTaken	„{0}“ wird von einer anderen App verwendet und öffnet das Suchfenster daher nicht.
 Settings_IndexBuilding	Index: wird erstellt ({0} Einträge)
 Settings_IndexReady	Index: bereit ({0} Einträge)
 Settings_IndexDisabled	Index: deaktiviert

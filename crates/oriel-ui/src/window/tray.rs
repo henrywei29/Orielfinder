@@ -1,6 +1,7 @@
 //! Notification-area icon, owned by a hidden top-level window on the hub thread.
 
 use super::*;
+use crate::controls::Page;
 use std::{sync::atomic::AtomicBool, time::Instant};
 use windows::Win32::UI::Shell::*;
 
@@ -19,7 +20,25 @@ static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
 static AVAILABLE: AtomicBool = AtomicBool::new(false);
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static STOPPED: AtomicBool = AtomicBool::new(false);
-thread_local! { static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) }; }
+thread_local! {
+    static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
+    static LAST_BALLOON: Cell<Balloon> = const { Cell::new(Balloon::Update) };
+}
+
+/// What a balloon is about decides what a click on it opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Balloon {
+    Update,
+    SearchShortcutTaken,
+}
+
+fn open_balloon(balloon: Balloon) {
+    let opener = hub::main_window_from_tray();
+    match balloon {
+        Balloon::Update => hub::open_settings(opener, Some(Page::About)),
+        Balloon::SearchShortcutTaken => search_window::notice::open_setting(opener),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MenuAction {
@@ -280,7 +299,7 @@ pub(super) fn is_show_event(event: u32) -> bool {
 
 /// Show a tray balloon notification using the existing tray icon.
 /// Must be called on the hub thread; returns `false` if the tray icon is unavailable.
-pub(super) fn show_balloon(title: &str, body: &str) -> bool {
+pub(super) fn show_balloon(balloon: Balloon, title: &str, body: &str) -> bool {
     if !available() {
         return false;
     }
@@ -302,6 +321,7 @@ pub(super) fn show_balloon(title: &str, body: &str) -> bool {
     for (to, from) in data.szInfo.iter_mut().take(255).zip(body.encode_utf16()) {
         *to = from;
     }
+    LAST_BALLOON.set(balloon);
     // SAFETY: hub-owned live tray HWND and NUL-terminated UTF-16 stack buffers.
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() }
 }
@@ -345,7 +365,7 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     hub::show_hidden(true);
                 }
                 NIN_BALLOONUSERCLICK => {
-                    hub::open_about_from_tray();
+                    open_balloon(LAST_BALLOON.get());
                 }
                 WM_CONTEXTMENU => popup(hwnd, point(wp.0 as isize)),
                 _ => {}

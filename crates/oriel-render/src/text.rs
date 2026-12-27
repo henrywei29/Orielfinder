@@ -386,6 +386,17 @@ impl TextEngine {
             Ok(TextLayout::new(layout, metrics, height.max(1.0)))
         }
     }
+    /// Shortens a path that is too long in its middle, so that the innermost folder
+    /// stays readable: `D:\Projects\…\2026`.
+    pub fn trim_as_path(&self, layout: &TextLayout) -> Result<()> {
+        let trimming = DWRITE_TRIMMING {
+            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+            delimiter: u32::from(b'\\'),
+            delimiterCount: 1,
+        };
+        // SAFETY: the layout and the trimming sign belong to this UI thread.
+        unsafe { layout.raw.SetTrimming(&trimming, &self.ellipsis) }
+    }
     /// Shape one logical preview row. The caller clips and virtualizes rows.
     pub fn preview_layout(
         &self,

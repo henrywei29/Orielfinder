@@ -34,6 +34,9 @@ pub const SETTINGS_VERSION: u64 = 1;
 pub const KEY_PERSISTENT_INDEX_ENABLED: &str = "PersistentIndexEnabled";
 pub const KEY_INDEX_ROOTS_JSON: &str = "IndexRootsJson";
 pub const KEY_INDEX_EXCLUDED_PATHS_JSON: &str = "IndexExcludedPathsJson";
+pub const KEY_SEARCH_WINDOW_ENABLED: &str = "SearchWindowEnabled";
+pub const KEY_SEARCH_WINDOW_SHORTCUT: &str = "SearchWindowShortcut";
+pub const KEY_SEARCH_WINDOW_IGNORE_FULLSCREEN: &str = "SearchWindowIgnoreFullscreen";
 
 impl Settings {
     pub fn zip_legacy_code_page(&self) -> u32 {
@@ -45,6 +48,17 @@ impl Settings {
     }
     pub fn persistent_index_enabled(&self) -> bool {
         self.bool_value(KEY_PERSISTENT_INDEX_ENABLED)
+            .unwrap_or(true)
+    }
+    pub fn search_window_enabled(&self) -> bool {
+        self.bool_value(KEY_SEARCH_WINDOW_ENABLED).unwrap_or(false)
+    }
+    pub fn search_window_shortcut(&self) -> &str {
+        self.string_value(KEY_SEARCH_WINDOW_SHORTCUT)
+            .unwrap_or("DoubleCtrl")
+    }
+    pub fn search_window_ignore_fullscreen(&self) -> bool {
+        self.bool_value(KEY_SEARCH_WINDOW_IGNORE_FULLSCREEN)
             .unwrap_or(true)
     }
     fn index_paths(&self, key: &str) -> Option<Vec<PathBuf>> {
@@ -141,6 +155,7 @@ mod index_settings_tests {
 
 /// LRU pairs [normalised query, corpus-relative path], oldest first; at most 256.
 pub const SEARCH_PICKS_JSON: &str = "SearchPicksJson";
+pub const SEARCH_WINDOW_PICKS_JSON: &str = "SearchWindowPicksJson";
 pub fn decode_search_picks(json: &str) -> Vec<(String, String)> {
     serde_json::from_str::<Vec<(String, String)>>(json)
         .unwrap_or_default()
@@ -703,15 +718,23 @@ impl SettingsStore {
     /// Worker-only persistence. Merge each pick into the latest shared value so
     /// another window's picks and unrelated settings cannot be overwritten.
     pub fn save_search_pick(&self, query: &str, path: &str) -> io::Result<()> {
+        self.save_pick_under(SEARCH_PICKS_JSON, query, path)
+    }
+
+    /// Worker-only persistence for picks made inside the global search window.
+    pub fn save_search_window_pick(&self, query: &str, path: &str) -> io::Result<()> {
+        self.save_pick_under(SEARCH_WINDOW_PICKS_JSON, query, path)
+    }
+
+    fn save_pick_under(&self, key: &str, query: &str, path: &str) -> io::Result<()> {
         let mut shared = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut entries =
-            decode_search_picks(shared.string_value(SEARCH_PICKS_JSON).unwrap_or("[]"));
+        let mut entries = decode_search_picks(shared.string_value(key).unwrap_or("[]"));
         entries.retain(|(q, _)| q != query);
         entries.push((query.to_owned(), path.to_owned()));
         if entries.len() > 256 {
             entries.drain(..entries.len() - 256);
         }
-        shared.set_string(SEARCH_PICKS_JSON, &serde_json::to_string(&entries)?);
+        shared.set_string(key, &serde_json::to_string(&entries)?);
         drop(shared);
         self.flush_current()
     }
@@ -1628,5 +1651,109 @@ mod recent_command_ids_tests {
             decode_recent_command_ids(loaded.string_value(KEY_RECENT_COMMAND_IDS).unwrap()),
             vec!["span.view.details", "span.edit.copy"]
         );
+    }
+}
+
+#[cfg(test)]
+mod search_window_settings_tests {
+    use super::*;
+
+    #[test]
+    fn search_window_defaults_readers_and_schema_flags() {
+        let mut settings = Settings::default();
+        assert!(!settings.search_window_enabled());
+        assert_eq!(settings.search_window_shortcut(), "DoubleCtrl");
+        assert!(settings.search_window_ignore_fullscreen());
+
+        settings.set_bool(KEY_SEARCH_WINDOW_ENABLED, true);
+        settings.set_string(KEY_SEARCH_WINDOW_SHORTCUT, "Ctrl+Alt+Space");
+        settings.set_bool(KEY_SEARCH_WINDOW_IGNORE_FULLSCREEN, false);
+        assert!(settings.search_window_enabled());
+        assert_eq!(settings.search_window_shortcut(), "Ctrl+Alt+Space");
+        assert!(!settings.search_window_ignore_fullscreen());
+
+        let enabled = schema::find(KEY_SEARCH_WINDOW_ENABLED).unwrap();
+        assert!(enabled.backup);
+        assert_eq!(enabled.effect, schema::Effect::Instant);
+
+        let shortcut = schema::find(KEY_SEARCH_WINDOW_SHORTCUT).unwrap();
+        assert!(shortcut.backup);
+        assert_eq!(shortcut.effect, schema::Effect::Instant);
+        assert_eq!(
+            shortcut.normalize(serde_json::json!("Ctrl+Alt+Space")),
+            serde_json::json!("Ctrl+Alt+Space")
+        );
+
+        let fullscreen = schema::find(KEY_SEARCH_WINDOW_IGNORE_FULLSCREEN).unwrap();
+        assert!(fullscreen.backup);
+        assert_eq!(fullscreen.effect, schema::Effect::Instant);
+
+        let picks = schema::find(SEARCH_WINDOW_PICKS_JSON).unwrap();
+        assert!(!picks.backup);
+        assert_eq!(picks.effect, schema::Effect::NextUse);
+    }
+
+    #[test]
+    fn search_window_picks_stay_isolated_cap_at_256_and_treat_bad_json_as_empty() {
+        let dir = crate::test_root::TestDir::new("imp019-settings", "search-window-picks");
+        let file = dir.path().join("settings.json");
+
+        let mut initial = Settings::default();
+        initial.set_string(SEARCH_WINDOW_PICKS_JSON, "{broken json");
+        let store = SettingsStore::new(&initial, file.clone());
+
+        assert!(decode_search_picks(
+            store
+                .snapshot()
+                .string_value(SEARCH_WINDOW_PICKS_JSON)
+                .unwrap()
+        )
+        .is_empty());
+
+        // Saving into a corrupt value treats it as empty and leaves SearchPicksJson untouched.
+        store
+            .save_search_pick("IN_WINDOW", r"docs\local.pdf")
+            .unwrap();
+        store
+            .save_search_window_pick("GLOBAL", r"D:\Docs\global.pdf")
+            .unwrap();
+
+        let (loaded, warning) = Settings::load(&file).unwrap();
+        assert!(warning.is_none());
+        assert_eq!(
+            decode_search_picks(loaded.string_value(SEARCH_PICKS_JSON).unwrap()),
+            vec![("IN_WINDOW".into(), r"docs\local.pdf".into())]
+        );
+        assert_eq!(
+            decode_search_picks(loaded.string_value(SEARCH_WINDOW_PICKS_JSON).unwrap()),
+            vec![("GLOBAL".into(), r"D:\Docs\global.pdf".into())]
+        );
+
+        // Overflow past 256 evicts the oldest entries, refreshes duplicates, and never touches SearchPicksJson.
+        for i in 0..260 {
+            store
+                .save_search_window_pick(&format!("W{i}"), &format!(r"D:\Items\{i}.txt"))
+                .unwrap();
+        }
+        store
+            .save_search_window_pick("W10", r"D:\Items\10-updated.txt")
+            .unwrap();
+
+        let (reloaded, _) = Settings::load(&file).unwrap();
+        assert_eq!(
+            decode_search_picks(reloaded.string_value(SEARCH_PICKS_JSON).unwrap()),
+            vec![("IN_WINDOW".into(), r"docs\local.pdf".into())]
+        );
+        let window_picks =
+            decode_search_picks(reloaded.string_value(SEARCH_WINDOW_PICKS_JSON).unwrap());
+        assert_eq!(window_picks.len(), 256);
+        assert!(!window_picks.iter().any(|(q, _)| q == "GLOBAL"));
+        assert!(!window_picks.iter().any(|(q, _)| q == "W0" || q == "W3"));
+        assert_eq!(window_picks[0], ("W4".into(), r"D:\Items\4.txt".into()));
+        assert_eq!(
+            window_picks[255],
+            ("W10".into(), r"D:\Items\10-updated.txt".into())
+        );
+        assert_eq!(window_picks.iter().filter(|(q, _)| q == "W10").count(), 1);
     }
 }

@@ -40,6 +40,7 @@ mod native_edit;
 mod opensource_page;
 mod pages;
 mod recommended;
+mod search_window_card;
 mod shortcuts_model;
 mod shortcuts_page;
 mod sidebar_page;
@@ -170,6 +171,9 @@ pub(super) enum Message {
     },
     OwnerChanged,
     IndexChanged,
+    SearchShortcutChanged,
+    /// The user wants to change the shortcut of the search window.
+    ShowSearchShortcut,
     AnimationsChanged,
     Advanced {
         no: registry::WindowNo,
@@ -349,6 +353,8 @@ pub(super) struct State {
     advanced: advanced_page::Model,
     /// The sidebar page asks whether to restore the standard order.
     sidebar_confirming: bool,
+    /// While the user chooses another shortcut for the search window.
+    search_shortcut: Option<search_window_card::Recorder>,
     about: about_page::Model,
     opensource: opensource_page::View,
 }
@@ -452,6 +458,7 @@ pub(super) fn run(
             diag: diag.clone(),
             advanced: advanced_page::Model::new(shared.paths.clone()),
             sidebar_confirming: false,
+            search_shortcut: None,
             about: Default::default(),
             opensource: Default::default(),
             store: shared.store,
@@ -689,6 +696,7 @@ fn closed() {
         if let Some(view) = &mut s.shortcuts {
             view.editor.cancel_recording();
         }
+        s.search_shortcut = None;
     });
     hub::set_recording_shortcut(false);
 }
@@ -706,6 +714,11 @@ impl State {
         self.pages[self.navigation.page as usize]
             .as_mut()
             .expect("visited page")
+    }
+    /// Every key belongs to the shortcut that the user is choosing.
+    fn is_recording(&self) -> bool {
+        let page = self.shortcuts.as_ref();
+        page.is_some_and(|page| page.editor.recording()) || self.is_recording_search_shortcut()
     }
     fn returning_to_general(&self) -> bool {
         matches!(self.pending_page, Some((Page::General, _, false)))
@@ -726,6 +739,7 @@ impl State {
             return;
         }
         self.settle_scroll();
+        self.stop_recording_search_shortcut();
         let first = self.navigation.visit(page);
         self.forget_sidebar_prompt();
         if first {
@@ -2427,8 +2441,11 @@ fn drain(hwnd: HWND) {
             Message::OwnerChanged => {
                 with(|s| s.dirty = true);
             }
-            Message::IndexChanged => {
+            Message::IndexChanged | Message::SearchShortcutChanged => {
                 with(|s| s.decorate_pages());
+            }
+            Message::ShowSearchShortcut => {
+                with(|s| s.show_search_shortcut());
             }
             Message::AnimationsChanged => {
                 with(|s| {
@@ -2789,6 +2806,9 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             uia::auxiliary::invalidate();
             with(|s| {
                 s.active = wp.0 & 0xffff != WA_INACTIVE as usize;
+                if !s.active {
+                    s.stop_recording_search_shortcut();
+                }
                 if s.active
                     && matches!(s.navigation.page, Page::General | Page::Recommended)
                     && !s.autostart_busy
@@ -2814,6 +2834,8 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
             return appearance::edit_brush_background(wp, crate::theme::palette().bg_layer2)
         }
+        WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP
+            if with(|s| s.record_search_shortcut(msg, wp, lp)).unwrap_or(false) => {}
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let chord = host::recording_chord(wp, lp);
             if with(|s| s.shortcuts_record(chord)).unwrap_or(false) {
@@ -2834,8 +2856,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
         }
         WM_CHAR => {
-            if with(|s| s.shortcuts.as_ref().is_some_and(|v| v.editor.recording())).unwrap_or(false)
-            {
+            if with(|s| s.is_recording()).unwrap_or(false) {
                 return LRESULT(0);
             }
             if let Some(ch) = char::from_u32(wp.0 as u32).filter(|c| !c.is_control() && *c != ' ') {
@@ -2847,6 +2868,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             with(|s| {
                 s.settle_scroll();
                 s.shortcuts_hidden();
+                s.stop_recording_search_shortcut();
             });
         }
         WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEWHEEL
@@ -2987,6 +3009,7 @@ fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 s.dirty = true;
             }
             WM_LBUTTONDOWN => {
+                s.stop_recording_search_shortcut();
                 s.last_pointer = Some(point);
                 s.edit_sync = true;
                 s.keyboard = false;

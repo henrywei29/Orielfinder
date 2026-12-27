@@ -662,6 +662,9 @@ pub static SETTINGS: &[SettingSpec] = &[
         false
     ),
     j!("IndexExcludedPathsJson", "[]", paths, Instant, false),
+    b!("SearchWindowEnabled", false, Instant, true),
+    t!("SearchWindowShortcut", "DoubleCtrl", [], Instant, true),
+    b!("SearchWindowIgnoreFullscreen", true, Instant, true),
     s!(
         "RecentItemsJson",
         [],
@@ -675,6 +678,7 @@ pub static SETTINGS: &[SettingSpec] = &[
     ),
     t!("RecentCommandIds", "", [], NextUse, false),
     j!("SearchPicksJson", "[]", array, NextUse, false),
+    j!("SearchWindowPicksJson", "[]", array, NextUse, false),
     s!(
         "MillerHorizontalWheelZoneDip",
         [],

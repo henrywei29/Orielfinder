@@ -711,3 +711,82 @@ fn moving_an_entry_home_is_the_last_row_or_the_only_one() {
         }
     }
 }
+
+/// Separators are empty texts.
+fn search_result_commands(dir: bool, ext: &str, in_folder: bool, local: bool) -> Vec<String> {
+    let info = SearchResultInfo {
+        dir,
+        ext,
+        in_folder,
+        local,
+    };
+    search_result_menu(&EN, info)
+        .iter()
+        .map(|node| match node {
+            Node::Item { cmd, enabled, .. } => {
+                assert!(enabled);
+                format!("{cmd:?}")
+            }
+            Node::Separator => String::new(),
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_search_result_can_be_opened_and_copied_but_not_changed() {
+    let after_opening = ["", "Copy", "CopyPath", "", "Properties"];
+    assert_eq!(
+        search_result_commands(false, "txt", true, true),
+        [
+            &["Open", "OpenWith", "OpenContainingFolder"][..],
+            &after_opening
+        ]
+        .concat()
+    );
+    assert_eq!(
+        search_result_commands(false, "exe", true, true),
+        [
+            &["Open", "OpenWith", "RunAsAdmin", "OpenContainingFolder"][..],
+            &after_opening
+        ]
+        .concat()
+    );
+    assert_eq!(
+        search_result_commands(true, "", true, true),
+        [&["Open", "OpenContainingFolder"][..], &after_opening].concat()
+    );
+}
+
+#[test]
+fn a_drive_is_in_no_folder_that_could_be_opened() {
+    assert_eq!(
+        search_result_commands(true, "", false, true),
+        ["Open", "", "Copy", "CopyPath", "", "Properties"]
+    );
+}
+
+#[test]
+fn what_is_not_on_this_computer_can_only_be_opened() {
+    assert_eq!(
+        search_result_commands(true, "", true, false),
+        ["Open", "", "CopyPath"]
+    );
+}
+
+#[test]
+fn every_command_of_a_search_result_has_its_own_access_key() {
+    for labels in [&EN, &ZH] {
+        let info = SearchResultInfo {
+            dir: false,
+            ext: "exe",
+            in_folder: true,
+            local: true,
+        };
+        let nodes = search_result_menu(labels, info);
+        let keys: Vec<char> = menu_keys(&nodes).into_iter().flatten().collect();
+        let different: std::collections::BTreeSet<char> = keys.iter().copied().collect();
+        assert_eq!(keys.len(), 7);
+        assert_eq!(different.len(), keys.len());
+    }
+}
