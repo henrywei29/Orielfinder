@@ -110,7 +110,10 @@ fn an_older_index_is_completed_while_it_can_be_searched() {
     leave_out(&mut older, "old");
     // The journal of the drive would report the folder as well, if this user may read it.
     older.roots.iter_mut().for_each(|root| root.journal = 0);
-    disk::save(&file, &older, &token).unwrap();
+    // Windows does not replace a file that another program is reading. The service tries again too.
+    wait_until("the older index is not saved", || {
+        disk::save(&file, &older, &token).is_ok()
+    });
 
     let (started, is_refreshing) = mpsc::channel();
     let (go_on, may_go_on) = mpsc::channel::<()>();

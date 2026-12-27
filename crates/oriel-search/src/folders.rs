@@ -1,6 +1,10 @@
 //! Which entries are inside the folders that a query names.
 
-use crate::{ranking::evaluate, scoring::NameScorer, Corpus, EntryId, Threading};
+use crate::{
+    ranking::{evaluate, Candidate},
+    scoring::NameScorer,
+    Corpus, EntryId, Threading,
+};
 
 /// Every folder of a query has a bit of its own.
 pub(crate) const MOST_FOLDERS: usize = u64::BITS as usize;
@@ -41,8 +45,8 @@ impl FolderFilter {
         let names = &corpus.folder_names[self.names_seen..];
         self.matches_of_name.resize(corpus.name_count(), 0);
         for (folder, scorer) in self.scorers.iter().enumerate() {
-            let results = evaluate(corpus, scorer, names, threading, None);
-            for (name, (_, class)) in names.iter().zip(results) {
+            let evaluated = evaluate(corpus, scorer, names, threading, None);
+            for Candidate { name, class } in evaluated.into_iter().flatten() {
                 self.matches_of_name[name.0 as usize] |= u64::from(class.is_some()) << folder;
             }
         }

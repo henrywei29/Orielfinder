@@ -220,7 +220,11 @@ impl PreparedName {
     }
     pub(crate) fn view(&self) -> NameView<'_> {
         NameView {
-            text: &self.text,
+            text: NameText {
+                shared: &self.text,
+                start: 0,
+                len: self.text.len(),
+            },
             scalars: match &self.compact {
                 Compact::Ascii(b) => Scalars::Ascii(b),
                 Compact::Unicode(c) => Scalars::Unicode(c),
@@ -387,9 +391,18 @@ impl Hans<'_> {
     }
 }
 
+/// The text of a name. It is only read on demand: most names are ruled out by what is known
+/// about them, and the text is somewhere else in memory.
+#[derive(Clone, Copy)]
+pub(crate) struct NameText<'a> {
+    pub shared: &'a str,
+    pub start: usize,
+    pub len: usize,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct NameView<'a> {
-    pub text: &'a str,
+    pub text: NameText<'a>,
     pub scalars: Scalars<'a>,
     pub marks: Marks<'a>,
     pub han: Hans<'a>,
@@ -401,6 +414,11 @@ pub(crate) struct NameView<'a> {
     pub simple_order: bool,
 }
 impl<'a> NameView<'a> {
+    pub fn text(self) -> &'a str {
+        let NameText { shared, start, len } = self.text;
+        &shared[start..start + len]
+    }
+
     fn class(self, p: usize) -> MatchClass {
         if p == 0 {
             MatchClass::Prefix
@@ -566,7 +584,7 @@ impl NameScorer {
         if let Some(w) = &self.wildcard {
             return (
                 true,
-                w.matches_prepared(name.text, name.simple_order, &mut scratch.legacy)
+                w.matches_prepared(name.text(), name.simple_order, &mut scratch.legacy)
                     .then_some(MatchClass::Substring),
             );
         }
@@ -604,14 +622,14 @@ impl NameScorer {
             return (true, Some(worst));
         }
         if raw_possible {
-            let byte = if self.raw.is_ascii() && name.text.is_ascii() {
-                name.text
-                    .as_bytes()
+            let text = name.text();
+            let byte = if self.raw.is_ascii() && text.is_ascii() {
+                text.as_bytes()
                     .windows(self.raw.len())
                     .position(|w| w.eq_ignore_ascii_case(self.raw.as_bytes()))
             } else {
-                name.text.char_indices().find_map(|(start, _)| {
-                    let mut c = name.text[start..].chars();
+                text.char_indices().find_map(|(start, _)| {
+                    let mut c = text[start..].chars();
                     self.raw
                         .chars()
                         .all(|q| c.next().is_some_and(|c| scalar_eq_ignore_case(c, q)))
@@ -621,7 +639,7 @@ impl NameScorer {
             if let Some(byte) = byte {
                 return (
                     true,
-                    Some(name.class(compact(&name.text[..byte]).chars().count())),
+                    Some(name.class(compact(&text[..byte]).chars().count())),
                 );
             }
         }

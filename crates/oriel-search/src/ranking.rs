@@ -1,11 +1,12 @@
 use crate::{
+    best::best_matches,
     folders::FolderFilter,
     scoring::{can_refine, ScoreScratch},
     Corpus, EntryId, LocalDateTime, MatchClass, NameId, NameScorer, SearchQuery,
 };
 use std::{
-    cmp::Ordering,
     collections::VecDeque,
+    sync::{Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -84,7 +85,7 @@ pub const THREAD_THRESHOLD: usize = 32_768;
 /// Execution policy for per-distinct-name matching only (entry scans stay linear).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Threading {
-    /// Parallel at THREAD_THRESHOLD and above, with up to eight available cores.
+    /// Parallel at THREAD_THRESHOLD and above, with up to twelve available cores.
     #[default]
     Auto,
     /// No scoped threads (also useful for measuring the threshold).
@@ -228,11 +229,9 @@ impl Session {
             refined: refine,
             ..SessionStats::default()
         };
-        for (id, (candidate, class)) in candidates.into_iter().zip(evaluated) {
-            self.classes[id.0 as usize] = class;
-            if candidate {
-                self.candidates.push(id);
-            }
+        for Candidate { name, class } in evaluated.into_iter().flatten() {
+            self.classes[name.0 as usize] = class;
+            self.candidates.push(name);
         }
         if !same_folders {
             self.folders = FolderFilter::new(&query.filters.folders);
@@ -277,7 +276,11 @@ impl Session {
         self.last = Some(query);
         self.stats.entry_time = entry_started.elapsed();
         let ranking_started = Instant::now();
-        self.results = top_k(corpus, &self.matches, text, hooks);
+        let picked = hooks
+            .picks
+            .and_then(|picks| picks.lookup(text))
+            .and_then(|path| corpus.find_relative(path));
+        self.results = best_matches(corpus, &self.matches, picked, hooks);
         self.stats.top_k_time = ranking_started.elapsed();
         &self.results
     }
@@ -299,62 +302,69 @@ impl Session {
     }
 }
 
+/// A name that matches, or one that may match when the user types on.
+pub(crate) struct Candidate {
+    pub name: NameId,
+    pub class: Option<MatchClass>,
+}
+
+/// The candidates are in the order of `ids`, one list for every part of it.
 pub(crate) fn evaluate(
     corpus: &Corpus,
     scorer: &NameScorer,
     ids: &[NameId],
     threading: Threading,
     query: Option<&SearchQuery>,
-) -> Vec<(bool, Option<MatchClass>)> {
+) -> Vec<Vec<Candidate>> {
     let metadata = NameMetadata::new(query);
-    let mut output = vec![(false, None); ids.len()];
-    let workers = if threading != Threading::Single && ids.len() >= THREAD_THRESHOLD {
-        std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
-    } else {
-        1
+    let evaluate_part = |ids: &[NameId], scratch: &mut ScoreScratch| {
+        let mut candidates = Vec::new();
+        for &name in ids {
+            let view = corpus.view(name);
+            let (is_candidate, class) = scorer.evaluate(view, scratch, query.is_some());
+            // Last, because it has to read the name. Most names are ruled out without that.
+            if is_candidate && metadata.matches(view.text()) {
+                candidates.push(Candidate { name, class });
+            }
+        }
+        candidates
     };
-    let run = |ids: &[NameId], out: &mut [(bool, Option<MatchClass>)]| {
+    let mut evaluated = Vec::new();
+    evaluated.resize_with(ids.len().div_ceil(NAMES_AT_ONCE), Vec::new);
+    let parts = Mutex::new(ids.chunks(NAMES_AT_ONCE).zip(&mut evaluated));
+    let work = || {
         let mut scratch = ScoreScratch::default();
-        for (&id, slot) in ids.iter().zip(out) {
-            let name = corpus.view(id);
-            *slot = if !metadata.matches(name.text) {
-                (false, None)
-            } else {
-                scorer.evaluate(name, &mut scratch, query.is_some())
-            };
+        while let Some((ids, candidates)) = next_part(&parts) {
+            *candidates = evaluate_part(ids, &mut scratch);
         }
     };
-    if workers <= 1 {
-        run(ids, &mut output);
-    } else {
-        let chunk = ids.len().div_ceil(workers);
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = ids
-                .chunks(chunk)
-                .enumerate()
-                .map(|(i, ids)| {
-                    let handle = std::thread::Builder::new()
-                        .name(format!("search-match-{i}"))
-                        .spawn_scoped(scope, move || {
-                            let mut out = vec![(false, None); ids.len()];
-                            run(ids, &mut out);
-                            out
-                        });
-                    (ids, handle)
-                })
-                .collect();
-            for ((ids, handle), out) in handles.into_iter().zip(output.chunks_mut(chunk)) {
-                match handle {
-                    Ok(handle) => match handle.join() {
-                        Ok(values) => out.copy_from_slice(&values),
-                        Err(error) => std::panic::resume_unwind(error),
-                    },
-                    Err(_) => run(ids, out),
-                }
-            }
-        });
+    std::thread::scope(|scope| {
+        for number in 1..thread_count(threading, ids.len()) {
+            let thread = std::thread::Builder::new().name(format!("search-match-{number}"));
+            // If Windows has no thread left, the others do its part.
+            let _ = thread.spawn_scoped(scope, work);
+        }
+        work();
+    });
+    evaluated
+}
+
+/// Small enough that fast and slow processor cores finish at the same time.
+const NAMES_AT_ONCE: usize = 4096;
+
+fn next_part<T>(parts: &Mutex<impl Iterator<Item = T>>) -> Option<T> {
+    parts.lock().unwrap_or_else(PoisonError::into_inner).next()
+}
+
+/// More threads were not faster in a corpus of a million names.
+const MOST_THREADS: usize = 12;
+
+/// This thread is one of them.
+fn thread_count(threading: Threading, names: usize) -> usize {
+    if threading == Threading::Single || names < THREAD_THRESHOLD {
+        return 1;
     }
-    output
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(MOST_THREADS))
 }
 
 // Prepare the name-only filter once. Sorted ASCII extensions avoid scanning the
@@ -410,68 +420,26 @@ impl<'a> NameMetadata<'a> {
     }
 }
 
-struct Ranked {
-    result: SearchResult,
-    boost: f32,
-    picked: bool,
-    name: NameId,
-    length: usize,
-    depth: u32,
-}
-fn top_k(
-    corpus: &Corpus,
-    matches: &[SearchResult],
-    text: &str,
-    hooks: &SearchHooks<'_>,
-) -> Vec<SearchResult> {
-    if hooks.limit == 0 {
-        return Vec::new();
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// To start threads takes longer than to look at a few names.
+    #[test]
+    fn a_few_names_need_no_other_thread() {
+        for threading in [Threading::Auto, Threading::Parallel] {
+            assert_eq!(thread_count(threading, 0), 1);
+            assert_eq!(thread_count(threading, THREAD_THRESHOLD - 1), 1);
+        }
+        assert_eq!(thread_count(Threading::Single, usize::MAX), 1);
     }
-    let pick = hooks
-        .picks
-        .and_then(|p| p.lookup(text))
-        .and_then(|p| corpus.find_relative(p));
-    let mut rows: Vec<_> = matches
-        .iter()
-        .map(|&result| {
-            let boost = (hooks.boost)(result.entry);
-            let name = corpus.entries[result.entry.0 as usize].name;
-            Ranked {
-                result,
-                boost: if boost.is_finite() { boost } else { 0.0 },
-                picked: pick == Some(result.entry),
-                name,
-                length: corpus.name_length(name),
-                depth: corpus.depth(result.entry),
-            }
-        })
-        .collect();
-    let compare = |a: &Ranked, b: &Ranked| -> Ordering {
-        b.picked
-            .cmp(&a.picked)
-            .then_with(|| a.result.class.cmp(&b.result.class))
-            .then_with(|| b.boost.total_cmp(&a.boost))
-            .then_with(|| a.length.cmp(&b.length))
-            .then_with(|| a.depth.cmp(&b.depth))
-            .then_with(|| corpus.compare_names(a.name, b.name))
-            .then_with(|| a.result.entry.cmp(&b.result.entry))
-    };
-    let limit = hooks.limit.min(rows.len());
-    if limit < rows.len() {
-        rows.select_nth_unstable_by(limit, &compare);
-        rows.truncate(limit);
-    }
-    let ranked = hooks.ranked.min(limit);
-    if ranked < limit {
-        rows.select_nth_unstable_by(ranked, &compare);
-    }
-    rows[..ranked].sort_unstable_by(compare);
-    rows[ranked..].sort_unstable_by_key(|r| (r.result.class, r.result.entry));
-    // With ranked=0 the pick still has the specified first-overall priority.
-    if ranked == 0 {
-        if let Some(index) = rows.iter().position(|r| r.picked) {
-            rows[..=index].rotate_right(1);
+
+    #[test]
+    fn many_names_get_a_thread_for_each_core_up_to_a_limit() {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        for threading in [Threading::Auto, Threading::Parallel] {
+            let threads = thread_count(threading, THREAD_THRESHOLD);
+            assert_eq!(threads, cores.min(MOST_THREADS));
         }
     }
-    rows.into_iter().map(|r| r.result).collect()
 }

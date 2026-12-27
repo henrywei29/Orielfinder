@@ -146,11 +146,11 @@ impl FileKind {
 }
 
 pub(crate) fn extension(name: &str) -> &str {
-    let basename = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    basename
-        .rfind('.')
-        .filter(|&i| i + 1 < basename.len())
-        .map_or("", |i| &basename[i..])
+    // From the end, so that it does not have to look at the whole name.
+    match name.rfind(['.', '/', '\\']) {
+        Some(at) if name[at..].starts_with('.') && at + 1 < name.len() => &name[at..],
+        _ => "",
+    }
 }
 
 /// A list of extensions as they are compared: each one with its dot.
@@ -243,4 +243,27 @@ fn parse_bytes(text: &str) -> Option<u64> {
         bytes = bytes.checked_add(fractional_bytes)?;
     }
     Some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extension;
+
+    #[test]
+    fn an_extension_is_what_follows_the_last_dot_of_the_last_part() {
+        for (name, expected) in [
+            ("report.pdf", ".pdf"),
+            ("report.tar.gz", ".gz"),
+            (".gitignore", ".gitignore"),
+            ("报告.文档", ".文档"),
+            ("report", ""),
+            ("report.", ""),
+            ("", ""),
+            ("folder.d/report", ""),
+            (r"folder.d\report", ""),
+            (r"folder.d\report.pdf", ".pdf"),
+        ] {
+            assert_eq!(extension(name), expected, "{name}");
+        }
+    }
 }

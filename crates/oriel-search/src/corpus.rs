@@ -1,6 +1,6 @@
 use crate::pinyin::Readings;
 use crate::{
-    scoring::{Hans, Marks, NameView, Scalars, POSITION},
+    scoring::{Hans, Marks, NameText, NameView, Scalars, POSITION},
     LocalDateTime, PreparedName,
 };
 use std::{
@@ -310,8 +310,9 @@ impl Corpus {
     fn pack(&mut self, n: &PreparedName) -> Result<NameId, AppendError> {
         let id = NameId(u32::try_from(self.names.len()).map_err(|_| AppendError::Capacity)?);
         let v = n.view();
+        let text = v.text();
         let long = v.scalars.len() > 8191
-            || v.text.len() > u16::MAX as usize
+            || text.len() > u16::MAX as usize
             || v.length > u16::MAX as usize;
         let ascii = matches!(v.scalars, Scalars::Ascii(_));
         let bytes = if long {
@@ -332,7 +333,7 @@ impl Corpus {
         if self
             .text
             .len()
-            .checked_add(v.text.len())
+            .checked_add(text.len())
             .is_none_or(|n| n > u32::MAX as usize)
         {
             return Err(AppendError::Capacity);
@@ -341,14 +342,14 @@ impl Corpus {
             self.long.insert(id, n.clone());
         } else {
             grow(&mut self.arena, bytes);
-            let needed = self.text.len() + v.text.len();
+            let needed = self.text.len() + text.len();
             if needed > self.text.capacity() {
                 self.text.reserve_exact(
                     needed.max(self.text.capacity() + self.text.capacity() / 8 + 32)
                         - self.text.len(),
                 );
             }
-            self.text.push_str(v.text);
+            self.text.push_str(text);
             match v.scalars {
                 Scalars::Ascii(b) => self.arena.extend_from_slice(b),
                 _ => {
@@ -381,7 +382,7 @@ impl Corpus {
         self.names.push(NameHeader {
             offset,
             text_offset,
-            text: if long { 0 } else { v.text.len() as u16 },
+            text: if long { 0 } else { text.len() as u16 },
             compact: if long { 0 } else { v.scalars.len() as u16 },
             marks: if long { 0 } else { n.marks.len() as u16 },
             han: if long { 0 } else { n.han.len() as u16 },
@@ -402,12 +403,15 @@ impl Corpus {
             return self.long[&id].view();
         }
         let start = h.offset as usize;
-        let text_start = h.text_offset as usize;
         let compact_end = start + usize::from(h.compact) * if h.flags & ASCII != 0 { 1 } else { 4 };
         let marks_end = compact_end + 2 * usize::from(h.marks);
         let han_end = marks_end + 4 * usize::from(h.han);
         NameView {
-            text: &self.text[text_start..text_start + usize::from(h.text)],
+            text: NameText {
+                shared: &self.text,
+                start: h.text_offset as usize,
+                len: usize::from(h.text),
+            },
             scalars: if h.flags & ASCII != 0 {
                 Scalars::Ascii(&self.arena[start..compact_end])
             } else {

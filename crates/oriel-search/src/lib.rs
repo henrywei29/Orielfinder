@@ -5,6 +5,7 @@
 //! scratch buffer per worker; palettes can use [`NameMatcher`] without file filters.
 #![forbid(unsafe_code)]
 
+mod best;
 mod corpus;
 mod date;
 mod exclusion;
