@@ -303,6 +303,26 @@ impl Actions {
         }
     }
 
+    /// Keep the ID only when the owner may need to return focus or report a choice.
+    pub fn dismiss_menu(&mut self) -> bool {
+        if self.menu.is_some_and(|id| self.dialogs.dismiss(id)) {
+            return true;
+        }
+        self.menu = None;
+        false
+    }
+
+    pub fn cancel_unless_chosen(&mut self) -> bool {
+        let Some(id) = self.menu else {
+            return false;
+        };
+        if !self.dialogs.cancel_unless_chosen(id) {
+            return false;
+        }
+        self.menu = None;
+        true
+    }
+
     pub fn show_menu(&mut self, build: impl FnOnce(u64) -> Option<Request>) -> bool {
         let Some(request) = build(self.last_id + 1) else {
             return false;

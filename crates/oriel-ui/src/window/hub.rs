@@ -821,7 +821,22 @@ fn post_delivery(
     mut delivery: Delivery,
     mut post: impl FnMut(isize) -> bool,
 ) -> bool {
-    for target in reg.targets() {
+    let targets = reg.targets();
+    // The previous main may have closed while its successor is still starting.
+    // Only navigation can wait here. In particular, never defer a delete.
+    if targets.is_empty()
+        && !reg.exiting
+        && matches!(
+            delivery.forward,
+            Forward::SearchComputer(_) | Forward::Activate
+        )
+    {
+        if let Some(no) = reg.starting_main() {
+            lock(inboxes).entry(no).or_default().push_back(delivery);
+            return true;
+        }
+    }
+    for target in targets {
         // Keep the enqueue and rollback together so a failed post cannot remove
         // another sender's request or retry a delete already taken by a window.
         let mut inboxes = lock(inboxes);
@@ -877,6 +892,9 @@ pub(crate) fn register(no: WindowNo, hwnd: HWND, primary: bool, kind: Kind) -> b
         reg.register(no, hwnd.0 as isize, thread, primary, kind);
         if reg.exiting && kind == Kind::Main {
             post_close(hwnd);
+        } else if kind == Kind::Main && lock(&h.inboxes).contains_key(&no) {
+            // The normal message loop starts after the software first frame.
+            let _ = platform::post(hwnd, WM_FORWARD);
         }
         drop(reg);
         super::settings::registered(no, hwnd);
@@ -1793,6 +1811,80 @@ mod tests {
             foreground: None,
             received: Instant::now(),
         }
+    }
+
+    #[test]
+    fn search_computer_waits_for_startup_then_reaches_the_tray_window_once() {
+        let mut reg = Registry::default();
+        let main = reg.reserve();
+        reg.register(main, 1, 1, true, Kind::Main);
+        reg.set_hidden(main, true);
+        let delivery = Delivery {
+            forward: Forward::SearchComputer("  notes  ".into()),
+            foreground: None,
+            received: Instant::now(),
+        };
+        assert!(reg.submit(delivery).is_none());
+        assert_eq!(reg.queued(), 1);
+
+        let inboxes = Mutex::default();
+        for queued in reg.mark_ready() {
+            assert!(post_delivery(&inboxes, &reg, queued, |hwnd| hwnd == 1));
+        }
+        assert!(reg.mark_ready().is_empty());
+        let inboxes = lock(&inboxes);
+        assert_eq!(inboxes[&main].len(), 1);
+        assert!(matches!(
+            &inboxes[&main][0].forward,
+            Forward::SearchComputer(text) if text == "  notes  "
+        ));
+    }
+
+    #[test]
+    fn search_computer_can_wait_for_a_secondary_that_has_no_handle_yet() {
+        let mut reg = Registry::default();
+        reg.register(1, 10, 1, true, Kind::Main);
+        reg.mark_ready();
+        reg.register(2, 0, 0, false, Kind::Main);
+        reg.begin_close(1, false, false);
+        reg.close(1);
+        assert!(reg.targets().is_empty());
+
+        let inboxes = Mutex::default();
+        for forward in [Forward::SearchComputer("notes".into()), Forward::Activate] {
+            let delivery = Delivery {
+                forward,
+                foreground: None,
+                received: Instant::now(),
+            };
+            assert!(post_delivery(&inboxes, &reg, delivery, |_| panic!()));
+        }
+        assert!(!post_delivery(
+            &inboxes,
+            &reg,
+            delete_delivery(),
+            |_| panic!()
+        ));
+        reg.register(2, 20, 2, false, Kind::Main);
+        let queued = lock(&inboxes).remove(&2).unwrap();
+        assert_eq!(queued.len(), 2);
+        assert!(matches!(&queued[0].forward, Forward::SearchComputer(text) if text == "notes"));
+        assert!(matches!(queued[1].forward, Forward::Activate));
+    }
+
+    #[test]
+    fn nothing_waits_for_a_window_while_the_program_ends() {
+        let mut reg = Registry::default();
+        reg.register(1, 0, 0, true, Kind::Main);
+        reg.exiting = true;
+        let delivery = Delivery {
+            forward: Forward::SearchComputer("notes".into()),
+            foreground: None,
+            received: Instant::now(),
+        };
+        let inboxes = Mutex::default();
+        assert!(!post_delivery(&inboxes, &reg, delivery, |_| panic!()));
+        assert!(lock(&inboxes).is_empty());
     }
 
     #[test]

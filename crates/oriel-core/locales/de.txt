@@ -1128,6 +1128,7 @@ Settings_FilterNameExample	Zeichnungen
 Settings_FilterConditionExample	D:\\Projekte\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	„{0}“ wird von einer anderen App verwendet und öffnet das Suchfenster daher nicht.
 SearchWindow_Actions	Aktionen
+SearchWindow_AllResults	Alle Ergebnisse
 SearchWindow_ControlPanel	Systemsteuerung
 SearchWindow_SearchWeb	{0} nach „{1}“ durchsuchen
 SearchWindow_CopyAddress	Webadresse kopieren

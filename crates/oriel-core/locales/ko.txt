@@ -1098,6 +1098,7 @@ Settings_FilterNameExample	도면
 Settings_FilterConditionExample	D:\\프로젝트\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	“{0}”은(는) 다른 앱에서 사용 중이어서 검색 창이 열리지 않습니다.
 SearchWindow_Actions	동작
+SearchWindow_AllResults	모든 결과
 SearchWindow_ControlPanel	제어판
 SearchWindow_SearchWeb	{0}에서 “{1}” 검색
 SearchWindow_CopyAddress	웹 주소 복사

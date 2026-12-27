@@ -171,8 +171,7 @@ impl SearchWindow {
     }
 
     fn press_at(&mut self, button: Button, position: [f32; 2]) -> Option<Press> {
-        let has_results = self.failure.is_none() && !self.rows().is_empty();
-        let action = self.surface.footer_action_at(position, has_results);
+        let action = self.surface.footer_action_at(position, self.footer());
         let target = if button == Button::Left && can_drag(&self.surface.layout, position, action) {
             PressTarget::Drag
         } else if let Some(action) = action {
@@ -247,6 +246,7 @@ mod tests {
     use super::super::{
         footer,
         layout::{BoxDip, Sizes},
+        shortcut::Shortcut,
     };
     use oriel_core::view_mode::Metrics;
 
@@ -282,8 +282,9 @@ mod tests {
         for metrics in [Metrics::default(), Metrics::new(2., 5.)] {
             let layout = layout(metrics);
             let buttons = |has_results| {
-                let items = footer::items(&crate::strings::EN, has_results);
-                footer::place(layout.footer, metrics, &items, |_| 50.)
+                let state = footer::Footer::new("", false, has_results, Shortcut::DoubleCtrl);
+                let items = footer::items(&crate::strings::EN, state);
+                footer::place(layout.footer, metrics, &items, |_, _| 50.)
             };
             let full = buttons(true);
             let empty = buttons(false);

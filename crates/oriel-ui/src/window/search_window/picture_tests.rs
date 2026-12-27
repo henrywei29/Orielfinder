@@ -3,6 +3,7 @@
 //! With `ORIEL_SEARCH_WINDOW_IMAGES=<folder>` the pictures are also saved there.
 
 use super::{
+    footer::Footer,
     layout::{BoxDip, Layout, Placement, Sizes},
     list::List,
     native,
@@ -10,6 +11,7 @@ use super::{
     paint_footer,
     rows::{FileTarget, Row, Setting, Target},
     search_box::FONT_SIZE,
+    shortcut::Shortcut,
     tests::{file, folder, rows_found_by_the_engine},
 };
 use crate::{
@@ -77,6 +79,12 @@ impl Picture {
         let engine = TextEngine::new().unwrap();
         let scene = Scene {
             layout: &layout,
+            footer: Footer::new(
+                shown.query,
+                false,
+                shown.message.is_none() && !shown.rows.is_empty(),
+                Shortcut::DoubleCtrl,
+            ),
             rows: &shown.rows,
             cut: shown
                 .cut
@@ -674,12 +682,13 @@ fn halfway_scrolling_renumbers_only_complete_rows_and_clips_inside_the_list() {
 }
 
 #[test]
-fn footer_is_darker_than_list_and_hides_actions_when_there_are_no_results() {
+fn footer_is_darker_than_list_and_offers_all_results_even_without_matches() {
     let luminance = |[b, g, r]: [u8; 3]| u32::from(r) * 2 + u32::from(g) * 5 + u32::from(b);
     for (name, palette) in [palettes()[0], palettes()[1]] {
         assert_ne!(paint_footer::background(palette), palette.content, "{name}");
         let with_rows = Picture::new(&results(), palette, 96);
         let empty = Picture::new(&message("zzzz", "No results"), palette, 96);
+        let blank = Picture::new(&message("", "No results"), palette, 96);
 
         let list_bg = empty.color_at(340.0, empty.layout.list[3] - 10.0);
         let [_, footer_top, footer_right, footer_bottom] = with_rows.layout.footer;
@@ -699,9 +708,10 @@ fn footer_is_darker_than_list_and_hides_actions_when_there_are_no_results() {
         // Settings icon on the left is always drawn.
         assert!(!with_rows.is_blank(left_icon_area, footer_bg), "{name}");
         assert!(!empty.is_blank(left_icon_area, footer_bg), "{name}");
-        // "Actions [→]" on the right is drawn when results exist and hidden when empty.
+        // The last item is All results when there is text but no row to act on.
         assert!(!with_rows.is_blank(right_actions_area, footer_bg), "{name}");
-        assert!(empty.is_blank(right_actions_area, footer_bg), "{name}");
+        assert!(!empty.is_blank(right_actions_area, footer_bg), "{name}");
+        assert!(blank.is_blank(right_actions_area, footer_bg), "{name}");
     }
 }
 

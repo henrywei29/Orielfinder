@@ -86,11 +86,22 @@ struct Wanted {
     watch: bool,
 }
 
+/// The list prevents opening search. Once open, either shortcut must still
+/// work even when the list includes OrielFolder itself.
+fn ignored_programs(settings: &Settings, open: bool) -> Vec<String> {
+    if open {
+        Vec::new()
+    } else {
+        settings.search_window_ignored_programs()
+    }
+}
+
 /// What the settings ask for. `in_front` tells whether one of these programs is in front.
 fn wanted(
     settings: &Settings,
     started: bool,
     paused: bool,
+    open: bool,
     in_front: impl FnOnce(&[String]) -> bool,
 ) -> Wanted {
     if !started || paused || !settings.search_window_enabled() {
@@ -102,7 +113,7 @@ fn wanted(
             watch: false,
         },
         Shortcut::Keys(keys) => {
-            let programs = settings.search_window_ignored_programs();
+            let programs = ignored_programs(settings, open);
             let watch = !programs.is_empty();
             let listening = if watch && in_front(&programs) {
                 Listening::Suspended
@@ -156,7 +167,13 @@ pub(in crate::window) fn follow_settings(hwnd: HWND) {
         super::quit();
     }
     let plan = settings.map_or_else(Wanted::default, |settings| {
-        wanted(&settings, started, paused, ignored_in_front)
+        wanted(
+            &settings,
+            started,
+            paused,
+            control::is_open(),
+            ignored_in_front,
+        )
     });
     let result = TRIGGER.with_borrow_mut(|trigger| trigger.listen(hwnd, plan));
     if let Some(result) = result {
@@ -176,7 +193,7 @@ pub(in crate::window) fn on_raw_input(hwnd: HWND, lparam: LPARAM) {
     let (at, limit) = unsafe { (GetMessageTime() as u32, GetDoubleClickTime()) };
     let is_double = TRIGGER.with_borrow_mut(|trigger| trigger.input(hwnd, input, at, limit));
     if is_double && !raw_input::another_key_is_down() {
-        toggle();
+        handle_shortcut();
     }
 }
 
@@ -189,27 +206,23 @@ pub(in crate::window) fn on_gesture_timer(hwnd: HWND) {
 
 pub(in crate::window) fn on_hot_key(id: usize) {
     if id == HOT_KEY as usize {
-        toggle();
+        handle_shortcut();
     }
 }
 
-fn toggle() {
-    let reason = if control::is_open() {
-        None
-    } else {
-        hub::shared().and_then(|shared| {
-            let settings = shared.store.snapshot();
-            if settings.search_window_ignore_fullscreen() && full_screen::is_in_front() {
-                return Some("full_screen");
-            }
-            let programs = settings.search_window_ignored_programs();
-            ignored_in_front(&programs).then_some("program")
-        })
-    };
+fn handle_shortcut() {
+    let open = control::is_open();
+    let reason = hub::shared().and_then(|shared| {
+        let settings = shared.store.snapshot();
+        if !open && settings.search_window_ignore_fullscreen() && full_screen::is_in_front() {
+            return Some("full_screen");
+        }
+        ignored_in_front(&ignored_programs(&settings, open)).then_some("program")
+    });
     if let Some(reason) = reason {
         hub_event("search_window_ignored", &[("reason", reason)]);
     } else {
-        super::toggle();
+        super::shortcut_pressed();
     }
 }
 
@@ -402,14 +415,30 @@ mod tests {
 
     fn active(shortcut: &str, has_list: bool, ignored: bool) -> Wanted {
         let settings = configured(true, shortcut, has_list);
-        wanted(&settings, true, false, |_| ignored)
+        wanted(&settings, true, false, false, |_| ignored)
     }
 
     #[test]
-    fn double_ctrl_only_checks_the_program_when_toggling() {
+    fn an_ignored_foreground_only_blocks_the_combination_while_search_is_closed() {
+        let mut settings = settings(true, "Ctrl+Alt+K");
+        settings.set_string("SearchWindowIgnoredProgramsJson", r#"["OrielFolder.exe"]"#);
+        let plan = |open| {
+            wanted(&settings, true, false, open, |programs| {
+                ignored_program(programs, Path::new("OrielFolder.exe"))
+            })
+        };
+        assert_eq!(plan(false).listening, Listening::Suspended);
+        assert!(matches!(plan(true).listening, Listening::HotKey(_)));
+        assert_eq!(plan(false).listening, Listening::Suspended);
+    }
+
+    #[test]
+    fn double_ctrl_only_checks_the_program_when_the_shortcut_is_pressed() {
         for has_list in [false, true] {
             let settings = configured(true, "DoubleCtrl", has_list);
-            let plan = wanted(&settings, true, false, |_| panic!("unexpected lookup"));
+            let plan = wanted(&settings, true, false, false, |_| {
+                panic!("unexpected lookup")
+            });
             assert_eq!(plan.listening, Listening::Keyboard);
             assert!(!plan.watch);
         }
@@ -439,9 +468,9 @@ mod tests {
                 let disabled = configured(false, shortcut, has_list);
                 let off = Wanted::default();
                 for ignored in [true, false] {
-                    assert_eq!(wanted(&disabled, true, false, |_| ignored), off);
-                    assert_eq!(wanted(&enabled, false, false, |_| ignored), off);
-                    assert_eq!(wanted(&enabled, true, true, |_| ignored), off);
+                    assert_eq!(wanted(&disabled, true, false, false, |_| ignored), off);
+                    assert_eq!(wanted(&enabled, false, false, false, |_| ignored), off);
+                    assert_eq!(wanted(&enabled, true, true, false, |_| ignored), off);
                 }
             }
         }

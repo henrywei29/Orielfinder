@@ -1099,6 +1099,7 @@ Settings_FilterNameExample	圖紙
 Settings_FilterConditionExample	D:\\工程\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	「{0}」已被其他程式佔用，按下後不會開啟搜尋視窗。
 SearchWindow_Actions	動作
+SearchWindow_AllResults	全部結果
 SearchWindow_ControlPanel	控制台
 SearchWindow_SearchWeb	用 {0} 搜尋「{1}」
 SearchWindow_CopyAddress	複製網址

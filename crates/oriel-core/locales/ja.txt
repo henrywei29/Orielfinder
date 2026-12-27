@@ -1100,6 +1100,7 @@ Settings_FilterNameExample	図面
 Settings_FilterConditionExample	D:\\プロジェクト\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	「{0}」はほかのアプリで使用されているため、検索ウィンドウは開きません。
 SearchWindow_Actions	アクション
+SearchWindow_AllResults	すべての結果
 SearchWindow_ControlPanel	コントロール パネル
 SearchWindow_SearchWeb	{0} で「{1}」を検索
 SearchWindow_CopyAddress	Web アドレスをコピー

@@ -80,9 +80,9 @@ pub(super) const LARGE_CORPUS_IDLE_RELEASE: Duration = Duration::from_secs(10 * 
 /// How long the end of the program may wait for the window.
 const LONGEST_EXIT: Duration = Duration::from_secs(2);
 
-/// Opens the window, or closes it if it is open.
-fn toggle() {
-    control::submit(Request::Toggle(Instant::now()));
+/// The search thread knows whether to open or continue in the main window.
+fn shortcut_pressed() {
+    control::submit(Request::ShortcutPressed(Instant::now()));
 }
 
 /// The file index has new content or another state.

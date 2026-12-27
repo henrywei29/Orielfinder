@@ -9,7 +9,7 @@ use crate::{
     },
 };
 use oriel_core::{catalogue::Key, settings::Settings};
-use std::cell::Cell;
+use std::cell::RefCell;
 use windows::{
     core::{w, Result},
     Win32::{
@@ -28,8 +28,8 @@ use windows::{
 pub(super) const FONT_SIZE: f32 = 20.0;
 
 thread_local! {
-    // The first composition message can precede the first nonempty IME string.
-    static COMPOSING: Cell<bool> = const { Cell::new(false) };
+    // A native EDIT may include unconfirmed IME text in WM_GETTEXT.
+    static BEFORE_COMPOSITION: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 pub(super) struct SearchBox {
@@ -85,15 +85,21 @@ impl SearchBox {
         edit::text(self.hwnd())
     }
 
+    pub fn committed_text(&self) -> String {
+        // Read the edit itself: a shortcut can arrive before the last change is processed.
+        edit::cancel_composition(self.hwnd());
+        text_after_cancel(|| self.text())
+    }
+
     pub fn clear(&self) {
         edit::cancel_composition(self.hwnd());
-        COMPOSING.set(false);
+        BEFORE_COMPOSITION.set(None);
         // SAFETY: this thread's own child. The empty text lives as long as the program.
         let _ = unsafe { SetWindowTextW(self.hwnd(), w!("")) };
     }
 
     pub fn composing(&self) -> bool {
-        COMPOSING.get() || edit::composing(self.hwnd())
+        BEFORE_COMPOSITION.with_borrow(Option::is_some) || edit::composing(self.hwnd())
     }
 
     pub fn state(&self) -> TextBox {
@@ -115,6 +121,13 @@ impl SearchBox {
     }
 }
 
+fn text_after_cancel(read_edit: impl FnOnce() -> String) -> String {
+    // Some input methods send the end notification later.
+    BEFORE_COMPOSITION
+        .with_borrow(Clone::clone)
+        .unwrap_or_else(read_edit)
+}
+
 /// The keys of the window never get here: the message loop takes them out before.
 unsafe extern "system" fn text_box_procedure(
     hwnd: HWND,
@@ -128,7 +141,8 @@ unsafe extern "system" fn text_box_procedure(
         WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION => {
             // EN_CHANGE alone misses both a pause before typing and a commit of
             // the same characters that were already visible during composition.
-            COMPOSING.set(message == WM_IME_STARTCOMPOSITION);
+            let before = (message == WM_IME_STARTCOMPOSITION).then(|| edit::text(hwnd));
+            BEFORE_COMPOSITION.set(before);
             super::native::text_changed(hwnd);
         }
         WM_DESTROY => uia::annotation::clear(hwnd),
@@ -140,4 +154,19 @@ unsafe extern "system" fn text_box_procedure(
     }
     // SAFETY: the original arguments.
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shortcut_skips_unconfirmed_text_until_the_ime_finishes() {
+        for before in ["", "  notes  "] {
+            BEFORE_COMPOSITION.set(Some(before.to_owned()));
+            assert_eq!(text_after_cancel(|| panic!("still composing")), before);
+        }
+        BEFORE_COMPOSITION.set(None);
+        assert_eq!(text_after_cancel(|| "  notes 天  ".into()), "  notes 天  ");
+    }
 }

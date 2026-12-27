@@ -1126,6 +1126,7 @@ Settings_FilterNameExample	rysunki
 Settings_FilterConditionExample	D:\\Projekty\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	„{0}” jest używany przez inną aplikację, więc nie otwiera okna wyszukiwania.
 SearchWindow_Actions	Akcje
+SearchWindow_AllResults	Wszystkie wyniki
 SearchWindow_ControlPanel	Panel sterowania
 SearchWindow_SearchWeb	Szukaj „{1}” w {0}
 SearchWindow_CopyAddress	Kopiuj adres strony

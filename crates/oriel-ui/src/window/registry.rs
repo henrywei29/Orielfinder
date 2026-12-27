@@ -279,6 +279,15 @@ impl<T> Registry<T> {
             .collect()
     }
 
+    /// A secondary reserves its number before its thread creates the HWND.
+    pub(super) fn starting_main(&self) -> Option<WindowNo> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|e| e.kind == Kind::Main && e.hwnd == 0 && !e.closed && !e.closing)
+            .map(|e| e.no)
+    }
+
     /// Dispatch targets, most recently activated first (open main windows).
     pub fn targets(&self) -> Vec<Entry> {
         let mut open: Vec<_> = self
@@ -368,6 +377,18 @@ impl<T> Registry<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_main_window_that_is_starting_can_be_waited_for() {
+        let mut r = Registry::<()>::default();
+        r.register(1, 10, 1, true, Kind::Main);
+        r.register(2, 0, 0, false, Kind::Main);
+        assert_eq!(r.starting_main(), Some(2));
+        r.begin_close(2, false, false);
+        assert_eq!(r.starting_main(), None);
+        r.register(3, 0, 0, false, Kind::Tool(ToolKind::Settings));
+        assert_eq!(r.starting_main(), None);
+    }
 
     #[test]
     fn final_close_stops_forwarding_but_a_starting_secondary_keeps_the_hub_live() {

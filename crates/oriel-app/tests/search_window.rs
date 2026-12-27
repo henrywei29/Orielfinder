@@ -151,6 +151,30 @@ impl Program {
         self.wait_until_open();
     }
 
+    fn repeat_shortcut(&self) {
+        press_ctrl_twice();
+        self.wait_for_main_window();
+    }
+
+    fn wait_for_main_window(&self) {
+        self.wait_until_closed();
+        let main = self.run.hwnd();
+        wait("the main window is in front", || {
+            is_on_screen(main) && foreground() == main
+        });
+    }
+
+    fn tab_count(&mut self) -> f64 {
+        number(&self.run.event("tab:state", "tab_state"), "count")
+    }
+
+    fn tabs_and_activations(&mut self) -> (f64, usize) {
+        (
+            self.tab_count(),
+            count(&self.run.events(), "forward_activated"),
+        )
+    }
+
     /// Puts the main window in front, so that no key can reach a program of the user.
     fn bring_main_window_to_front(&self) {
         self.open();
@@ -164,10 +188,15 @@ impl Program {
         assert!(folder.is_dir());
     }
 
+    fn type_query(&self, text: &str) {
+        self.type_text(text);
+        wait("the edit has the query", || self.text() == text);
+    }
+
     fn type_and_wait_for_results(&self, text: &str) {
         let shown = || count(&self.run.events(), "search_window_shown");
         let before = shown();
-        self.type_text(text);
+        self.type_query(text);
         wait("results", || shown() > before);
     }
 
@@ -306,11 +335,18 @@ impl Program {
 // ---- Windows and keys ----
 
 fn wait(what: &str, is_done: impl Fn() -> bool) {
+    assert!(within_timeout(is_done), "waited too long: {what}");
+}
+
+fn within_timeout(is_done: impl Fn() -> bool) -> bool {
     let started = Instant::now();
     while !is_done() {
-        assert!(started.elapsed() < TIMEOUT, "waited too long: {what}");
+        if started.elapsed() >= TIMEOUT {
+            return false;
+        }
         std::thread::sleep(Duration::from_millis(5));
     }
+    true
 }
 
 fn foreground() -> HWND {
@@ -330,6 +366,13 @@ fn bring_to_front(window: HWND) {
         let _ = SetForegroundWindow(window);
         let _ = AttachThreadInput(own, front, false);
     }
+}
+
+fn class_name(window: HWND) -> String {
+    let mut class = [0u16; 256];
+    // SAFETY: Windows writes at most the length of the array.
+    let length = unsafe { GetClassNameW(window, &mut class) };
+    String::from_utf16_lossy(&class[..length as usize])
 }
 
 fn title(window: HWND) -> String {
@@ -458,32 +501,107 @@ fn start_with_folders() -> Program {
 // ---- Opening and closing ----
 
 #[test]
-fn pressing_ctrl_twice_opens_and_closes_it() {
+fn pressing_ctrl_twice_opens_it_and_escape_closes_it() {
     let program = Program::start();
     assert!(!program.is_open());
     program.open();
-    std::thread::sleep(double_click_time());
-    press_ctrl_twice();
+    program.tap(VK_ESCAPE);
     program.wait_until_closed();
+}
+
+#[test]
+fn repeating_ctrl_with_text_lists_the_file_in_a_new_computer_tab() {
+    check_new_computer_tab(start_with_files());
+}
+
+fn check_new_computer_tab(mut program: Program) {
+    let before = program.tab_count();
+    program.open();
+    program.type_query("first note");
+    program.repeat_shortcut();
+    program.wait_for_rows_in_main_window("first note", 1);
+    assert_eq!(program.tab_count(), before + 1.);
+    let page = program.run.event("search:state", "search_state");
+    assert_eq!(page["root"], "computer");
+    program.run.hook("search:key:Down");
+    program.wait_until_selected("first note.txt");
+}
+
+#[test]
+fn repeating_ctrl_without_text_only_activates_the_main_window() {
+    check_activation_without_a_new_tab(Program::start());
+}
+
+fn check_activation_without_a_new_tab(mut program: Program) {
+    let (before, activations) = program.tabs_and_activations();
+    program.open();
+    program.repeat_shortcut();
+    program
+        .run
+        .wait(|e| count(e, "forward_activated") > activations);
+    assert_eq!(program.tab_count(), before);
+}
+
+#[test]
+fn repeating_ctrl_with_text_opens_a_new_tab_from_the_tray() {
+    check_new_computer_tab(in_tray());
+}
+
+#[test]
+fn repeating_ctrl_without_text_restores_the_tray_window_without_a_new_tab() {
+    check_activation_without_a_new_tab(in_tray());
+}
+
+fn in_tray() -> Program {
+    let mut program = Program::with_settings(&[("MinimizeToTray", true.into())], some_files);
+    program.run.wait(|e| count(e, "tray_icon") > 0);
+    program.run.event("tray:close-last", "close_to_tray");
+    assert!(!is_on_screen(program.run.hwnd()));
+    program
+}
+
+#[test]
+fn alt_f4_does_not_activate_or_search_in_the_main_window() {
+    let mut program = Program::start();
+    for text in ["", "two words"] {
+        let before = program.tabs_and_activations();
+        let forwarded = count(&program.run.events(), "forward_tab");
+        program.open();
+        if !text.is_empty() {
+            program.type_and_wait_for_results(text);
+        }
+        program.tap_with(VK_MENU, VK_F4);
+        program.wait_until_closed();
+        // A forwarded request would arrive on another thread after the close.
+        std::thread::sleep(NOTHING_HAPPENS);
+        assert_eq!(program.tabs_and_activations(), before);
+        assert_eq!(count(&program.run.events(), "forward_tab"), forwarded);
+    }
 }
 
 #[test]
 fn after_escape_the_window_from_before_is_in_front_again() {
-    let program = start_with_folders();
+    let mut program = start_with_folders();
     program.bring_main_window_to_front();
+    let before = program.tabs_and_activations();
     program.open();
+    program.type_query("two words");
     program.tap(VK_ESCAPE);
     program.wait_until_closed();
     assert!(program.is_in_front(Some(program.run.hwnd())));
+    assert_eq!(program.tabs_and_activations(), before);
 }
 
 #[test]
 fn it_closes_when_another_window_comes_to_the_front() {
-    let program = start_with_folders();
+    let mut program = start_with_folders();
     program.bring_main_window_to_front();
+    let before = program.tabs_and_activations();
     program.open();
+    program.type_query("two words");
     program.run.hook("settings:open:search");
     program.wait_until_closed();
+    assert_eq!(program.tabs_and_activations(), before);
 }
 
 #[test]
@@ -566,7 +684,7 @@ fn ctrl_enter_shows_where_a_file_is() {
         fs::write(inside.join("needle.txt"), b"").unwrap();
     });
     program.open();
-    program.type_text("needle");
+    program.type_query("needle");
     program.tap_with(VK_CONTROL, VK_RETURN);
     program.wait_until_closed();
     program.wait_until_selected("needle.txt");
@@ -601,6 +719,45 @@ fn right_opens_the_menu_and_escape_closes_only_the_menu() {
         visible_windows(program.run.child.id()) == windows
     });
     assert!(program.is_open());
+}
+
+#[test]
+fn repeating_ctrl_dismisses_the_windows_menu_before_showing_the_main_window() {
+    let mut program = start_with_files();
+    let before = program.tab_count();
+    program.open();
+    program.type_and_wait_for_results("first note");
+    let search = program.search_window().unwrap();
+    let process = program.run.child.id();
+    let visible_menus = || {
+        windows_of(process)
+            .filter(|&window| class_name(window) == "#32768" && is_on_screen(window))
+            .count()
+    };
+    let wait_for_menu = |what: &str, ready: &dyn Fn() -> bool| {
+        if !within_timeout(ready) {
+            let owner = foreground();
+            panic!(
+                "waited too long: {what}, foreground class: {:?}, in test process: {}, visible menus: {}",
+                class_name(owner),
+                process_of(owner) == process,
+                visible_menus()
+            );
+        }
+    };
+    program.tap(VK_RIGHT);
+    wait_for_menu("the result menu opens", &|| visible_menus() > 0);
+    // Nothing is selected yet. Up selects the last item, the Windows menu.
+    program.tap(VK_UP);
+    program.tap(VK_RETURN);
+    wait_for_menu("the Windows menu has its own foreground owner", &|| {
+        let owner = foreground();
+        owner != search && process_of(owner) == process && visible_menus() > 0
+    });
+    program.repeat_shortcut();
+    wait_for_menu("the Windows menu closes", &|| visible_menus() == 0);
+    program.wait_for_rows_in_main_window("first note", 1);
+    assert_eq!(program.tab_count(), before + 1.);
 }
 
 fn windows_of(process: u32) -> impl Iterator<Item = HWND> {
@@ -980,6 +1137,21 @@ fn a_combination_opens_it_and_ctrl_no_longer_does() {
     assert!(!program.is_open());
     send(&with(VK_CONTROL, &with(VK_MENU, &tap(VK_F23))));
     program.wait_until_open();
+}
+
+#[test]
+fn repeating_the_custom_combination_opens_a_computer_tab() {
+    let settings = [("SearchWindowShortcut", COMBINATION.into())];
+    let mut program = Program::with_settings(&settings, some_files);
+    let before = program.tab_count();
+    let keys = with(VK_CONTROL, &with(VK_MENU, &tap(VK_F23)));
+    send(&keys);
+    program.wait_until_open();
+    program.type_query("first note");
+    program.send(&keys);
+    program.wait_for_main_window();
+    program.wait_for_rows_in_main_window("first note", 1);
+    assert_eq!(program.tab_count(), before + 1.);
 }
 
 #[test]

@@ -1019,6 +1019,7 @@ Settings_FilterNameExample	drawings
 Settings_FilterConditionExample	D:\\Projects\\ ext:dwg;dxf
 SearchWindow_ShortcutTaken	“{0}” is in use by another app, so it does not open the search window.
 SearchWindow_Actions	Actions
+SearchWindow_AllResults	All results
 SearchWindow_ControlPanel	Control Panel
 SearchWindow_SearchWeb	Search {0} for “{1}”
 SearchWindow_CopyAddress	Copy web address

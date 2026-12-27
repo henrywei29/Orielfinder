@@ -10,6 +10,7 @@ use super::{
     control::{self, Request},
     deletion::Deleted,
     engine::Engine,
+    footer::{Footer, FooterAction},
     icons::{RowIcons, RowSource},
     list::List,
     native::{self, Events},
@@ -21,6 +22,7 @@ use super::{
     report_failure,
     rows::{suggestion_count, IndexStatus, Results, Row},
     search_box::SearchBox,
+    shortcut::Shortcut,
     surface::{Content, Surface},
 };
 use crate::{
@@ -55,6 +57,7 @@ use windows::{
 /// Timers of the window. `platform::set_timer` treats some small numbers specially.
 pub(super) const SCROLL: usize = 0x5C02;
 pub(super) const SHOW_AT_LAST: usize = 0x5C03;
+pub(super) const MENU_TIMEOUT: usize = 0x5C06;
 
 pub(super) fn run() {
     if let Some(shared) = hub::shared() {
@@ -92,6 +95,7 @@ pub(super) struct SearchWindow {
     pub store: SettingsStore,
     pub engine: Engine,
     pub search_box: SearchBox,
+    shortcut: Shortcut,
     pub surface: Surface,
     icons: RowIcons,
     pub actions: Actions,
@@ -163,6 +167,7 @@ impl SearchWindow {
             hwnd,
             engine: Engine::new(store.clone(), slot.clone()),
             search_box: SearchBox::new(hwnd, native::dpi(hwnd))?,
+            shortcut: Shortcut::DoubleCtrl,
             surface: Surface::new(hwnd)?,
             icons: RowIcons::new(service.clone()),
             actions: Actions::new(store.clone(), service, shell_wake.clone()),
@@ -256,6 +261,11 @@ impl SearchWindow {
             WM_TIMER if is_own && message.wParam.0 == SHOW_AT_LAST => self.show_at_last(),
             WM_TIMER if is_own && message.wParam.0 == CHANGE_PREVIEW => self.change_preview(),
             WM_TIMER if is_own && message.wParam.0 == CHECK_FRONT => self.check_front_at_last(),
+            WM_TIMER if is_own && message.wParam.0 == MENU_TIMEOUT => {
+                // A choice may already be queued behind the timer.
+                self.take_shell_answers();
+                self.check_menu_timeout();
+            }
             // SAFETY: the message came from this thread's queue. The window procedure
             // does not touch any state of this window.
             _ => unsafe {
@@ -307,11 +317,11 @@ impl SearchWindow {
         if events.results {
             self.take_results();
         }
-        if events.shell_answer {
-            self.take_shell_answers();
-        }
         if events.close {
             self.close(Closing::Dismissed);
+        }
+        if events.shell_answer {
+            self.take_shell_answers();
         }
         if events.deactivated {
             self.check_front();
@@ -322,8 +332,13 @@ impl SearchWindow {
     pub fn answer_requests(&mut self) -> Result<()> {
         while let Some(request) = control::next_request() {
             match request {
-                Request::Toggle(_) if self.phase != Phase::Hidden => self.close(Closing::Dismissed),
-                Request::Toggle(asked_at) => self.open(asked_at)?,
+                Request::ShortcutPressed(asked_at) if self.phase == Phase::Hidden => {
+                    self.open(asked_at)?;
+                }
+                Request::ShortcutPressed(pressed) if self.phase.was_visible_at(pressed) => {
+                    self.run_footer(FooterAction::AllResults);
+                }
+                Request::ShortcutPressed(_) => self.close(Closing::Dismissed),
                 Request::IndexChanged => self.engine.index_changed(),
                 Request::DeleteAnswered { ticket, answer } => {
                     self.delete_answered(ticket, answer);
@@ -349,6 +364,8 @@ impl SearchWindow {
         self.query.generation = self.engine.edit(&text, now, composing);
         self.query.composing = composing;
         self.query.asked_at = Some(now);
+        // The footer changes immediately, even if the worker has no rows to show yet.
+        self.dirty |= is_blank_query(&self.query.text) != is_blank_query(&text);
         self.query.text = text;
         self.pending.cancel();
         self.remove_suggestions();
@@ -436,7 +453,12 @@ impl SearchWindow {
         }
         let answers = self.actions.answers();
         if let Some(outcome) = answers.menu_closed {
-            self.menu_closed(outcome);
+            platform::kill_timer(self.hwnd, MENU_TIMEOUT);
+            if control::menu_closed(&outcome) {
+                self.continue_search();
+            } else {
+                self.menu_closed(outcome);
+            }
         }
         if let Some(text) = answers.failure.or(failure) {
             self.show_failure(text);
@@ -449,6 +471,15 @@ impl SearchWindow {
         self.failure.take().is_some()
     }
 
+    pub fn footer(&self) -> Footer {
+        Footer::new(
+            &self.query.text,
+            hub::is_file_dialog(self.front_before),
+            self.failure.is_none() && !self.rows().is_empty(),
+            self.shortcut,
+        )
+    }
+
     pub fn paint(&mut self) -> Result<()> {
         let rows = rows_in(&self.results);
         let visible = self
@@ -458,6 +489,7 @@ impl SearchWindow {
         self.icons.request(visible, self.surface.icon_size());
         let nothing_to_list = self.results.as_ref().and_then(text_without_rows);
         let content = Content {
+            footer: self.footer(),
             rows,
             cut: self
                 .cut_file
@@ -476,9 +508,7 @@ impl SearchWindow {
     }
 
     fn after_painting(&mut self) {
-        if self.phase != Phase::Visible {
-            self.uncover_if_ready();
-        }
+        self.uncover_if_ready();
         let Some(results) = &self.results else {
             return;
         };
@@ -516,6 +546,7 @@ impl SearchWindow {
                 }
             }
             self.surface.follow_settings(&current, system)?;
+            self.shortcut = Shortcut::from_setting(current.search_window_shortcut());
             self.animate = appearance::animations_enabled(&current);
             self.wheel_lines = platform::wheel_lines();
         }

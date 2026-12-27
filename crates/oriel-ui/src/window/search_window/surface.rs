@@ -1,7 +1,7 @@
 //! What the window is drawn with: its size, colors, fonts and graphics card.
 
 use super::{
-    footer::FooterAction,
+    footer::{Footer, FooterAction},
     icons::RowIcons,
     layout::{Layout, Sizes},
     list::List,
@@ -27,6 +27,7 @@ use windows::{
 
 /// What is on the screen right now.
 pub(super) struct Content<'a> {
+    pub footer: Footer,
     pub rows: &'a [Row],
     pub cut: Option<&'a std::path::Path>,
     pub list: &'a List,
@@ -136,12 +137,10 @@ impl Surface {
         IconSize::new(pixels.round() as u32)
     }
 
-    pub fn footer_action_at(&mut self, point: [f32; 2], has_results: bool) -> Option<FooterAction> {
+    pub fn footer_action_at(&mut self, point: [f32; 2], footer: Footer) -> Option<FooterAction> {
         let (engine, metrics) = (&self.text, self.metrics);
         let bar = self.layout.footer;
-        let footer = self
-            .cache
-            .footer(engine, bar, metrics, strings(), has_results);
+        let footer = self.cache.footer(engine, bar, metrics, strings(), footer);
         footer.action_at(point)
     }
 
@@ -180,6 +179,7 @@ impl Surface {
 
     fn draw(&mut self, content: &Content<'_>) -> std::result::Result<(), DrawError> {
         let Content {
+            footer,
             rows,
             cut,
             list,
@@ -192,6 +192,7 @@ impl Surface {
         let draw_icon = |frame: &Frame<'_>, index, place, ink| icons.draw(frame, index, place, ink);
         let scene = Scene {
             layout: &self.layout,
+            footer,
             rows,
             cut,
             selected: list.selected,

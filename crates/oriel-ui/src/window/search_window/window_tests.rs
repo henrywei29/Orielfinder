@@ -3,13 +3,16 @@
 
 use super::{
     control::{self, Request},
+    footer::{Footer, FooterAction},
     input::Action,
     native,
     opening::Phase,
+    paint::Cache,
     pending::RowAction,
     preview::{CHANGE_PREVIEW, CHECK_FRONT},
     rows::{IndexStatus, Results, Row},
-    thread::{run_with_ole, Outdated, SearchWindow, SHOW_AT_LAST},
+    shortcut::Shortcut,
+    thread::{run_with_ole, Outdated, SearchWindow, MENU_TIMEOUT, SHOW_AT_LAST},
 };
 use crate::window::{file_dialog_picker::FoundItem, frame_pump, hub, preview::quicklook::Item};
 use oriel_core::{
@@ -35,6 +38,27 @@ use windows::{
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 
+#[test]
+fn clicking_without_matches_still_runs_the_repeated_shortcut_action() {
+    use oriel_core::view_mode::Metrics;
+    use oriel_render::TextEngine;
+
+    let mut cache = Cache::default();
+    let engine = TextEngine::new().unwrap();
+    let mut click = |text, dialog| {
+        let footer = Footer::new(text, dialog, false, Shortcut::DoubleCtrl);
+        let bar = [0., 0., 680., 40.];
+        let strings = &crate::strings::EN;
+        let drawn = cache.footer(&engine, bar, Metrics::default(), strings, footer);
+        drawn.action_at([630., 20.])
+    };
+    assert_eq!(click("", false), None);
+    assert_eq!(click("n", false), Some(FooterAction::AllResults));
+    assert_eq!(click("notes", false), Some(FooterAction::AllResults));
+    assert_eq!(click("notes", true), None);
+    assert_eq!(click("   ", false), None);
+}
+
 fn store(folder: &TestDir) -> SettingsStore {
     SettingsStore::new(&Settings::default(), folder.path().join("settings.json"))
 }
@@ -44,7 +68,7 @@ fn window(store: SettingsStore) -> SearchWindow {
     let mut window = SearchWindow::new(store).unwrap();
     window.engine.opened(Instant::now()).unwrap();
     window.follow_changes(window.surface.screen()).unwrap();
-    window.phase = Phase::Visible;
+    window.phase = Phase::Visible(Instant::now());
     window
 }
 
@@ -212,7 +236,7 @@ fn the_window_closes_when_the_user_goes_elsewhere_but_waits_for_the_preview() {
         let mut with_preview = window(store);
         turn_preview_on(&mut with_preview);
         send(&mut with_preview, WM_ACTIVATE);
-        assert_eq!(with_preview.phase, Phase::Visible);
+        assert!(matches!(with_preview.phase, Phase::Visible(_)));
         with_preview.check_front_at_last();
         assert_eq!(with_preview.phase, Phase::Hidden);
         assert!(!with_preview.preview.is_on());
@@ -257,7 +281,7 @@ fn a_result_goes_to_the_dialog_that_the_user_has_come_from() {
         assert!(!window.give_to_dialog(&website));
 
         let mut choose = |action| {
-            window.phase = Phase::Visible;
+            window.phase = Phase::Visible(Instant::now());
             window.front_before = dialog.hwnd;
             show_only(&mut window, file());
             window.act(RowAction { action, row: 0 });
@@ -298,7 +322,7 @@ fn the_thread_ends_when_it_is_told_to() {
 /// `platform::set_timer` sends some timers with every picture on the screen instead.
 #[test]
 fn the_window_gets_the_timers_that_wait_for_something() {
-    for timer in [SHOW_AT_LAST, CHANGE_PREVIEW, CHECK_FRONT] {
+    for timer in [SHOW_AT_LAST, CHANGE_PREVIEW, CHECK_FRONT, MENU_TIMEOUT] {
         assert!(!frame_pump::paced(timer));
     }
 }
@@ -380,7 +404,7 @@ fn ctrl_and_a_number_open_the_row_beside_it() {
         let mut test = WithDialog::new(&folder);
         test.window.press_number(4);
         assert_eq!(test.opened_name(), None);
-        assert_eq!(test.window.phase, Phase::Visible);
+        assert!(matches!(test.window.phase, Phase::Visible(_)));
 
         test.window.press_number(2);
         assert_eq!(test.opened_name().as_deref(), Some("second.txt"));

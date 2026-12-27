@@ -1,6 +1,7 @@
 //! The one search window of this process. Any thread can ask for it, and nobody waits
 //! for it: requests are put in a list, and the thread of the window is woken.
 
+use oriel_shell::context_menu::Outcome;
 use std::{
     collections::VecDeque,
     sync::{Condvar, Mutex, MutexGuard},
@@ -10,17 +11,19 @@ use windows::Win32::Foundation::HWND;
 
 use super::{
     native::{CLOSE_MENU, WM_REQUEST},
-    thread,
+    thread, trigger,
 };
 use crate::{
     pane::edit_ops::DeleteAnswer,
     window::{platform, preview::quicklook::Answer},
 };
 
+const MENU_WAIT: Duration = Duration::from_millis(500);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Request {
-    /// Opens the window, or closes it if it is open. With the time when the user asked.
-    Toggle(Instant),
+    /// Opens search or continues in the main window. The time includes any startup delay.
+    ShortcutPressed(Instant),
     IndexChanged,
     /// From the main window that deletes a file for this window.
     DeleteAnswered {
@@ -38,7 +41,7 @@ pub(super) enum Request {
 
 impl Request {
     fn closes_menu(self) -> bool {
-        matches!(self, Self::Toggle(_) | Self::Quit)
+        matches!(self, Self::ShortcutPressed(_) | Self::Quit)
     }
 }
 
@@ -65,6 +68,8 @@ enum Step {
 struct Control {
     phase: Phase,
     requests: VecDeque<Request>,
+    // Suppress repeats here: by the time the window reads them it may be hidden again.
+    menu_deadline: Option<Instant>,
     /// The program is ending, so the window must not come back.
     exiting: bool,
 }
@@ -81,17 +86,21 @@ impl Control {
         Self {
             phase: Phase::NotStarted,
             requests: VecDeque::new(),
+            menu_deadline: None,
             exiting: false,
         }
     }
 
     fn submit(&mut self, request: Request) -> Step {
-        let opens = matches!(request, Request::Toggle(_));
-        if opens && self.exiting {
+        let shortcut = matches!(request, Request::ShortcutPressed(_));
+        if shortcut && (self.exiting || self.menu_deadline.is_some()) {
             return Step::Nothing;
         }
+        if request == Request::Quit {
+            self.menu_deadline = None;
+        }
         match self.phase {
-            Phase::NotStarted if !opens => Step::Nothing,
+            Phase::NotStarted if !shortcut => Step::Nothing,
             Phase::NotStarted => {
                 self.phase = Phase::Starting;
                 self.requests.push_back(request);
@@ -123,9 +132,30 @@ impl Control {
     }
 
     fn set_open(&mut self, open: bool) {
+        if !open {
+            self.menu_deadline = None;
+        }
         if let Phase::Running { is_open, .. } = &mut self.phase {
             *is_open = open;
         }
+    }
+
+    fn wait_for_menu(&mut self, now: Instant) {
+        if self.exiting || self.requests.contains(&Request::Quit) {
+            return;
+        }
+        self.requests
+            .retain(|request| !matches!(request, Request::ShortcutPressed(_)));
+        self.menu_deadline = Some(now + MENU_WAIT);
+    }
+
+    fn menu_closed(&mut self, outcome: &Outcome) -> bool {
+        self.menu_deadline.take().is_some() && *outcome == Outcome::Cancelled
+    }
+
+    fn menu_wait_left(&self, now: Instant) -> Option<Duration> {
+        self.menu_deadline
+            .map(|deadline| deadline.saturating_duration_since(now))
     }
 
     fn is_open(&self) -> bool {
@@ -143,6 +173,7 @@ impl Control {
 
     fn stopped(&mut self) {
         self.phase = Phase::NotStarted;
+        self.menu_deadline = None;
         self.requests.clear();
     }
 }
@@ -185,6 +216,26 @@ pub(super) fn started(hwnd: HWND) {
 
 pub(super) fn set_open(open: bool) {
     control().set_open(open);
+    if !open {
+        // The foreground hook may have run while search was still open.
+        trigger::settings_changed();
+    }
+}
+
+pub(super) fn wait_for_menu() {
+    control().wait_for_menu(Instant::now());
+}
+
+pub(super) fn menu_closed(outcome: &Outcome) -> bool {
+    control().menu_closed(outcome)
+}
+
+pub(super) fn menu_wait_left() -> Option<Duration> {
+    control().menu_wait_left(Instant::now())
+}
+
+pub(super) fn stop_waiting_for_menu() {
+    control().menu_deadline = None;
 }
 
 pub(super) fn is_open() -> bool {
@@ -211,7 +262,13 @@ pub(super) fn next_request() -> Option<Request> {
 
 /// The thread has ended. The next request to open starts a new one.
 pub(super) fn stopped() {
-    control().stopped();
+    let mut state = control();
+    let was_open = state.is_open();
+    state.stopped();
+    drop(state);
+    if was_open {
+        trigger::settings_changed();
+    }
     THREAD_ENDED.notify_all();
 }
 
@@ -243,7 +300,95 @@ mod tests {
     };
 
     fn open() -> Request {
-        Request::Toggle(Instant::now())
+        Request::ShortcutPressed(Instant::now())
+    }
+
+    #[test]
+    fn a_menu_wait_accepts_only_one_shortcut_and_only_one_cancellation() {
+        let mut control = Control::new();
+        control.started(WINDOW);
+        control.set_open(true);
+        control.submit(open());
+        control.wait_for_menu(Instant::now());
+        assert!(control.requests.is_empty());
+        assert_eq!(control.submit(open()), Step::Nothing);
+        assert!(control.menu_closed(&Outcome::Cancelled));
+        assert!(!control.menu_closed(&Outcome::Cancelled));
+    }
+
+    #[test]
+    fn a_menu_choice_or_an_error_takes_precedence_over_the_shortcut() {
+        for outcome in [
+            Outcome::Invoked(None),
+            Outcome::Rename,
+            Outcome::Failed(String::new()),
+        ] {
+            let mut control = Control::new();
+            let start = Instant::now();
+            control.wait_for_menu(start);
+            assert!(!control.menu_closed(&outcome));
+            assert_eq!(control.menu_wait_left(start + Duration::from_secs(1)), None);
+        }
+    }
+
+    #[test]
+    fn a_stalled_menu_gives_way_once_at_half_a_second() {
+        let mut control = Control::new();
+        let start = Instant::now();
+        control.wait_for_menu(start);
+        assert_eq!(
+            control.menu_wait_left(start + Duration::from_millis(499)),
+            Some(Duration::from_millis(1))
+        );
+        assert_eq!(
+            control.menu_wait_left(start + Duration::from_millis(500)),
+            Some(Duration::ZERO)
+        );
+        control.set_open(false);
+        assert!(!control.menu_closed(&Outcome::Cancelled));
+    }
+
+    #[test]
+    fn an_old_timer_cannot_end_the_next_menu_wait() {
+        let mut control = Control::new();
+        let start = Instant::now();
+        control.wait_for_menu(start);
+        control.set_open(false);
+        control.wait_for_menu(start + Duration::from_millis(400));
+        assert_eq!(
+            control.menu_wait_left(start + Duration::from_millis(500)),
+            Some(Duration::from_millis(400))
+        );
+    }
+
+    #[test]
+    fn closing_or_quitting_forgets_the_menu_shortcut() {
+        for quit in [true, false] {
+            let mut control = Control::new();
+            control.started(WINDOW);
+            control.set_open(true);
+            control.wait_for_menu(Instant::now());
+            if quit {
+                control.begin_exit();
+            } else {
+                control.set_open(false);
+                control.set_open(true);
+            }
+            assert_eq!(control.menu_wait_left(Instant::now()), None);
+            assert!(!control.menu_closed(&Outcome::Cancelled));
+        }
+    }
+
+    #[test]
+    fn another_shortcut_cancels_the_menu_and_reaches_the_open_window_once() {
+        let mut control = Control::new();
+        control.started(WINDOW);
+        control.set_open(true);
+        let repeated = Request::ShortcutPressed(Instant::now());
+        assert_eq!(control.submit(repeated), WAKE_AND_CLOSE_MENU);
+        assert!(control.closing());
+        assert_eq!(control.requests.pop_front(), Some(repeated));
+        assert!(control.requests.is_empty());
     }
 
     #[test]

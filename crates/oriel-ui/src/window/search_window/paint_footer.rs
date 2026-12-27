@@ -1,7 +1,7 @@
 //! Draws the bottom bar.
 
 use super::{
-    footer::{self, contains, FooterAction, FooterItem, PlacedFooterItem},
+    footer::{self, contains, Footer, FooterAction, FooterItem, PlacedFooterItem},
     layout::{BoxDip, Layout},
     paint::{centered_text, text},
 };
@@ -16,7 +16,7 @@ const CORNER_RADIUS: f32 = 4.0;
 
 /// The finished text layouts of the bar, and where they go.
 pub(super) struct ShapedFooter {
-    has_results: bool,
+    footer: Footer,
     items: Vec<ShapedItem>,
 }
 
@@ -50,25 +50,27 @@ impl ShapedFooter {
         bar: BoxDip,
         metrics: Metrics,
         strings: &'static Strings,
-        has_results: bool,
+        footer: Footer,
     ) -> Self {
-        let items = footer::items(strings, has_results);
-        let text_width = |label: &str| {
-            let shaped = shape_label(engine, label, bar, metrics);
+        let items = footer::items(strings, footer);
+        let text_width = |label: &str, size| {
+            // Measure before trimming, even if the window is narrower than one label.
+            let measure = [0., 0., 1024., bar[3] - bar[1]];
+            let shaped = text(engine, label, measure, TextStyle::Secondary, size);
             shaped.map_or(0.0, |shaped| shaped.width().ceil())
         };
         let placed = footer::place(bar, metrics, &items, text_width);
         let items = items.iter().zip(placed);
         Self {
-            has_results,
+            footer,
             items: items
                 .map(|(item, placed)| ShapedItem::new(engine, metrics, item, placed))
                 .collect(),
         }
     }
 
-    pub fn is_for(&self, has_results: bool) -> bool {
-        self.has_results == has_results
+    pub fn is_for(&self, footer: Footer) -> bool {
+        self.footer == footer
     }
 
     pub fn action_at(&self, point: [f32; 2]) -> Option<FooterAction> {
@@ -104,13 +106,21 @@ impl ShapedItem {
     ) -> Self {
         let icon = item.icon.zip(placed.icon_box);
         let label = item.label.zip(placed.label_box);
-        let keycap = item.keycap.zip(placed.keycap_box);
+        let keycap = item.keycap.as_deref().zip(placed.keycap_box);
         Self {
             icon: icon.and_then(|(glyph, place)| {
                 let size = metrics.chrome_font(footer::ICON_FONT);
                 centered_text(engine, &glyph.to_string(), place, TextStyle::Icon, size)
             }),
-            label: label.and_then(|(label, place)| shape_label(engine, label, place, metrics)),
+            label: label.and_then(|(label, place)| {
+                text(
+                    engine,
+                    label,
+                    place,
+                    TextStyle::Secondary,
+                    placed.label_size,
+                )
+            }),
             keycap: keycap.and_then(|(key, place)| {
                 let size = metrics.secondary_font;
                 centered_text(engine, key, place, TextStyle::Secondary, size)
@@ -160,12 +170,53 @@ impl Inks {
     }
 }
 
-fn shape_label(
-    engine: &TextEngine,
-    label: &str,
-    place: BoxDip,
-    metrics: Metrics,
-) -> Option<TextLayout> {
-    let size = metrics.secondary_font;
-    text(engine, label, place, TextStyle::Secondary, size)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{strings::for_language, window::search_window::shortcut::Shortcut};
+    use oriel_core::language::Lang;
+
+    fn check_labels(engine: &TextEngine, footer: Footer, language: Lang, pixels: f32) {
+        let bar = [0., 0., pixels / 1.5, 45.];
+        let metrics = Metrics::new(2., 5.);
+        let strings = for_language(language);
+        let items = footer::items(strings, footer);
+        let shaped = ShapedFooter::new(engine, bar, metrics, strings, footer);
+        assert_eq!(shaped.items.len(), 3);
+        let mut right = 0.;
+        for (item, drawn) in items.iter().zip(&shaped.items) {
+            let placed = drawn.placed;
+            assert!(right < placed.hit_box[0], "{language:?} at {pixels}");
+            right = placed.hit_box[2];
+            assert!(right < bar[2]);
+            let Some(label) = item.label else { continue };
+            let size = placed.label_size;
+            let full = text(
+                engine,
+                label,
+                [0., 0., 680., 45.],
+                TextStyle::Secondary,
+                size,
+            )
+            .unwrap();
+            let area = placed.label_box.unwrap();
+            assert!(
+                full.width() <= area[2] - area[0] + 0.01,
+                "{language:?} at {pixels}"
+            );
+            assert!(drawn.label.is_some());
+        }
+    }
+
+    #[test]
+    fn long_translations_fit_at_large_text_size_on_a_narrow_150_percent_screen() {
+        let engine = TextEngine::new().unwrap();
+        let shortcut = Shortcut::from_setting("Ctrl+Shift+Alt+F23");
+        let footer = footer::Footer::new("notes", false, true, shortcut);
+        for language in Lang::ALL {
+            for pixels in [360., 540., 1020.] {
+                check_labels(&engine, footer, language, pixels);
+            }
+        }
+    }
 }

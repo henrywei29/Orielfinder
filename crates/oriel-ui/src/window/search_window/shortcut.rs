@@ -47,8 +47,7 @@ impl Shortcut {
     }
 }
 
-/// For `RegisterHotKey`. Holding the keys down does not open and close the window
-/// again and again.
+/// Holding the keys must not turn one press into a request for all results.
 pub(super) fn hot_key_modifiers(keys: KeyChord) -> HOT_KEY_MODIFIERS {
     [
         (keys.ctrl, MOD_CONTROL),

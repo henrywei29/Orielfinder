@@ -2,6 +2,7 @@
 //! the settings, so tests can draw into memory.
 
 use super::{
+    footer::Footer,
     layout::{BoxDip, Layout, SIDE_PADDING},
     paint_footer::ShapedFooter,
     rows::Row,
@@ -27,6 +28,7 @@ const MOST_CACHED_ROWS: usize = 256;
 /// Everything that is on the screen, except the text box.
 pub(super) struct Scene<'a> {
     pub layout: &'a Layout,
+    pub footer: Footer,
     pub rows: &'a [Row],
     pub cut: Option<&'a std::path::Path>,
     pub selected: usize,
@@ -80,11 +82,11 @@ impl Cache {
         bar: BoxDip,
         metrics: Metrics,
         strings: &'static Strings,
-        has_results: bool,
+        footer: Footer,
     ) -> &ShapedFooter {
-        self.footer = self.footer.take().filter(|old| old.is_for(has_results));
+        self.footer = self.footer.take().filter(|old| old.is_for(footer));
         self.footer
-            .get_or_insert_with(|| ShapedFooter::new(engine, bar, metrics, strings, has_results))
+            .get_or_insert_with(|| ShapedFooter::new(engine, bar, metrics, strings, footer))
     }
 }
 
@@ -111,10 +113,6 @@ impl MatchInks {
 }
 
 impl Scene<'_> {
-    pub fn has_results(&self) -> bool {
-        self.message.is_none() && !self.rows.is_empty()
-    }
-
     pub fn paint(&self, frame: &Frame<'_>, engine: &TextEngine, cache: &mut Cache) {
         let palette = crate::theme::palette();
         let layout = self.layout;
@@ -132,7 +130,7 @@ impl Scene<'_> {
 
         let bar = layout.footer;
         cache
-            .footer(engine, bar, self.metrics, self.strings, self.has_results())
+            .footer(engine, bar, self.metrics, self.strings, self.footer)
             .paint(frame, layout, self.pointer, palette);
 
         if self.outline {

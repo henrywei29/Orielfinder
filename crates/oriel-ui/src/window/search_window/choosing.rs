@@ -125,6 +125,7 @@ impl SearchWindow {
                 hub::open_settings(self.hwnd, Some(super::notice::SETTINGS_PAGE));
                 self.close(Closing::ResultOpened);
             }
+            FooterAction::AllResults => self.show_all_results(),
             FooterAction::OpenMenu => self.press_action(Action::Menu),
         }
     }

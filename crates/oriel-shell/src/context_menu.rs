@@ -262,21 +262,54 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 #[derive(Default)]
 struct MenuOwners {
     open: Vec<isize>,
+    // Search has one menu at a time. Remember it through teardown until Closed
+    // reaches the caller, even if the user has already chosen a command.
+    last_tracked: Option<(u64, isize)>,
+    last_choice: Option<u64>,
     generation: u64,
 }
 
 impl MenuOwners {
-    fn register(&mut self, owner: isize, generation: u64) -> bool {
+    fn register(&mut self, id: u64, owner: isize, generation: u64) -> bool {
         if generation != self.generation {
             return false;
         }
         self.open.push(owner);
+        self.last_tracked = Some((id, owner));
         true
     }
 
-    fn unregister(&mut self, owner: isize, generation: u64) -> bool {
+    fn unregister(&mut self, id: u64, owner: isize, generation: u64, chosen: bool) -> bool {
         self.open.retain(|&open| open != owner);
-        generation == self.generation
+        if generation != self.generation {
+            return false;
+        }
+        // InvokeCommand can block past the caller's timeout. Record the choice
+        // before any extension runs, under the same lock as cancellation.
+        if chosen {
+            self.last_choice = Some(id);
+        }
+        true
+    }
+
+    fn dismiss(&mut self, id: u64, post_close: impl FnOnce(isize)) -> bool {
+        let Some((_, owner)) = self.last_tracked.filter(|&(tracked, _)| tracked == id) else {
+            // Under the same lock as register, so a late menu cannot take focus.
+            self.cancel_all();
+            return false;
+        };
+        if self.open.contains(&owner) {
+            post_close(owner);
+        }
+        true
+    }
+
+    fn cancel_unless_chosen(&mut self, id: u64) -> bool {
+        if self.last_choice == Some(id) {
+            return false;
+        }
+        self.cancel_all();
+        true
     }
 
     fn cancel_all(&mut self) {
@@ -402,6 +435,15 @@ impl ShellMenus {
     /// Closes every open Shell menu (`EndMenu` on its own thread; Dev hook / exit).
     pub fn cancel_all(&self) {
         lock(&self.owners).cancel_all();
+    }
+    /// For a caller with one menu at a time and distinct request IDs. True if
+    /// the caller should wait for Closed so the owner can return focus as on Esc.
+    pub fn dismiss(&self, id: u64) -> bool {
+        lock(&self.owners).dismiss(id, native::post_close)
+    }
+    /// After a timed-out dismissal, leave an already chosen command in charge.
+    pub fn cancel_unless_chosen(&self, id: u64) -> bool {
+        lock(&self.owners).cancel_unless_chosen(id)
     }
     pub fn take_events(&self) -> Vec<Event> {
         self.rx.try_iter().collect()
@@ -799,7 +841,7 @@ mod native {
                 return Outcome::Cancelled;
             }
         }
-        if !lock(owners).register(owner.0 .0 as isize, generation) {
+        if !lock(owners).register(id, owner.0 .0 as isize, generation) {
             return Outcome::Cancelled;
         }
         let data = &*hook as *const Hook as usize;
@@ -823,12 +865,12 @@ mod native {
             let _ = PostMessageW(owner.0, WM_NULL, WPARAM(0), LPARAM(0));
             command
         };
-        let still_open = lock(owners).unregister(owner.0 .0 as isize, generation);
         let command = if command == 0 {
             hook.picked.get()
         } else {
             command
         };
+        let still_open = lock(owners).unregister(id, owner.0 .0 as isize, generation, command != 0);
         let outcome = if command == 0 || !still_open {
             Outcome::Cancelled
         } else {
@@ -1080,12 +1122,49 @@ mod tests {
     use windows::Win32::UI::Shell::{CMF_CANRENAME, CMF_EXPLORE, CMF_EXTENDEDVERBS, CMF_NORMAL};
 
     #[test]
+    fn dismissing_a_loading_menu_does_not_wait_or_let_it_take_focus_later() {
+        let mut owners = MenuOwners::default();
+        let generation = owners.generation;
+        assert!(!owners.dismiss(7, |_| panic!("no owner yet")));
+        assert!(!owners.register(7, 10, generation));
+    }
+
+    #[test]
+    fn dismissing_a_tracked_menu_preserves_its_choice_and_return_focus() {
+        let mut owners = MenuOwners::default();
+        let generation = owners.generation;
+        assert!(owners.register(7, 10, generation));
+        let mut posted = None;
+        assert!(owners.dismiss(7, |owner| posted = Some(owner)));
+        assert_eq!(posted, Some(10));
+        assert!(owners.unregister(7, 10, generation, false));
+        // The result may already be on its way when the shortcut arrives.
+        assert!(owners.dismiss(7, |_| panic!("owner has left the menu loop")));
+        assert!(!owners.dismiss(8, |_| panic!("next menu is still loading")));
+    }
+
+    #[test]
+    fn a_slow_command_already_chosen_wins_even_if_closed_is_late() {
+        let mut owners = MenuOwners::default();
+        let generation = owners.generation;
+        assert!(owners.register(7, 10, generation));
+        assert!(owners.dismiss(7, |_| {}));
+        assert!(owners.unregister(7, 10, generation, true));
+        assert!(!owners.cancel_unless_chosen(7));
+        assert_eq!(owners.generation, generation);
+        assert!(owners.register(8, 20, generation));
+        assert!(owners.unregister(8, 20, generation, false));
+        assert!(owners.cancel_unless_chosen(8));
+        assert_ne!(owners.generation, generation);
+    }
+
+    #[test]
     fn cancelling_during_menu_construction_prevents_a_late_popup() {
         let mut owners = MenuOwners::default();
         let generation = owners.generation;
         owners.cancel_all();
-        assert!(!owners.register(1, generation));
-        assert!(owners.register(2, owners.generation));
+        assert!(!owners.register(1, 10, generation));
+        assert!(owners.register(2, 20, owners.generation));
     }
 
     #[test]
