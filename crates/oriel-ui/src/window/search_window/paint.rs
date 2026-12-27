@@ -2,7 +2,8 @@
 //! the settings, so tests can draw into memory.
 
 use super::{
-    layout::{share_row, BoxDip, Layout},
+    layout::{BoxDip, Layout, SIDE_PADDING},
+    paint_footer::ShapedFooter,
     rows::Row,
 };
 use crate::{
@@ -15,8 +16,9 @@ use oriel_fs::Entry;
 use oriel_render::{Frame, TextEffects, TextEngine, TextLayout, TextStyle};
 use std::{collections::HashMap, ops::Range};
 
-const CORNER_RADIUS: f32 = 6.0;
 const GLASS: &str = "\u{e721}";
+/// A glyph fills its whole font size, but the icons of files have some free space around.
+const GLYPH_SHARE: f32 = 0.75;
 /// Enough for the reason why a file could not be opened.
 const MESSAGE_LINES: usize = 4;
 /// More rows than ever fit into the window, so that scrolling back finds its texts.
@@ -28,6 +30,7 @@ pub(super) struct Scene<'a> {
     pub rows: &'a [Row],
     pub selected: usize,
     pub hover: Option<usize>,
+    pub pointer: Option<[f32; 2]>,
     pub scroll: f32,
     pub scrollbar: Option<Bar>,
     /// Shown instead of the rows.
@@ -45,8 +48,8 @@ pub(super) struct Scene<'a> {
 struct RowText {
     shape: RowShape,
     name: TextLayout,
-    /// With its width. A drive is in no folder.
-    place: Option<(TextLayout, f32)>,
+    /// The second line. Not every row has one.
+    place: Option<TextLayout>,
     glyph: Option<TextLayout>,
 }
 
@@ -63,8 +66,25 @@ struct RowShape {
 #[derive(Default)]
 pub(super) struct Cache {
     rows: HashMap<String, RowText>,
+    shortcuts: [Option<TextLayout>; 9],
     glass: Option<TextLayout>,
     message: Option<(String, TextLayout)>,
+    footer: Option<ShapedFooter>,
+}
+
+impl Cache {
+    pub fn footer(
+        &mut self,
+        engine: &TextEngine,
+        bar: BoxDip,
+        metrics: Metrics,
+        strings: &'static Strings,
+        has_results: bool,
+    ) -> &ShapedFooter {
+        self.footer = self.footer.take().filter(|old| old.is_for(has_results));
+        self.footer
+            .get_or_insert_with(|| ShapedFooter::new(engine, bar, metrics, strings, has_results))
+    }
 }
 
 /// Colors of the letters that matched. `None` where only bold letters stand out enough.
@@ -90,6 +110,10 @@ impl MatchInks {
 }
 
 impl Scene<'_> {
+    pub fn has_results(&self) -> bool {
+        self.message.is_none() && !self.rows.is_empty()
+    }
+
     pub fn paint(&self, frame: &Frame<'_>, engine: &TextEngine, cache: &mut Cache) {
         let palette = crate::theme::palette();
         let layout = self.layout;
@@ -105,6 +129,11 @@ impl Scene<'_> {
         }
         frame.unclip();
 
+        let bar = layout.footer;
+        cache
+            .footer(engine, bar, self.metrics, self.strings, self.has_results())
+            .paint(frame, layout, self.pointer, palette);
+
         if self.outline {
             frame.outline(layout.window, palette.border_control);
         }
@@ -119,8 +148,8 @@ impl Scene<'_> {
     ) {
         let place = self.layout.glass;
         if cache.glass.is_none() {
-            let size = self.metrics.chrome_font(16.0);
-            cache.glass = text(engine, GLASS, place, TextStyle::Icon, size);
+            let size = self.metrics.chrome_font(18.0);
+            cache.glass = centered_text(engine, GLASS, place, TextStyle::Icon, size);
         }
         if let Some(glass) = &cache.glass {
             frame.text_layout(glass, place, palette.text_secondary, 1.0);
@@ -136,8 +165,12 @@ impl Scene<'_> {
         message: &str,
     ) {
         let [left, top, right, bottom] = self.layout.list;
-        let margin = self.layout.glass[0];
-        let place = [left + margin, top + margin, right - margin, bottom];
+        let place = [
+            left + SIDE_PADDING,
+            top + SIDE_PADDING,
+            right - SIDE_PADDING,
+            bottom,
+        ];
         let is_current = |(shown, _): &(String, TextLayout)| shown == message;
         if !cache.message.as_ref().is_some_and(is_current) {
             let units: Vec<u16> = message.encode_utf16().collect();
@@ -172,6 +205,7 @@ impl Scene<'_> {
             if let Some(text) = self.row_text(engine, cache, row, brushes.is_none()) {
                 self.paint_row_text(frame, palette, index, text, brushes.as_ref());
             }
+            self.paint_row_shortcut(frame, engine, cache, palette, index);
         }
         if let Some(bar) = &self.scrollbar {
             let radius = (bar.thumb[2] - bar.thumb[0]) / 2.0;
@@ -183,9 +217,9 @@ impl Scene<'_> {
     fn paint_row(&self, frame: &Frame<'_>, palette: Palette, index: usize) {
         let boxes = self.layout.row(index, self.scroll);
         if index == self.selected {
-            frame.rounded_fill(boxes.highlight, CORNER_RADIUS, palette.list_selected);
+            frame.fill(boxes.highlight, palette.list_selected);
         } else if self.hover == Some(index) {
-            frame.rounded_fill(boxes.highlight, CORNER_RADIUS, palette.bg_hover);
+            frame.fill(boxes.highlight, palette.bg_hover);
         }
         if self.rows[index].glyph().is_none() {
             (self.draw_icon)(frame, index, boxes.icon, self.ink(palette, index).rgb);
@@ -194,6 +228,32 @@ impl Scene<'_> {
 
     fn ink(&self, palette: Palette, index: usize) -> PaintColor {
         palette.row_text(index == self.selected, self.hover == Some(index))
+    }
+
+    fn place_ink(&self, palette: Palette, index: usize) -> PaintColor {
+        if palette.is_high_contrast {
+            self.ink(palette, index)
+        } else {
+            palette.text_secondary
+        }
+    }
+
+    fn shortcut_ink(&self, palette: Palette, index: usize) -> PaintColor {
+        if palette.is_high_contrast {
+            self.ink(palette, index)
+        } else {
+            palette.row_hint_text()
+        }
+    }
+
+    /// Where the name goes, and the second line if there is one.
+    fn text_boxes(&self, row_text: BoxDip, has_second_line: bool) -> (BoxDip, Option<BoxDip>) {
+        if has_second_line {
+            let (name, place) = self.layout.two_lines(row_text);
+            (name, Some(place))
+        } else {
+            (row_text, None)
+        }
     }
 
     fn paint_row_text(
@@ -205,27 +265,52 @@ impl Scene<'_> {
         match_brushes: Option<&TextEffects<2>>,
     ) {
         let boxes = self.layout.row(index, self.scroll);
-        let [left, top, right, bottom] = boxes.text;
         let ink = self.ink(palette, index);
         if let Some(glyph) = &text.glyph {
             frame.text_layout(glyph, boxes.icon, ink, 1.0);
         }
+        let (name_box, place_box) = self.text_boxes(boxes.text, text.place.is_some());
         if let Some(brushes) = match_brushes {
             let brush = usize::from(index == self.selected);
             let shown = shown_length(&self.rows[index], self.show_extensions);
             let ranges = shown_ranges(&self.rows[index].matched_utf16, shown);
             let colored = ranges.iter().map(|range| (range.clone(), brush));
-            frame.text_layout_with_effects(&text.name, [left, top], ink.rgb, brushes, colored);
+            frame.text_layout_with_effects(
+                &text.name,
+                [name_box[0], name_box[1]],
+                ink.rgb,
+                brushes,
+                colored,
+            );
         } else {
-            frame.text_layout(&text.name, [left, top, right, bottom], ink, 1.0);
+            frame.text_layout(&text.name, name_box, ink, 1.0);
         }
-        if let Some((place, width)) = &text.place {
-            let place_ink = if palette.is_high_contrast {
-                ink
-            } else {
-                palette.text_secondary
-            };
-            frame.text_layout(place, [right - width, top, right, bottom], place_ink, 1.0);
+        if let (Some(place), Some(place_box)) = (&text.place, place_box) {
+            frame.text_layout(place, place_box, self.place_ink(palette, index), 1.0);
+        }
+    }
+
+    fn paint_row_shortcut(
+        &self,
+        frame: &Frame<'_>,
+        engine: &TextEngine,
+        cache: &mut Cache,
+        palette: Palette,
+        index: usize,
+    ) {
+        let count = self.rows.len();
+        let Some(number) = self.layout.number_of_row(index, self.scroll, count) else {
+            return;
+        };
+        let place = self.layout.row(index, self.scroll).shortcut;
+        let shortcut = &mut cache.shortcuts[usize::from(number - 1)];
+        if shortcut.is_none() {
+            let keys = format!("Ctrl+{number}");
+            let size = self.layout.sizes.shortcut_font;
+            *shortcut = trailing_text(engine, &keys, place, TextStyle::Secondary, size);
+        }
+        if let Some(shortcut) = shortcut {
+            frame.text_layout(shortcut, place, self.shortcut_ink(palette, index), 1.0);
         }
     }
 
@@ -260,48 +345,40 @@ impl Scene<'_> {
     }
 
     fn shape_row(&self, engine: &TextEngine, row: &Row, shape: RowShape) -> Option<RowText> {
-        let (height, metrics) = (self.layout.sizes.row, self.metrics);
-        let whole_row = [0.0, 0.0, shape.width, height];
+        let place = row.place(self.strings);
+        let row_box = self.layout.row(0, 0.0).text;
+        let (name_box, place_box) = self.text_boxes(row_box, !place.is_empty());
+
+        let sizes = self.layout.sizes;
         let shown = shown_name(row, shape.show_extensions);
-        let mut name = text(
-            engine,
-            &shown,
-            whole_row,
-            TextStyle::Name,
-            metrics.item_font,
-        )?;
+        let mut name = text(engine, &shown, name_box, TextStyle::Name, sizes.name_font)?;
         for range in &shape.bold {
             let _ = name.style_span(range.clone(), true, false, false, false, false);
         }
         // Bold letters are wider than the ones that were measured.
-        let _ = name.reflow(shape.width, height);
+        let _ = name.reflow(shape.width, name_box[3] - name_box[1]);
 
-        let size = metrics.secondary_font;
-        let place = row.place(self.strings);
-        let place = text(engine, place, whole_row, TextStyle::Secondary, size)?;
-        let (name_width, place_width) =
-            share_row(shape.width, name.width().ceil(), place.width().ceil());
-        let _ = name.set_box(name_width, height);
-        let _ = place.set_box(place_width, height);
-        let _ = engine.trim_as_path(&place);
+        let place = place_box.and_then(|place_box| {
+            let style = TextStyle::Secondary;
+            let place = text(engine, place, place_box, style, sizes.place_font)?;
+            let _ = engine.trim_as_path(&place);
+            Some(place)
+        });
+        let glyph = row.glyph().and_then(|glyph| {
+            let icon = self.layout.row(0, 0.0).icon;
+            let size = sizes.icon * GLYPH_SHARE;
+            centered_text(engine, &glyph.to_string(), icon, TextStyle::Icon, size)
+        });
         Some(RowText {
             shape,
             name,
-            place: (place_width > 0.0).then_some((place, place_width)),
-            glyph: row
-                .glyph()
-                .and_then(|glyph| self.shape_glyph(engine, glyph)),
+            place,
+            glyph,
         })
-    }
-
-    fn shape_glyph(&self, engine: &TextEngine, glyph: char) -> Option<TextLayout> {
-        let place = self.layout.row(0, 0.0).icon;
-        let size = self.metrics.chrome_font(16.0);
-        text(engine, &glyph.to_string(), place, TextStyle::Icon, size)
     }
 }
 
-fn text(
+pub(super) fn text(
     engine: &TextEngine,
     text: &str,
     [left, top, right, bottom]: BoxDip,
@@ -312,6 +389,30 @@ fn text(
     engine
         .layout_sized(&units, right - left, bottom - top, style, false, Some(size))
         .ok()
+}
+
+pub(super) fn centered_text(
+    engine: &TextEngine,
+    shown: &str,
+    place: BoxDip,
+    style: TextStyle,
+    size: f32,
+) -> Option<TextLayout> {
+    let layout = text(engine, shown, place, style, size)?;
+    layout.center().ok()?;
+    Some(layout)
+}
+
+fn trailing_text(
+    engine: &TextEngine,
+    shown: &str,
+    place: BoxDip,
+    style: TextStyle,
+    size: f32,
+) -> Option<TextLayout> {
+    let layout = text(engine, shown, place, style, size)?;
+    layout.align_trailing().ok()?;
+    Some(layout)
 }
 
 /// The name as the file list shows it: the setting can hide the extension.

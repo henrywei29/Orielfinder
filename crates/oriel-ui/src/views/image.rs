@@ -4,8 +4,13 @@ use oriel_render::Frame;
 use oriel_shell::{thumbs::ThumbBitmap, IconBitmap};
 use std::path::PathBuf;
 
+/// The size of an icon that grows with the text. `usual` is its size at the default text
+/// size, where the font of the icons has 20 DIP.
+pub fn icon_dip(usual: f32, metrics: crate::views::Metrics) -> f32 {
+    usual * metrics.icon_font / 20.0
+}
 pub fn small_icon_dip(metrics: crate::views::Metrics) -> f32 {
-    16.0 * metrics.icon_font / 20.0
+    icon_dip(16.0, metrics)
 }
 /// System icons may shrink, but never grow beyond their native physical pixels.
 pub fn icon_placement(r: [f32; 4], size: [u32; 2], scale: f32) -> [f32; 4] {

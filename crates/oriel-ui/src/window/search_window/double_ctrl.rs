@@ -143,6 +143,29 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_plus_a_digit_is_never_half_of_double_ctrl() {
+        // Ctrl+digit first, then a plain Ctrl tap within the double-click time.
+        let digit_then_ctrl = [
+            (CtrlDown, 0),
+            (Other, 30),
+            (CtrlUp, 60),
+            (CtrlDown, 140),
+            (CtrlUp, 190),
+        ];
+        assert_eq!(recognized(&digit_then_ctrl), 0);
+
+        // Plain Ctrl tap first, then Ctrl+digit within the double-click time.
+        let ctrl_then_digit = [
+            (CtrlDown, 0),
+            (CtrlUp, 50),
+            (CtrlDown, 130),
+            (Other, 160),
+            (CtrlUp, 200),
+        ];
+        assert_eq!(recognized(&ctrl_then_digit), 0);
+    }
+
+    #[test]
     fn a_key_or_a_click_between_the_presses_starts_again() {
         let mut inputs = presses(2);
         inputs.insert(2, (Other, 150));

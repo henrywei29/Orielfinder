@@ -1,6 +1,7 @@
 //! What the window is drawn with: its size, colors, fonts and graphics card.
 
 use super::{
+    footer::FooterAction,
     icons::RowIcons,
     layout::{Layout, Sizes},
     list::List,
@@ -129,6 +130,15 @@ impl Surface {
         IconSize::new(pixels.round() as u32)
     }
 
+    pub fn footer_action_at(&mut self, point: [f32; 2], has_results: bool) -> Option<FooterAction> {
+        let (engine, metrics) = (&self.text, self.metrics);
+        let bar = self.layout.footer;
+        let footer = self
+            .cache
+            .footer(engine, bar, metrics, strings(), has_results);
+        footer.action_at(point)
+    }
+
     /// Prepares the graphics card on another thread. It answers with a message to the
     /// window in `slot`, and `use_graphics_card` goes on.
     pub fn start_graphics_card(&mut self, slot: &Arc<AtomicIsize>) {
@@ -178,6 +188,7 @@ impl Surface {
             rows,
             selected: list.selected,
             hover,
+            pointer,
             scroll,
             scrollbar: list.scrollbar(&self.layout),
             message,

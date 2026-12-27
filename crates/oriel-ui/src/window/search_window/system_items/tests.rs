@@ -52,6 +52,7 @@ fn file(path: &str) -> Found {
         row: Row::at(path, 0),
         class: MatchClass::Prefix,
         is_picked: false,
+        program: None,
     }
 }
 
@@ -93,14 +94,56 @@ fn filters_folders_and_wildcards_find_only_files() {
 }
 
 #[test]
-fn the_beginning_of_any_word_of_a_program_is_as_good_as_a_whole_name() {
-    let mut items = items(vec![program("Visual Studio Code", None)], Vec::new());
-    for text in ["code", "visual", "visual studio code"] {
+fn programs_are_classified_into_exact_matching_uninstaller_and_tolerant() {
+    let mut items = items(
+        vec![
+            program("Visual Studio Code", None),
+            program("Uninstall Visual Studio Code", None),
+        ],
+        Vec::new(),
+    );
+    assert_eq!(
+        find(&mut items, "visual studio code").programs[0].program,
+        Some(ProgramRank::ExactName)
+    );
+    for (text, expected_class) in [
+        ("visual", MatchClass::Prefix),
+        ("code", MatchClass::WordStart),
+        ("tudio", MatchClass::Substring),
+    ] {
         let found = find(&mut items, text);
-        assert_eq!(found.programs[0].class, MatchClass::Exact, "{text}");
+        assert_eq!(
+            found.programs[0].program,
+            Some(ProgramRank::Matching),
+            "{text}"
+        );
+        assert_eq!(found.programs[0].class, expected_class, "{text}");
     }
-    let found = find(&mut items, "tudio");
-    assert_eq!(found.programs[0].class, MatchClass::Substring);
+    let typo = find(&mut items, "visul");
+    assert_eq!(typo.programs[0].program, Some(ProgramRank::Tolerant));
+    assert_eq!(typo.programs[0].class, MatchClass::Tolerant);
+}
+
+#[test]
+fn uninstallers_are_recognized_by_their_started_file_or_their_name() {
+    for unins in [
+        program("Remove Foo", Some(r"C:\Foo\unins000.exe")),
+        program("Remove Foo", Some(r"C:\Foo\uninstall.exe")),
+        program("Remove Foo", Some(r"C:\Foo\UNINST.EXE")),
+        program("Uninstall Foo", None),
+        program("uninstall foo", None),
+        program("卸载 Foo", None),
+        program("解除安装 Foo", None),
+    ] {
+        assert!(is_uninstaller(&unins), "{:?}", unins.name);
+    }
+    for normal in [
+        program("Foo", Some(r"C:\Foo\foo.exe")),
+        program("Foo", None),
+        program("Reinstall Foo", None),
+    ] {
+        assert!(!is_uninstaller(&normal), "{:?}", normal.name);
+    }
 }
 
 #[test]
@@ -196,6 +239,7 @@ fn a_program_is_not_shown_a_second_time_as_a_file() {
             row: Row::program(Arc::new(program.clone()), &query),
             class: MatchClass::Exact,
             is_picked: false,
+            program: Some(ProgramRank::ExactName),
         });
         let mut files = paths.iter().map(|path| file(path)).collect();
         items.remove_repeats(&mut files, &programs.collect::<Vec<_>>());

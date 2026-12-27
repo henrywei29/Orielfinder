@@ -1001,7 +1001,7 @@ Settings_WebSearchExample	For example: g weather
 Settings_WebSearchAdd	Add
 Settings_WebSearchFormat	Write “keyword address”. The address starts with https:// and has {0} in place of the search text.
 SearchWindow_ShortcutTaken	“{0}” is in use by another app, so it does not open the search window.
-SearchWindow_App	App
+SearchWindow_Actions	Actions
 SearchWindow_ControlPanel	Control Panel
 SearchWindow_SearchWeb	Search {0} for “{1}”
 SearchWindow_CopyAddress	Copy web address

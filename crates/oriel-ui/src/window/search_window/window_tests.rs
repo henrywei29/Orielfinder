@@ -11,7 +11,7 @@ use super::{
     rows::{IndexStatus, Results, Row},
     thread::{run_with_ole, Outdated, SearchWindow, SHOW_AT_LAST},
 };
-use crate::window::{frame_pump, hub, preview::quicklook::Item};
+use crate::window::{file_dialog_picker::FoundItem, frame_pump, hub, preview::quicklook::Item};
 use oriel_core::{
     settings::{Settings, SettingsStore},
     test_root::TestDir,
@@ -27,8 +27,8 @@ use windows::{
         Foundation::{LPARAM, RECT, WPARAM},
         System::Ole::{OleInitialize, OleUninitialize},
         UI::WindowsAndMessaging::{
-            GetWindowRect, IsWindow, SendMessageW, SetWindowTextW, WM_ACTIVATE, WM_CLOSE,
-            WM_DPICHANGED, WM_SETTINGCHANGE,
+            GetWindowRect, IsWindow, SendMessageW, SetWindowTextW, MSG, WM_ACTIVATE, WM_CLOSE,
+            WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_SETTINGCHANGE,
         },
     },
 };
@@ -301,4 +301,125 @@ fn the_window_gets_the_timers_that_wait_for_something() {
     for timer in [SHOW_AT_LAST, CHANGE_PREVIEW, CHECK_FRONT] {
         assert!(!frame_pump::paced(timer));
     }
+}
+
+#[test]
+fn icons_are_asked_for_in_the_size_in_which_they_are_drawn() {
+    on_ole_thread(|| {
+        let folder = TestDir::new("search-window", "icon-size");
+        let window = window(store(&folder));
+        let scale = window.surface.dpi() as f32 / 96.0;
+        let pixels = (32.0 * scale).round() as u32;
+        assert_eq!(window.surface.icon_size().pixels(), pixels);
+        window.destroy();
+    });
+}
+
+fn mouse(window: &mut SearchWindow, message: u32, position: [f32; 2]) {
+    let [x, y] = window.surface.in_pixels(position);
+    window.mouse(&MSG {
+        message,
+        lParam: LPARAM(((y as isize) << 16) | x as isize),
+        ..MSG::default()
+    });
+}
+
+fn click(window: &mut SearchWindow, position: [f32; 2]) {
+    mouse(window, WM_LBUTTONDOWN, position);
+    mouse(window, WM_LBUTTONUP, position);
+}
+
+/// Three files, and a dialog that takes what the user opens.
+struct WithDialog {
+    window: SearchWindow,
+    dialog: SearchWindow,
+    opened: mpsc::Receiver<FoundItem>,
+    _registration: hub::PickerRegistration,
+}
+
+impl WithDialog {
+    fn new(folder: &TestDir) -> Self {
+        let store = store(folder);
+        let mut window = window(store.clone());
+        let dialog = SearchWindow::new(store).unwrap();
+        let (sender, opened) = mpsc::channel();
+        let registration = hub::register_picker(dialog.hwnd);
+        registration.takes_found_items(move |item| sender.send(item).unwrap());
+
+        let rows = ["first.txt", "second.txt", "third.txt"]
+            .map(|name| Row::at(&format!(r"D:\Work\{name}"), 0))
+            .to_vec();
+        window.front_before = dialog.hwnd;
+        window.list.show(&rows, &window.surface.layout);
+        let current = window.query.generation;
+        let results = Results::recent(current, String::new(), rows, IndexStatus::Ready, 0.0);
+        window.results = Some(results);
+        Self {
+            window,
+            dialog,
+            opened,
+            _registration: registration,
+        }
+    }
+
+    fn opened_name(&self) -> Option<String> {
+        let item = self.opened.try_recv().ok()?;
+        Some(item.path.file_name()?.to_string_lossy().into_owned())
+    }
+
+    fn destroy(self) {
+        self.dialog.destroy();
+        self.window.destroy();
+    }
+}
+
+#[test]
+fn ctrl_and_a_number_open_the_row_beside_it() {
+    on_ole_thread(|| {
+        let folder = TestDir::new("search-window", "ctrl-number");
+        let mut test = WithDialog::new(&folder);
+        test.window.press_number(4);
+        assert_eq!(test.opened_name(), None);
+        assert_eq!(test.window.phase, Phase::Visible);
+
+        test.window.press_number(2);
+        assert_eq!(test.opened_name().as_deref(), Some("second.txt"));
+        assert_eq!(test.window.phase, Phase::Hidden);
+        test.destroy();
+    });
+}
+
+#[test]
+fn a_click_opens_a_row_but_nothing_is_above_the_first_one() {
+    on_ole_thread(|| {
+        let folder = TestDir::new("search-window", "click");
+        let mut test = WithDialog::new(&folder);
+        let first_row = test.window.surface.layout.list[1];
+        click(&mut test.window, [100.0, first_row - 4.0]);
+        assert_eq!(test.opened_name(), None);
+
+        click(&mut test.window, [100.0, first_row + 4.0]);
+        assert_eq!(test.opened_name().as_deref(), Some("first.txt"));
+        test.destroy();
+    });
+}
+
+#[test]
+fn a_message_goes_away_with_a_click_that_opens_nothing() {
+    on_ole_thread(|| {
+        let folder = TestDir::new("search-window", "click-on-message");
+        let mut test = WithDialog::new(&folder);
+        test.window.show_failure("It cannot be opened.".into());
+        let layout = test.window.surface.layout;
+        let settings = [26.0, (layout.footer[1] + layout.footer[3]) / 2.0];
+        // The settings can still be opened. The button is not let go of there.
+        mouse(&mut test.window, WM_LBUTTONDOWN, settings);
+        mouse(&mut test.window, WM_LBUTTONUP, [1.0, 1.0]);
+        assert!(test.window.failure.is_some());
+
+        click(&mut test.window, [100.0, layout.list[1] + 4.0]);
+        assert!(test.window.failure.is_none());
+        assert_eq!(test.opened_name(), None);
+        test.destroy();
+    });
 }

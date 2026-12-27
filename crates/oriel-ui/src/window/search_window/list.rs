@@ -133,7 +133,7 @@ mod tests {
 
     fn layout() -> Layout {
         let sizes = super::super::layout::Sizes::new(Metrics::default());
-        Layout::new([680.0, 373.0], sizes)
+        Layout::new([680.0, sizes.window_height(9)], sizes)
     }
 
     fn rows(names: impl IntoIterator<Item = usize>) -> Vec<Row> {
@@ -230,7 +230,7 @@ mod tests {
         }
         assert_eq!(list.scroll(), 0.0);
         list.move_selection(Movement::Next, &rows, &layout());
-        assert_eq!(list.scroll(), 36.0);
+        assert_eq!(list.scroll(), 52.0);
         list.text_changed();
         list.show(&rows, &layout());
         assert_eq!(list.scroll(), 0.0);
@@ -250,13 +250,13 @@ mod tests {
     fn the_wheel_scrolls_without_moving_the_selection() {
         let mut list = list_of(&rows(0..50));
         list.wheel(NOTCH_DOWN, 3, &layout(), 0.0, false);
-        assert_eq!((list.scroll(), list.selected), (108.0, 0));
+        assert_eq!((list.scroll(), list.selected), (156.0, 0));
         assert!(!list.is_scrolling());
 
         list.wheel(NOTCH_DOWN, 3, &layout(), 0.0, true);
         assert!(list.is_scrolling());
         assert!(!list.tick(10_000.0));
-        assert_eq!(list.scroll(), 216.0);
+        assert_eq!(list.scroll(), 312.0);
     }
 
     #[test]

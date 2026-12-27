@@ -1,6 +1,7 @@
 //! What the user does with the results: the keys, opening a result, and its menu.
 
 use super::{
+    footer::FooterAction,
     input::{key_command, Action, KeyCommand, Modifiers},
     native,
     opening::Closing,
@@ -9,6 +10,7 @@ use super::{
     thread::{rows_in, shown, SearchWindow},
 };
 use crate::{
+    controls::Page,
     pane::{
         context_menu::{search_result_menu, Cmd, FoundFileInfo, SearchResultInfo},
         menus::{Origin, Popup},
@@ -56,15 +58,40 @@ impl SearchWindow {
             }
             KeyCommand::Preview if is_repeated(message) => {}
             KeyCommand::Preview => self.toggle_preview(),
-            KeyCommand::Act(action) => {
-                let shown = self.results.as_ref().map(shown);
-                let (current, selected) = (self.query.generation, self.list.selected);
-                if let Some(action) = self.pending.press(action, current, shown, selected) {
-                    self.act(action);
-                }
-            }
+            KeyCommand::Act(action) => self.press_action(action),
+            KeyCommand::OpenNumber(number) => self.press_number(number),
         }
         true
+    }
+
+    pub fn press_action(&mut self, action: Action) {
+        let shown = self.results.as_ref().map(shown);
+        let (current, selected) = (self.query.generation, self.list.selected);
+        if let Some(action) = self.pending.press(action, current, shown, selected) {
+            self.act(action);
+        }
+    }
+
+    /// `number` is the one beside a row, from 1 to 9.
+    pub fn press_number(&mut self, number: u8) {
+        let shown = self.results.as_ref().map(shown);
+        let (scroll, count) = (self.list.scroll(), self.list.count());
+        let row = self.surface.layout.numbered_row(number, scroll, count);
+        let current = self.query.generation;
+        if let Some(action) = self.pending.press_number(number, current, shown, row) {
+            self.act(action);
+        }
+    }
+
+    pub fn run_footer(&mut self, action: FooterAction) {
+        match action {
+            FooterAction::OpenSettings => {
+                native::let_others_come_to_front();
+                hub::open_settings(self.hwnd, Some(Page::Tools));
+                self.close(Closing::ResultOpened);
+            }
+            FooterAction::OpenMenu => self.press_action(Action::Menu),
+        }
     }
 
     pub fn act(&mut self, RowAction { action, row }: RowAction) {

@@ -559,6 +559,20 @@ fn ctrl_enter_shows_where_a_file_is() {
 }
 
 #[test]
+fn ctrl_2_opens_the_second_row() {
+    let program = Program::with_settings(&[], |folder| {
+        fs::create_dir(folder.join("qzx 1")).unwrap();
+        fs::create_dir(folder.join("qzx 2")).unwrap();
+        fs::create_dir(folder.join("qzx 3")).unwrap();
+    });
+    program.open();
+    program.type_and_wait_for_results("qzx");
+    program.tap_with(VK_CONTROL, VK_2);
+    program.wait_for_folder(&program.fixture.folder.join("qzx 2"), 1);
+    program.wait_until_closed();
+}
+
+#[test]
 fn right_opens_the_menu_and_escape_closes_only_the_menu() {
     let program = start_with_folders();
     program.open();
@@ -635,24 +649,19 @@ fn in_an_open_dialog_the_result_is_filled_in_and_not_confirmed() {
 /// Nothing in the test folder has this name.
 const UNKNOWN_WORDS: &str = "g qzx qzx";
 
-/// Not its start, because that would leave the program open on the screen.
+/// Does not start it, because that would leave the program open on the screen.
+///
+/// Only programs from the Store: Windows keeps the list of the others in the folder that a
+/// user has for local data, and the program under test has one of its own.
 #[test]
-fn ctrl_enter_shows_the_file_of_a_program() {
+fn a_program_of_the_start_menu_is_found() {
     let programs = oriel_shell::system_items::programs().unwrap().programs;
-    let found = programs.iter().find_map(|program| {
-        let same_name = programs.iter().filter(|other| other.name == program.name);
-        let file = program.file.as_ref().filter(|file| file.is_file())?;
-        (same_name.count() == 1).then_some((&program.name, file))
-    });
-    let (name, file) = found.expect("no program");
-
-    let mut program = Program::start();
+    let from_store = programs.iter().find(|found| found.app_id.contains('!'));
+    let name = &from_store.expect("no program").name;
+    let program = Program::start();
     program.open();
     program.wait_for_list("programs");
-    program.type_text(name);
-    program.tap_with(VK_CONTROL, VK_RETURN);
-    program.wait_until_closed();
-    program.wait_until_selected(&file.file_name().unwrap().to_string_lossy());
+    assert!(program.rows_for(name) > 0);
 }
 
 /// Does not open it, because that would leave another window on the screen.

@@ -24,6 +24,8 @@ pub(super) enum Movement {
 pub(super) enum KeyCommand {
     Move(Movement),
     Act(Action),
+    /// Opens the Nth visible complete row on screen (`1..=9`), like clicking it.
+    OpenNumber(u8),
     /// Opens or closes the preview of the selected result.
     Preview,
     Close,
@@ -91,6 +93,9 @@ fn plain_key(key: VIRTUAL_KEY, text_box: TextBox) -> Option<KeyCommand> {
 }
 
 fn ctrl_key(key: VIRTUAL_KEY) -> Option<KeyCommand> {
+    if let Some(number) = digit_one_to_nine(key) {
+        return Some(KeyCommand::OpenNumber(number));
+    }
     Some(match key {
         VK_P => KeyCommand::Move(Movement::Previous),
         VK_N => KeyCommand::Move(Movement::Next),
@@ -98,6 +103,16 @@ fn ctrl_key(key: VIRTUAL_KEY) -> Option<KeyCommand> {
         VK_O => KeyCommand::Act(Action::Menu),
         _ => return None,
     })
+}
+
+fn digit_one_to_nine(key: VIRTUAL_KEY) -> Option<u8> {
+    if key.0 >= VK_1.0 && key.0 <= VK_9.0 {
+        Some((key.0 - VK_1.0 + 1) as u8)
+    } else if key.0 >= VK_NUMPAD1.0 && key.0 <= VK_NUMPAD9.0 {
+        Some((key.0 - VK_NUMPAD1.0 + 1) as u8)
+    } else {
+        None
+    }
 }
 
 /// Keys that a text box of one line only answers with a beep.
@@ -178,6 +193,33 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_digits_open_numbered_rows_from_both_main_keyboard_and_numpad() {
+        for number in 1u8..=9 {
+            let main = VIRTUAL_KEY(VK_1.0 + u16::from(number - 1));
+            let numpad = VIRTUAL_KEY(VK_NUMPAD1.0 + u16::from(number - 1));
+            assert_eq!(
+                key_command(main, CTRL, TYPING),
+                Some(KeyCommand::OpenNumber(number))
+            );
+            assert_eq!(
+                key_command(numpad, CTRL, TYPING),
+                Some(KeyCommand::OpenNumber(number))
+            );
+            assert_eq!(key_command(main, NONE, TYPING), None);
+            assert_eq!(key_command(numpad, NONE, TYPING), None);
+
+            let composing = TextBox {
+                composing: true,
+                ..TYPING
+            };
+            assert_eq!(key_command(main, CTRL, composing), None);
+            assert_eq!(key_command(numpad, CTRL, composing), None);
+        }
+        assert_eq!(key_command(VK_0, CTRL, TYPING), None);
+        assert_eq!(key_command(VK_NUMPAD0, CTRL, TYPING), None);
+    }
+
+    #[test]
     fn other_combinations_are_left_alone() {
         let shift = Modifiers {
             shift: true,
@@ -190,7 +232,7 @@ mod tests {
         // AltGr arrives as Ctrl and Alt together. It types characters.
         let alt_gr = Modifiers { alt: true, ..CTRL };
         for modifiers in [ctrl_shift, alt_gr] {
-            for key in [VK_P, VK_N, VK_O] {
+            for key in [VK_P, VK_N, VK_O, VK_1, VK_9, VK_NUMPAD2] {
                 assert_eq!(key_command(key, modifiers, TYPING), None, "{modifiers:?}");
             }
         }

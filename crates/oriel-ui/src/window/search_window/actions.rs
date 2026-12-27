@@ -53,6 +53,14 @@ struct Running {
     may_open_explorer: bool,
 }
 
+/// What a command does with a program.
+#[derive(Debug, PartialEq, Eq)]
+enum ProgramAction<'a> {
+    ShowInFolder(&'a Path),
+    CopyPath(&'a Path),
+    Start { as_admin: bool },
+}
+
 /// A shortcut after a look at where it leads.
 struct Shortcut {
     name: String,
@@ -93,17 +101,14 @@ impl Actions {
     }
 
     fn run_on_program(&mut self, command: &Cmd, program: &Program) -> Started {
-        match (command, &program.file) {
-            (Cmd::OpenContainingFolder, Some(file)) => show_in_folder(file),
-            (Cmd::CopyPath, Some(file)) => {
+        match program_action(command, program) {
+            ProgramAction::ShowInFolder(file) => show_in_folder(file),
+            ProgramAction::CopyPath(file) => {
                 return copied(clipboard::set_text(0, &text_of_path(file)))
             }
-            _ => {
-                let action = ShellAction::OpenItem {
-                    item: program.item.clone(),
-                    as_admin: *command == Cmd::RunAsAdmin,
-                };
-                self.start_dialog(&program.name, action);
+            ProgramAction::Start { as_admin } => {
+                let item = program.item.clone();
+                self.start_dialog(&program.name, ShellAction::OpenItem { item, as_admin });
             }
         }
         Ok(())
@@ -242,6 +247,17 @@ impl Actions {
     }
 }
 
+/// A program from the Store has no file to show, so every command starts it.
+fn program_action<'a>(command: &Cmd, program: &'a Program) -> ProgramAction<'a> {
+    match (command, &program.file) {
+        (Cmd::OpenContainingFolder, Some(file)) => ProgramAction::ShowInFolder(file),
+        (Cmd::CopyPath, Some(file)) => ProgramAction::CopyPath(file),
+        _ => ProgramAction::Start {
+            as_admin: *command == Cmd::RunAsAdmin,
+        },
+    }
+}
+
 /// Opens the folder and selects the item in it. What is in no folder opens itself.
 pub(in crate::window) fn show_in_folder(path: &Path) {
     let place = VirtualLocation::from_path(path)
@@ -273,4 +289,46 @@ fn copied(result: windows::core::Result<u32>) -> Started {
     result
         .map(drop)
         .map_err(|_| strings().clipboard_failed().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oriel_shell::system_items::ItemId;
+
+    fn program(file: Option<&str>) -> Program {
+        Program {
+            name: "Editor".into(),
+            app_id: "editor".into(),
+            file: file.map(PathBuf::from),
+            item: ItemId::desktop_for_test(),
+        }
+    }
+
+    #[test]
+    fn a_program_can_show_the_file_that_it_starts() {
+        const FILE: &str = r"C:\Program Files\Editor\editor.exe";
+        let program = program(Some(FILE));
+        let action = |command| program_action(&command, &program);
+        let file = Path::new(FILE);
+        assert_eq!(
+            action(Cmd::OpenContainingFolder),
+            ProgramAction::ShowInFolder(file)
+        );
+        assert_eq!(action(Cmd::CopyPath), ProgramAction::CopyPath(file));
+        assert_eq!(action(Cmd::Open), ProgramAction::Start { as_admin: false });
+        assert_eq!(
+            action(Cmd::RunAsAdmin),
+            ProgramAction::Start { as_admin: true }
+        );
+    }
+
+    #[test]
+    fn a_program_without_a_file_is_started() {
+        let program = program(None);
+        assert_eq!(
+            program_action(&Cmd::OpenContainingFolder, &program),
+            ProgramAction::Start { as_admin: false }
+        );
+    }
 }

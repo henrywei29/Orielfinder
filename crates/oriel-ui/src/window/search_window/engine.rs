@@ -273,7 +273,7 @@ impl Drop for Engine {
     }
 }
 
-fn normalize_pick_query(query: &str) -> String {
+pub(super) fn normalize_pick_query(query: &str) -> String {
     query
         .split_whitespace()
         .map(|token| {

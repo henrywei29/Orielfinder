@@ -1,11 +1,7 @@
 //! The text box at the top of the window. It is a native one, so that input methods,
 //! the clipboard and screen readers work as everywhere.
 
-use super::{
-    input::TextBox,
-    layout::{Layout, ICON_GAP},
-    native::TEXT_BOX,
-};
+use super::{input::TextBox, layout::Layout, native::TEXT_BOX};
 use crate::{
     geometry::Rect,
     window::{
@@ -27,7 +23,7 @@ use windows::{
     },
 };
 
-const FONT_SIZE: f32 = 14.0;
+pub(super) const FONT_SIZE: f32 = 20.0;
 
 pub(super) struct SearchBox {
     host: edit::EditHost,
@@ -70,7 +66,7 @@ impl SearchBox {
             Rect::new(left, top, right, bottom),
             dpi,
             chrome_font(FONT_SIZE),
-            ICON_GAP,
+            0.0,
         )
     }
 

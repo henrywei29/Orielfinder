@@ -1080,7 +1080,7 @@ Settings_WebSearchExample	예: g 날씨
 Settings_WebSearchAdd	추가
 Settings_WebSearchFormat	“키워드 주소” 형식으로 입력하세요. 주소는 https://로 시작하고 검색어 자리에 {0}을 넣습니다.
 SearchWindow_ShortcutTaken	“{0}”은(는) 다른 앱에서 사용 중이어서 검색 창이 열리지 않습니다.
-SearchWindow_App	앱
+SearchWindow_Actions	동작
 SearchWindow_ControlPanel	제어판
 SearchWindow_SearchWeb	{0}에서 “{1}” 검색
 SearchWindow_CopyAddress	웹 주소 복사

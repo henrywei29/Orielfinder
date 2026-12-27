@@ -5,8 +5,8 @@
 
 use super::{
     catalog::is_content_query,
-    engine::pick_key,
-    found::Found,
+    engine::{normalize_pick_query, pick_key},
+    found::{Found, ProgramRank},
     name_list::{NameList, SearchName},
     rows::{FileTarget, Row, Setting},
 };
@@ -181,6 +181,10 @@ impl SystemItems {
         self.waits_until().is_some()
     }
 
+    pub fn is_waiting_for_programs(&self) -> bool {
+        self.loading_programs.wait_until.is_some()
+    }
+
     pub fn waits_until(&self) -> Option<Instant> {
         let lists = [&self.loading_programs, &self.loading_settings];
         lists.iter().filter_map(|list| list.wait_until).min()
@@ -200,17 +204,25 @@ impl SystemItems {
             return FoundItems::default();
         }
         let picked = picks.lookup(text);
-        let found = |row: Row, class: MatchClass| Found {
+        let normalized_text = normalize_pick_query(text);
+        let found = |row: Row, class: MatchClass, program: Option<ProgramRank>| Found {
             is_picked: picked == Some(pick_key(&row.address()).as_str()),
             row,
             class,
+            program,
         };
-        let programs = self.programs.search(text, now).into_iter();
-        let programs = programs
-            .map(|(program, class)| found(Row::program(program, &query), rank_of_program(class)));
+        let programs = self
+            .programs
+            .search(text, now)
+            .into_iter()
+            .map(|(program, class)| {
+                let rank = program_rank(&program, &normalized_text, class);
+                found(Row::program(program, &query), class, Some(rank))
+            });
         let settings = self.settings.search(text, now).into_iter();
-        let settings = settings
-            .map(|(setting, class)| found(Row::setting(setting, &query), rank_of_setting(class)));
+        let settings = settings.map(|(setting, class)| {
+            found(Row::setting(setting, &query), rank_of_setting(class), None)
+        });
         FoundItems {
             programs: programs.collect(),
             settings: best_settings(settings.collect()),
@@ -240,14 +252,71 @@ impl SystemItems {
     }
 }
 
-/// Whoever types "code" most likely wants Visual Studio Code, even if there are folders with
-/// exactly this name. So the beginning of any word counts as much as the whole name.
-fn rank_of_program(class: MatchClass) -> MatchClass {
-    if class <= MatchClass::WordStart {
-        MatchClass::Exact
+fn program_rank(program: &Program, normalized_query: &str, class: MatchClass) -> ProgramRank {
+    if class == MatchClass::Tolerant {
+        ProgramRank::Tolerant
+    } else if is_uninstaller(program) {
+        ProgramRank::Uninstaller
+    } else if !normalized_query.is_empty()
+        && normalize_pick_query(&program.name) == normalized_query
+    {
+        ProgramRank::ExactName
     } else {
-        class
+        ProgramRank::Matching
     }
+}
+
+pub(super) fn is_uninstaller(program: &Program) -> bool {
+    has_uninstaller_file(program.file.as_deref()) || has_uninstaller_name(&program.name)
+}
+
+fn has_uninstaller_file(file: Option<&Path>) -> bool {
+    let Some(name) = file.and_then(Path::file_name) else {
+        return false;
+    };
+    let name = name.to_string_lossy();
+    strip_prefix_ignore_case(&name, "unins").is_some()
+}
+
+fn has_uninstaller_name(name: &str) -> bool {
+    let name = name.trim_start();
+    ["uninstall", "卸载", "解除安装"]
+        .into_iter()
+        .any(|prefix| strip_prefix_ignore_case(name, prefix).is_some())
+}
+
+/// The name of the program being uninstalled, so "卸载微信输入法" ranks before
+/// "卸载企业微信" when searching for "微信".
+fn uninstaller_subject(name: &str) -> Option<&str> {
+    let name = name.trim_start();
+    for prefix in ["卸载", "解除安装"] {
+        if let Some(rest) = strip_prefix_ignore_case(name, prefix) {
+            let subject = trim_leading_separators(rest);
+            return (!subject.is_empty()).then_some(subject);
+        }
+    }
+    let rest = strip_prefix_ignore_case(name, "uninstall")?;
+    // In "Uninstaller", "er" is part of the word, not a program name.
+    if rest.chars().next().is_some_and(char::is_alphanumeric) {
+        return None;
+    }
+    let subject = trim_leading_separators(rest);
+    (!subject.is_empty()).then_some(subject)
+}
+
+fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let mut chars = text.chars();
+    for expected in prefix.chars() {
+        let actual = chars.next()?;
+        if !actual.to_lowercase().eq(expected.to_lowercase()) {
+            return None;
+        }
+    }
+    Some(chars.as_str())
+}
+
+fn trim_leading_separators(text: &str) -> &str {
+    text.trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, '-' | '–' | '—' | ':'))
 }
 
 /// Settings are needed less often: a file with exactly this name stays before them.
@@ -266,6 +335,22 @@ fn best_settings(mut settings: Vec<Found>) -> Vec<Found> {
 }
 
 fn names_of_program(program: &Program) -> Vec<SearchName<'_>> {
+    if is_uninstaller(program) {
+        let mut names = Vec::new();
+        if let Some(subject) = uninstaller_subject(&program.name) {
+            names.push(SearchName {
+                text: subject,
+                weight: 0.0,
+                worst_match: MatchClass::Substring,
+            });
+        }
+        names.push(SearchName {
+            text: &program.name,
+            weight: 0.0,
+            worst_match: MatchClass::Tolerant,
+        });
+        return names;
+    }
     vec![SearchName {
         text: &program.name,
         weight: 0.0,

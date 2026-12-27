@@ -1110,7 +1110,7 @@ Settings_WebSearchExample	Zum Beispiel: g wetter
 Settings_WebSearchAdd	Hinzufügen
 Settings_WebSearchFormat	Schreiben Sie „Stichwort Adresse“. Die Adresse beginnt mit https:// und enthält {0} an der Stelle des Suchtexts.
 SearchWindow_ShortcutTaken	„{0}“ wird von einer anderen App verwendet und öffnet das Suchfenster daher nicht.
-SearchWindow_App	App
+SearchWindow_Actions	Aktionen
 SearchWindow_ControlPanel	Systemsteuerung
 SearchWindow_SearchWeb	{0} nach „{1}“ durchsuchen
 SearchWindow_CopyAddress	Webadresse kopieren

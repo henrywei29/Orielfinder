@@ -627,7 +627,8 @@ impl Worker {
             generation: request.generation,
             text: request.text,
             total_matches: total_files,
-            first_is_settled: website.is_some() || first.is_settled,
+            first_is_settled: website.is_some()
+                || (first.is_settled && !self.is_waiting_for_programs()),
             rows: website
                 .into_iter()
                 .chain(all.into_iter().map(|found| found.row))
@@ -676,6 +677,10 @@ impl Worker {
         };
         let is_waiting = self.wanted == Wanted::Everything && self.system.is_waiting();
         is_file_list_ready && !is_waiting
+    }
+
+    fn is_waiting_for_programs(&self) -> bool {
+        self.wanted == Wanted::Everything && self.system.is_waiting_for_programs()
     }
 
     fn searched_entries(&self) -> usize {

@@ -5,6 +5,7 @@
 //! the wrong file. The key press waits here for the answer to the current text.
 
 use super::input::Action;
+use std::ops::Range;
 
 /// What is known about the results on the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,9 +25,23 @@ pub(super) struct RowAction {
     pub row: usize,
 }
 
+/// Which row of the results that are still to come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    First,
+    /// The one beside `Ctrl+1` .. `Ctrl+9`.
+    Number(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Waiting {
+    action: Action,
+    target: Target,
+}
+
 #[derive(Default)]
 pub(super) struct PendingAction {
-    waiting: Option<Action>,
+    waiting: Option<Waiting>,
 }
 
 impl PendingAction {
@@ -39,36 +54,76 @@ impl PendingAction {
         shown: Option<ShownResults>,
         selected: usize,
     ) -> Option<RowAction> {
-        self.waiting = None;
-        let shown = shown.filter(|shown| shown.generation == current);
-        match shown {
-            Some(shown) if selected < shown.rows => Some(RowAction {
-                action,
-                row: selected,
-            }),
-            Some(shown) if shown.complete => None,
-            _ => {
-                self.waiting = Some(action);
-                None
-            }
-        }
+        let row = shown
+            .is_some_and(|shown| selected < shown.rows)
+            .then_some(selected);
+        let target = Target::First;
+        self.act_or_wait(Waiting { action, target }, current, shown, row)
     }
 
-    /// New results are on the screen. The result is what the waiting key press
-    /// does now, if it can be done yet.
-    pub fn results_shown(&mut self, current: u64, shown: ShownResults) -> Option<RowAction> {
+    /// `Ctrl+1` .. `Ctrl+9` was pressed. `row` is the one beside that number on the screen.
+    pub fn press_number(
+        &mut self,
+        number: u8,
+        current: u64,
+        shown: Option<ShownResults>,
+        row: Option<usize>,
+    ) -> Option<RowAction> {
+        let waiting = Waiting {
+            action: Action::Open,
+            target: Target::Number(number),
+        };
+        self.act_or_wait(waiting, current, shown, row)
+    }
+
+    /// `row` is what the user means if the results on the screen belong to `current`.
+    fn act_or_wait(
+        &mut self,
+        wanted: Waiting,
+        current: u64,
+        shown: Option<ShownResults>,
+        row: Option<usize>,
+    ) -> Option<RowAction> {
+        self.waiting = None;
+        if let Some(shown) = shown.filter(|shown| shown.generation == current) {
+            if let Some(row) = row {
+                let action = wanted.action;
+                return Some(RowAction { action, row });
+            }
+            if shown.complete {
+                return None;
+            }
+        }
+        self.waiting = Some(wanted);
+        None
+    }
+
+    /// New results are on the screen, and `numbered_rows` have a number beside them. The
+    /// result is what the waiting key press does now, if it can be done yet.
+    pub fn results_shown(
+        &mut self,
+        current: u64,
+        shown: ShownResults,
+        mut numbered_rows: Range<usize>,
+    ) -> Option<RowAction> {
         if shown.generation != current {
             return None;
         }
-        let first_is_final = shown.first_is_settled || shown.complete;
-        if shown.rows > 0 && first_is_final {
-            let action = self.waiting.take()?;
-            return Some(RowAction { action, row: 0 });
+        let waiting = self.waiting?;
+        let row = match waiting.target {
+            Target::First => (shown.rows > 0).then_some(0),
+            Target::Number(number) => numbered_rows.nth(usize::from(number - 1)),
+        };
+        // Below a settled first row, the others can still change their places.
+        let is_final = shown.complete || (shown.first_is_settled && row == Some(0));
+        if !is_final {
+            return None;
         }
-        if shown.complete {
-            self.waiting = None;
-        }
-        None
+        self.waiting = None;
+        row.map(|row| RowAction {
+            action: waiting.action,
+            row,
+        })
     }
 
     /// The user did something else in the meantime.
@@ -108,6 +163,11 @@ mod tests {
         pending
     }
 
+    /// The first nine rows fit into the window.
+    fn show(pending: &mut PendingAction, shown: ShownResults) -> Option<RowAction> {
+        pending.results_shown(CURRENT, shown, 0..shown.rows.min(9))
+    }
+
     fn on_first_row(action: Action) -> Option<RowAction> {
         Some(RowAction { action, row: 0 })
     }
@@ -122,7 +182,7 @@ mod tests {
                 row: 3
             })
         );
-        assert_eq!(pending.results_shown(CURRENT, results(CURRENT, 5)), None);
+        assert_eq!(show(&mut pending, results(CURRENT, 5)), None);
     }
 
     #[test]
@@ -138,15 +198,12 @@ mod tests {
     #[test]
     fn older_results_are_not_touched() {
         let mut pending = waiting_enter();
+        assert_eq!(show(&mut pending, results(CURRENT - 1, 9)), None);
         assert_eq!(
-            pending.results_shown(CURRENT, results(CURRENT - 1, 9)),
-            None
-        );
-        assert_eq!(
-            pending.results_shown(CURRENT, results(CURRENT, 2)),
+            show(&mut pending, results(CURRENT, 2)),
             on_first_row(Action::Open)
         );
-        assert_eq!(pending.results_shown(CURRENT, results(CURRENT, 2)), None);
+        assert_eq!(show(&mut pending, results(CURRENT, 2)), None);
     }
 
     #[test]
@@ -154,7 +211,7 @@ mod tests {
         let mut pending = PendingAction::default();
         assert_eq!(pending.press(Action::Open, CURRENT, None, 0), None);
         assert_eq!(
-            pending.results_shown(CURRENT, results(CURRENT, 1)),
+            show(&mut pending, results(CURRENT, 1)),
             on_first_row(Action::Open)
         );
     }
@@ -162,10 +219,10 @@ mod tests {
     #[test]
     fn it_waits_until_the_first_row_is_settled() {
         let mut pending = waiting_enter();
-        assert_eq!(pending.results_shown(CURRENT, building(0, false)), None);
-        assert_eq!(pending.results_shown(CURRENT, building(4, false)), None);
+        assert_eq!(show(&mut pending, building(0, false)), None);
+        assert_eq!(show(&mut pending, building(4, false)), None);
         assert_eq!(
-            pending.results_shown(CURRENT, building(4, true)),
+            show(&mut pending, building(4, true)),
             on_first_row(Action::Open)
         );
     }
@@ -177,21 +234,18 @@ mod tests {
             complete: true,
             ..building(4, false)
         };
-        assert_eq!(
-            pending.results_shown(CURRENT, shown),
-            on_first_row(Action::Open)
-        );
+        assert_eq!(show(&mut pending, shown), on_first_row(Action::Open));
     }
 
     #[test]
     fn no_results_end_the_wait() {
         let mut pending = waiting_enter();
-        assert_eq!(pending.results_shown(CURRENT, results(CURRENT, 0)), None);
-        assert_eq!(pending.results_shown(CURRENT, results(CURRENT, 3)), None);
+        assert_eq!(show(&mut pending, results(CURRENT, 0)), None);
+        assert_eq!(show(&mut pending, results(CURRENT, 3)), None);
 
         let nothing = Some(results(CURRENT, 0));
         assert_eq!(pending.press(Action::Open, CURRENT, nothing, 0), None);
-        assert_eq!(pending.results_shown(CURRENT, results(CURRENT, 3)), None);
+        assert_eq!(show(&mut pending, results(CURRENT, 3)), None);
     }
 
     #[test]
@@ -200,7 +254,7 @@ mod tests {
         let shown = Some(building(0, false));
         assert_eq!(pending.press(Action::Menu, CURRENT, shown, 0), None);
         assert_eq!(
-            pending.results_shown(CURRENT, building(1, true)),
+            show(&mut pending, building(1, true)),
             on_first_row(Action::Menu)
         );
     }
@@ -210,7 +264,7 @@ mod tests {
         let mut pending = waiting_enter();
         assert_eq!(pending.press(Action::Menu, CURRENT, None, 0), None);
         assert_eq!(
-            pending.results_shown(CURRENT, results(CURRENT, 2)),
+            show(&mut pending, results(CURRENT, 2)),
             on_first_row(Action::Menu)
         );
     }
@@ -219,6 +273,76 @@ mod tests {
     fn something_else_in_the_meantime_ends_the_wait() {
         let mut pending = waiting_enter();
         pending.cancel();
-        assert_eq!(pending.results_shown(CURRENT, results(CURRENT, 2)), None);
+        assert_eq!(show(&mut pending, results(CURRENT, 2)), None);
+    }
+
+    fn open(row: usize) -> Option<RowAction> {
+        let action = Action::Open;
+        Some(RowAction { action, row })
+    }
+
+    /// `Ctrl+<number>` was pressed while the list still showed the text before.
+    fn waiting_number(number: u8) -> PendingAction {
+        let mut pending = PendingAction::default();
+        let shown = Some(results(CURRENT - 1, 9));
+        let row = Some(usize::from(number - 1));
+        assert_eq!(pending.press_number(number, CURRENT, shown, row), None);
+        pending
+    }
+
+    #[test]
+    fn a_number_on_the_screen_opens_its_row_at_once() {
+        let mut pending = PendingAction::default();
+        for shown in [results(CURRENT, 5), building(5, false)] {
+            let after_scrolling = pending.press_number(1, CURRENT, Some(shown), Some(3));
+            assert_eq!(after_scrolling, open(3));
+        }
+    }
+
+    #[test]
+    fn a_number_that_is_not_on_the_screen_does_nothing() {
+        let mut pending = PendingAction::default();
+        let shown = Some(results(CURRENT, 5));
+        assert_eq!(pending.press_number(8, CURRENT, shown, None), None);
+        assert_eq!(show(&mut pending, results(CURRENT, 9)), None);
+    }
+
+    #[test]
+    fn ctrl_1_waits_for_the_first_row_only() {
+        let mut pending = waiting_number(1);
+        assert_eq!(show(&mut pending, building(4, false)), None);
+        assert_eq!(show(&mut pending, building(4, true)), open(0));
+    }
+
+    #[test]
+    fn the_other_numbers_wait_until_everything_is_there() {
+        for number in 2..=9 {
+            let mut pending = waiting_number(number);
+            assert_eq!(show(&mut pending, results(CURRENT - 1, 9)), None);
+            assert_eq!(show(&mut pending, building(9, true)), None);
+            let row = usize::from(number - 1);
+            assert_eq!(show(&mut pending, results(CURRENT, 9)), open(row));
+            assert_eq!(show(&mut pending, results(CURRENT, 9)), None);
+        }
+    }
+
+    #[test]
+    fn a_number_without_a_row_ends_the_wait() {
+        let mut pending = waiting_number(4);
+        assert_eq!(show(&mut pending, results(CURRENT, 2)), None);
+        assert_eq!(show(&mut pending, results(CURRENT, 9)), None);
+
+        // Nine rows were found, but only five fit into the window.
+        let mut pending = waiting_number(6);
+        let shown = results(CURRENT, 9);
+        assert_eq!(pending.results_shown(CURRENT, shown, 0..5), None);
+        assert_eq!(show(&mut pending, shown), None);
+    }
+
+    #[test]
+    fn typing_ends_the_wait_for_a_number() {
+        let mut pending = waiting_number(2);
+        pending.cancel();
+        assert_eq!(show(&mut pending, results(CURRENT, 5)), None);
     }
 }

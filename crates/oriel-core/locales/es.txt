@@ -1108,7 +1108,7 @@ Settings_WebSearchExample	Por ejemplo: g tiempo
 Settings_WebSearchAdd	Añadir
 Settings_WebSearchFormat	Escriba «palabra clave dirección». La dirección empieza por https:// y lleva {0} en el lugar del texto buscado.
 SearchWindow_ShortcutTaken	«{0}» está en uso por otra aplicación, por lo que no abre la ventana de búsqueda.
-SearchWindow_App	Aplicación
+SearchWindow_Actions	Acciones
 SearchWindow_ControlPanel	Panel de control
 SearchWindow_SearchWeb	Buscar «{1}» en {0}
 SearchWindow_CopyAddress	Copiar dirección web

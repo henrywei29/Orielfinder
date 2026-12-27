@@ -3,12 +3,37 @@
 use super::{rows::Row, SEARCH_RESULT_LIMIT};
 use oriel_search::MatchClass;
 
+/// Where a matching program stands before considering what was picked last time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ProgramRank {
+    /// Its name is the same as the whole search text.
+    ExactName,
+    /// Its name contains the search text (including pinyin or initials).
+    Matching,
+    /// An uninstaller whose name contains the search text.
+    Uninstaller,
+    /// Matched only by tolerating a typo: stays in the normal order with files.
+    Tolerant,
+}
+
+/// Overall order of results from top to bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Priority {
+    PickedExactProgram,
+    ExactProgram,
+    Picked,
+    Program,
+    Uninstaller,
+    Other,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Found {
     pub row: Row,
     pub class: MatchClass,
     /// The user opened this one the last time they searched for the same text.
     pub is_picked: bool,
+    pub program: Option<ProgramRank>,
 }
 
 /// First rows that are good enough to stay, the weakest first.
@@ -16,16 +41,35 @@ pub(super) struct Found {
 enum Steadiness {
     Prefix,
     Exact,
+    Uninstaller,
+    Program,
     Picked,
+    ExactProgram,
 }
 
 impl Found {
+    fn priority(&self) -> Priority {
+        match self.program {
+            Some(ProgramRank::ExactName) if self.is_picked => Priority::PickedExactProgram,
+            Some(ProgramRank::ExactName) => Priority::ExactProgram,
+            _ if self.is_picked => Priority::Picked,
+            Some(ProgramRank::Matching) => Priority::Program,
+            Some(ProgramRank::Uninstaller) => Priority::Uninstaller,
+            Some(ProgramRank::Tolerant) | None => Priority::Other,
+        }
+    }
+
     fn steadiness(&self) -> Option<Steadiness> {
-        match self.class {
-            _ if self.is_picked => Some(Steadiness::Picked),
-            MatchClass::Exact => Some(Steadiness::Exact),
-            MatchClass::Prefix => Some(Steadiness::Prefix),
-            _ => None,
+        match self.priority() {
+            Priority::PickedExactProgram | Priority::ExactProgram => Some(Steadiness::ExactProgram),
+            Priority::Picked => Some(Steadiness::Picked),
+            Priority::Program => Some(Steadiness::Program),
+            Priority::Uninstaller => Some(Steadiness::Uninstaller),
+            Priority::Other => match self.class {
+                MatchClass::Exact => Some(Steadiness::Exact),
+                MatchClass::Prefix => Some(Steadiness::Prefix),
+                _ => None,
+            },
         }
     }
 }
@@ -34,7 +78,7 @@ impl Found {
 /// earlier list comes first.
 pub(super) fn merged<const LISTS: usize>(lists: [Vec<Found>; LISTS]) -> Vec<Found> {
     let mut all: Vec<_> = lists.into_iter().flatten().collect();
-    all.sort_by_key(|found| (!found.is_picked, found.class));
+    all.sort_by_key(|found| (found.priority(), found.class));
     all.truncate(SEARCH_RESULT_LIMIT);
     all
 }
@@ -97,6 +141,14 @@ mod tests {
             row: Row::at(&format!(r"D:\{name}"), 0),
             class,
             is_picked: false,
+            program: None,
+        }
+    }
+
+    fn program(name: &str, rank: ProgramRank, class: MatchClass) -> Found {
+        Found {
+            program: Some(rank),
+            ..found(name, class)
         }
     }
 
@@ -215,5 +267,65 @@ mod tests {
         assert!(first.is_settled);
         assert_eq!(first.kept, None);
         assert_eq!(names(&all), ["better", "late"]);
+    }
+
+    #[test]
+    fn program_ranks_follow_the_named_priority_order() {
+        let exact_program = program("Listary", ProgramRank::ExactName, MatchClass::Exact);
+        let picked_file = picked("Listary-Setup.exe", MatchClass::Prefix);
+        let matching_sub = program("企业微信", ProgramRank::Matching, MatchClass::Substring);
+        let matching_pre = program("微信输入法", ProgramRank::Matching, MatchClass::Prefix);
+        let uninstaller = program(
+            "Uninstall Listary",
+            ProgramRank::Uninstaller,
+            MatchClass::Exact,
+        );
+        let exact_file = found("微信", MatchClass::Exact);
+        let tolerant_program = program("Listry", ProgramRank::Tolerant, MatchClass::Tolerant);
+
+        let all = merged([
+            vec![
+                tolerant_program,
+                uninstaller,
+                matching_sub,
+                matching_pre,
+                exact_program,
+            ],
+            vec![exact_file, picked_file],
+        ]);
+        assert_eq!(
+            names(&all),
+            [
+                "Listary",
+                "Listary-Setup.exe",
+                "微信输入法",
+                "企业微信",
+                "Uninstall Listary",
+                "微信",
+                "Listry",
+            ]
+        );
+    }
+
+    #[test]
+    fn of_two_programs_with_the_same_name_the_picked_one_comes_first() {
+        let same_name = |folder: &str, is_picked| Found {
+            row: Row::at(&format!(r"D:\{folder}\Code"), 0),
+            is_picked,
+            ..program("Code", ProgramRank::ExactName, MatchClass::Exact)
+        };
+        let all = merged([vec![same_name("first", false), same_name("second", true)]]);
+        assert!(all[0].is_picked && !all[1].is_picked);
+    }
+
+    #[test]
+    fn an_exact_program_replaces_even_a_picked_file_in_the_first_row() {
+        let picked_installer = picked("Listary-Setup.exe", MatchClass::Prefix);
+        let exact_program = program("Listary", ProgramRank::ExactName, MatchClass::Exact);
+        let mut all = vec![exact_program.clone(), picked_installer.clone()];
+        let first = settle_first_row(&mut all, false, Some(picked_installer));
+        assert!(first.is_settled);
+        assert_eq!(first.kept, Some(exact_program.clone()));
+        assert_eq!(all[0], exact_program);
     }
 }

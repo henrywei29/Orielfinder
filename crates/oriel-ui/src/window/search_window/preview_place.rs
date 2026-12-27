@@ -60,7 +60,7 @@ impl Screen {
             return None;
         }
         let left = self.free.left + (space - preview_width) / 2;
-        let (top, preview_height) = self.beside(window.top);
+        let (top, preview_height) = self.beside(window);
         let window = moved_to(window, left, top);
         let preview = sized(window.right + self.gap, top, preview_width, preview_height);
         Some(Pair { window, preview })
@@ -83,7 +83,7 @@ impl Screen {
 
     /// There is no room for both. The names on the left stay visible for the longest.
     fn overlapping(&self, window: Rect) -> Pair {
-        let (top, preview_height) = self.beside(window.top);
+        let (top, preview_height) = self.beside(window);
         let preview_width = self.smallest[0].min(width(self.free));
         let left = self.free.right - preview_width;
         Pair {
@@ -93,9 +93,10 @@ impl Screen {
     }
 
     /// The common top edge and the height of the preview. A low screen moves both up.
-    fn beside(&self, top: i32) -> (i32, i32) {
-        let lowest_top = self.free.bottom - self.smallest[1];
-        let top = top.min(lowest_top).max(self.free.top);
+    fn beside(&self, window: Rect) -> (i32, i32) {
+        let needed = self.smallest[1].max(height(window));
+        let lowest_top = self.free.bottom - needed;
+        let top = window.top.min(lowest_top).max(self.free.top);
         (top, self.preferred[1].min(self.free.bottom - top))
     }
 }
@@ -120,15 +121,11 @@ fn moved_to(rect: Rect, left: i32, top: i32) -> Rect {
 mod tests {
     use super::*;
     use crate::window::search_window::layout::{Placement, Sizes};
-
-    const SIZES: Sizes = Sizes {
-        input: 42.0,
-        row: 36.0,
-        icon: 16.0,
-    };
+    use oriel_core::view_mode::Metrics;
 
     fn pair(work: Rect, dpi: u32) -> (Rect, Pair) {
-        let alone = Placement::on_screen(work, dpi, SIZES).bounds;
+        let sizes = Sizes::new(Metrics::default());
+        let alone = Placement::on_screen(work, dpi, sizes).bounds;
         (alone, Pair::new(work, dpi, alone))
     }
 
@@ -157,7 +154,7 @@ mod tests {
     fn on_an_ordinary_screen_both_are_in_the_middle_side_by_side() {
         let work = Rect::new(0, 0, 1920, 1040);
         let (alone, pair) = pair(work, 96);
-        assert_eq!(pair.window, sized(214, alone.top, 680, 373));
+        assert_eq!(pair.window, sized(214, alone.top, 680, 574));
         assert_eq!(pair.preview, sized(214 + 680 + 12, alone.top, 800, 600));
         assert_centered(work, pair);
     }
@@ -191,11 +188,17 @@ mod tests {
 
     #[test]
     fn on_a_low_screen_both_move_up() {
+        let work = Rect::new(0, 0, 1920, 450);
+        let (_, first) = pair(work, 96);
+        assert_eq!(first.window.top, first.preview.top);
+        assert_eq!(height(first.preview), 400);
+        assert_inside(work, first);
+
         let work = Rect::new(0, 0, 1920, 500);
-        let (_, pair) = pair(work, 96);
-        assert_eq!(pair.window.top, pair.preview.top);
-        assert_eq!(height(pair.preview), 400);
-        assert_inside(work, pair);
+        let (_, second) = pair(work, 96);
+        assert_eq!(second.window.top, second.preview.top);
+        assert_eq!(height(second.preview), height(second.window));
+        assert_inside(work, second);
     }
 
     #[test]
@@ -208,7 +211,7 @@ mod tests {
 
     #[test]
     fn below_the_window_needs_room_too() {
-        let work = Rect::new(0, 0, 1080, 850);
+        let work = Rect::new(0, 0, 1080, 1040);
         let (alone, pair) = pair(work, 96);
         assert!(pair.window.top < alone.top);
         assert_eq!(pair.preview.top, pair.window.bottom + 12);

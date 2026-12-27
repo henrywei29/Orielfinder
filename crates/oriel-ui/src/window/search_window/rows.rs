@@ -17,7 +17,7 @@ use std::{
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 
 /// The gear that Windows itself uses for its settings.
-const SETTINGS_GLYPH: char = '\u{E713}';
+pub(super) const SETTINGS_GLYPH: char = '\u{E713}';
 
 const GLOBE_GLYPH: char = '\u{E774}';
 
@@ -135,16 +135,16 @@ impl Row {
         }
     }
 
-    /// What stands on the right of the row: where a file is, or what else it is.
+    /// Second line below the name: where a file is, or which settings program owns it.
+    /// Empty for programs, websites and drives, which show only one centered line.
     pub fn place(&self, strings: &Strings) -> &str {
         match &self.target {
             Target::File(file) => &file.folder_display,
-            Target::Program(_) => strings.t(Key::SearchWindow_App),
+            Target::Program(_) | Target::Website(_) => "",
             Target::Setting(setting) => match **setting {
                 Setting::Windows(_) => strings.t(Key::Settings_Title),
                 Setting::ControlPanel(_) => strings.t(Key::SearchWindow_ControlPanel),
             },
-            Target::Website(_) => "",
         }
     }
 

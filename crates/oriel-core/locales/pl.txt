@@ -1108,7 +1108,7 @@ Settings_WebSearchExample	Na przykład: g pogoda
 Settings_WebSearchAdd	Dodaj
 Settings_WebSearchFormat	Wpisz „słowo kluczowe adres”. Adres zaczyna się od https:// i ma {0} w miejscu szukanego tekstu.
 SearchWindow_ShortcutTaken	„{0}” jest używany przez inną aplikację, więc nie otwiera okna wyszukiwania.
-SearchWindow_App	Aplikacja
+SearchWindow_Actions	Akcje
 SearchWindow_ControlPanel	Panel sterowania
 SearchWindow_SearchWeb	Szukaj „{1}” w {0}
 SearchWindow_CopyAddress	Kopiuj adres strony

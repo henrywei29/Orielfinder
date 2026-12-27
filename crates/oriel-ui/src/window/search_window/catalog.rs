@@ -190,6 +190,7 @@ impl Catalog {
                     row,
                     class: result.class,
                     is_picked: picked_entry == Some(result.entry),
+                    program: None,
                 });
             }
         }

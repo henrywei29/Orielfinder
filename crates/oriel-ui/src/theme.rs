@@ -378,6 +378,32 @@ impl Palette {
         })
         .unwrap_or(self.text_primary)
     }
+    /// A hint in a row of a list, such as its key combination. It is paler than the second
+    /// line of the row, but stays readable on every background that a row can have.
+    pub fn row_hint_text(self) -> PaintColor {
+        const PALER: u8 = 217;
+        const LEAST_CONTRAST: f64 = 3.0;
+        let on_content = |color: PaintColor| PaintColor::opaque(color.blend_over(self.content.rgb));
+        let backgrounds = [
+            self.content,
+            on_content(self.bg_hover),
+            on_content(self.list_selected),
+        ];
+        let is_readable = |ink: &PaintColor| {
+            backgrounds
+                .iter()
+                .all(|&background| contrast_ratio(*ink, background) >= LEAST_CONTRAST)
+        };
+        [
+            PaintColor::rgba(self.text_tertiary.rgb, PALER),
+            self.text_tertiary,
+        ]
+        .into_iter()
+        .find(is_readable)
+        // Some custom palettes are pale on purpose. The hint never gets stronger than the
+        // text beside it.
+        .unwrap_or(self.text_secondary)
+    }
     pub fn light(system_accent: Option<u32>) -> Self {
         Self::normal(false, system_accent)
     }
@@ -859,6 +885,73 @@ mod hc_fixture_tests {
                     hot_light: c("HotTrackingColor")
                 }
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod row_hint_tests {
+    use super::*;
+
+    /// How well the ink can be read on a plain, a hovered and a selected row.
+    fn contrasts(palette: Palette, ink: PaintColor) -> [f64; 3] {
+        [
+            PaintColor::TRANSPARENT,
+            palette.bg_hover,
+            palette.list_selected,
+        ]
+        .map(|row| PaintColor::opaque(row.blend_over(palette.content.rgb)))
+        .map(|background| contrast_ratio(ink, background))
+    }
+
+    fn weakest(palette: Palette, ink: PaintColor) -> f64 {
+        contrasts(palette, ink).into_iter().fold(f64::MAX, f64::min)
+    }
+
+    #[test]
+    fn in_the_light_and_dark_theme_hints_are_readable_and_paler_than_the_second_line() {
+        for accent in [None, Some(0xFF5722), Some(0x00CC6A), Some(0x8E8CD8)] {
+            for palette in [Palette::light(accent), Palette::dark(accent)] {
+                let hint = contrasts(palette, palette.row_hint_text());
+                let second_line = contrasts(palette, palette.text_secondary);
+                for (hint, second_line) in hint.into_iter().zip(second_line) {
+                    assert!(hint >= 3.0, "{hint}");
+                    assert!(hint < 0.75 * second_line, "{hint} {second_line}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_very_dark_or_bright_accent_makes_hints_stronger_but_not_as_strong_as_the_second_line() {
+        for palette in [
+            Palette::light(Some(0x000000)),
+            Palette::dark(Some(0xFFFFFF)),
+        ] {
+            let ink = palette.row_hint_text();
+            assert_eq!(ink, palette.text_tertiary);
+            assert!(weakest(palette, ink) >= 3.0);
+            assert!(weakest(palette, ink) < weakest(palette, palette.text_secondary));
+        }
+    }
+
+    #[test]
+    fn hints_of_custom_themes_are_readable_and_never_stronger_than_the_second_line() {
+        for name in [
+            "dracula",
+            "tokyonight",
+            "catppuccin",
+            "gruvbox",
+            "nord",
+            "onedark",
+            "monokai",
+            "solarized-light",
+        ] {
+            let palette = custom::palette(name).unwrap();
+            let hint = weakest(palette, palette.row_hint_text());
+            let second_line = weakest(palette, palette.text_secondary);
+            assert!(hint >= 3.0_f64.min(second_line), "{name}: {hint}");
+            assert!(hint <= second_line, "{name}: {hint} {second_line}");
         }
     }
 }

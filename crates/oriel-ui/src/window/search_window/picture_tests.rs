@@ -7,7 +7,10 @@ use super::{
     list::List,
     native,
     paint::{Cache, Scene},
+    paint_footer,
     rows::{Row, Setting, Target},
+    search_box::FONT_SIZE,
+    tests::{file, folder, rows_found_by_the_engine},
 };
 use crate::{
     geometry::Rect,
@@ -35,8 +38,11 @@ struct Shown {
     rows: Vec<Row>,
     selected: usize,
     hover: Option<usize>,
+    pointer: Option<[f32; 2]>,
     scroll: f32,
     message: Option<&'static str>,
+    /// From 0 to 5, as in the settings.
+    text_size: f32,
 }
 
 struct Picture {
@@ -57,7 +63,7 @@ impl Picture {
 
     fn with_window(hwnd: HWND, shown: &Shown, palette: Palette, dpi: u32) -> Self {
         theme::apply(palette, 1);
-        let metrics = Metrics::default();
+        let metrics = Metrics::new(2.0, shown.text_size);
         let sizes = Sizes::new(metrics);
         let bounds = Placement::on_screen(SCREEN, dpi, sizes).bounds;
         let size = [bounds.right - bounds.left, bounds.bottom - bounds.top].map(|v| v as u32);
@@ -72,6 +78,7 @@ impl Picture {
             rows: &shown.rows,
             selected: shown.selected,
             hover: shown.hover,
+            pointer: shown.pointer,
             scroll: shown.scroll,
             scrollbar: list.scrollbar(&layout),
             message: shown.message,
@@ -140,8 +147,7 @@ impl Picture {
     }
 
     /// How much the letters in that area differ from gray: 0 for black, white and gray,
-    /// 1 for a pure color. The average is what counts, because the edges of all letters
-    /// have thin colored lines, which make them look smoother.
+    /// 1 for a pure color.
     fn tint_of_letters(&self, area: BoxDip, background: [u8; 3]) -> f32 {
         let mut distance = [0i64; 3];
         for color in self.colors_in(area) {
@@ -157,31 +163,13 @@ impl Picture {
 
     fn background_of(&self, index: usize) -> [u8; 3] {
         let [left, top, _, bottom] = self.layout.row(index, 0.0).highlight;
-        self.color_at(left + 3.0, (top + bottom) / 2.0)
+        self.color_at(left + 4.0, (top + bottom) / 2.0)
     }
 
-    /// The widest part of the row's text without any letter, in device-independent units.
-    fn widest_gap(&self, index: usize) -> f32 {
-        let [left, top, right, bottom] = self.layout.row(index, 0.0).text;
-        let background = self.background_of(index);
-        let is_blank = |x: u32| {
-            let column = [
-                x as f32 / self.scale,
-                top + 4.0,
-                (x + 1) as f32 / self.scale,
-                bottom - 4.0,
-            ];
-            self.colors_in(column)
-                .iter()
-                .all(|&color| color == background)
-        };
-        let columns = (left * self.scale) as u32 + 1..(right * self.scale) as u32 - 1;
-        let (mut widest, mut current) = (0, 0);
-        for x in columns {
-            current = if is_blank(x) { current + 1 } else { 0 };
-            widest = widest.max(current);
-        }
-        widest as f32 / self.scale
+    fn is_blank(&self, area: BoxDip, background: [u8; 3]) -> bool {
+        self.colors_in(area)
+            .iter()
+            .all(|&color| color == background)
     }
 }
 
@@ -202,7 +190,7 @@ fn draw_query(
     palette: Palette,
 ) {
     let units: Vec<u16> = query.encode_utf16().collect();
-    let place = [left + super::layout::ICON_GAP, top, right, bottom];
+    let place = [left, top, right, bottom];
     let layout = engine
         .layout_sized(
             &units,
@@ -210,7 +198,7 @@ fn draw_query(
             bottom - top,
             TextStyle::Name,
             false,
-            Some(Metrics::default().chrome_font(14.0)),
+            Some(Metrics::default().chrome_font(FONT_SIZE)),
         )
         .unwrap();
     frame.text_layout(&layout, place, palette.text_primary, 1.0);
@@ -251,6 +239,7 @@ fn results() -> Shown {
             ),
             row(r"D:\Work", "Quarterly report.pptx", FILE, &[(10, 16)]),
             row(r"D:\Work", "report (1).docx", FILE, &[(0, 6)]),
+            row(r"D:\Work", "report (2).docx", FILE, &[(0, 6)]),
         ],
         hover: Some(2),
         ..Shown::default()
@@ -267,7 +256,7 @@ fn windows_setting(name: &str, glyph: Option<char>) -> Setting {
     })
 }
 
-/// A program, three settings, a file and a website.
+/// A program, three settings, a file, a drive and a website.
 fn system_items() -> Shown {
     let text = "disp";
     let query = SearchQuery::parse(text, crate::window::search::worker::now());
@@ -291,6 +280,7 @@ fn system_items() -> Shown {
             setting(windows_setting("Display resolution", None)),
             setting(task),
             row(r"D:\Work", "display.docx", FILE, &[(0, 4)]),
+            Row::at(r"D:\", FOLDER),
             Row::website(
                 "Search Google for “disp”".into(),
                 "https://a.com/disp".into(),
@@ -340,22 +330,122 @@ fn palettes() -> [(&'static str, Palette); 3] {
     ]
 }
 
-/// The part of the row where its name starts.
+/// The part of a row with two lines where its name starts.
 fn start_of_name(picture: &Picture, index: usize) -> BoxDip {
-    let [left, top, _, bottom] = picture.layout.row(index, 0.0).text;
-    [left, top + 4.0, left + 40.0, bottom - 4.0]
+    let row = picture.layout.row(index, 0.0);
+    let ([left, top, _, bottom], _) = picture.layout.two_lines(row.text);
+    [left, top + 2.0, left + 40.0, bottom - 2.0]
 }
 
 #[test]
-fn the_selected_row_has_a_background_of_its_own() {
-    for (name, palette) in palettes() {
-        let picture = Picture::new(&results(), palette, 96).save(&format!("results-{name}"));
-        let (selected, hovered) = (picture.background_of(0), picture.background_of(2));
-        let others = [1, 3, 4, 5].map(|index| picture.background_of(index));
-        assert!(others.iter().all(|&other| other == others[0]), "{name}");
-        assert_ne!(selected, others[0], "{name}");
-        assert_ne!(hovered, others[0], "{name}");
-        assert_ne!(selected, hovered, "{name}");
+fn the_selected_and_hovered_rows_fill_the_full_width_without_rounded_corners() {
+    for dpi in [96, 144] {
+        for (name, palette) in palettes() {
+            let picture =
+                Picture::new(&results(), palette, dpi).save(&format!("results-{name}-{dpi}"));
+            let (selected, hovered) = (picture.background_of(0), picture.background_of(2));
+            let others = [1, 3, 4, 5].map(|index| picture.background_of(index));
+            assert!(
+                others.iter().all(|&other| other == others[0]),
+                "{name} {dpi}"
+            );
+            assert_ne!(selected, others[0], "{name} {dpi}");
+            assert_ne!(hovered, others[0], "{name} {dpi}");
+            assert_ne!(selected, hovered, "{name} {dpi}");
+
+            // Square corners all the way to the window outline on both sides.
+            let [left, top, right, bottom] = picture.layout.row(0, 0.0).highlight;
+            assert_eq!(
+                picture.color_at(left + 2.0, top + 1.0),
+                selected,
+                "{name} {dpi}"
+            );
+            assert_eq!(
+                picture.color_at(left + 2.0, bottom - 2.0),
+                selected,
+                "{name} {dpi}"
+            );
+            assert_eq!(
+                picture.color_at(right - 8.0, top + 1.0),
+                selected,
+                "{name} {dpi}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_selected_first_row_does_not_touch_the_line_above_it() {
+    for dpi in [96, 144] {
+        for (name, palette) in palettes() {
+            let picture = Picture::new(&results(), palette, dpi);
+            let [_, _, right, line_bottom] = picture.layout.separator;
+            // An edge between two pixels colors both of them a little.
+            let gap = [1.0, line_bottom + 1.0, right, line_bottom + 7.0];
+            let plain = picture.background_of(3);
+            assert!(picture.is_blank(gap, plain), "{name} {dpi}");
+        }
+    }
+}
+
+#[test]
+fn two_lines_stay_apart_and_inside_their_row_with_every_text_size() {
+    for dpi in [96, 144] {
+        for text_size in [0.0, 5.0] {
+            let shown = Shown {
+                text_size,
+                ..results()
+            };
+            let picture = Picture::new(&shown, Palette::light(None), dpi)
+                .save(&format!("text-size-{text_size}-{dpi}"));
+            for index in [1, 3, 4] {
+                let [left, top, right, bottom] = picture.layout.row(index, 0.0).text;
+                let (_, place) = picture.layout.two_lines([left, top, right, bottom]);
+                let background = picture.background_of(index);
+                for (part, blank_top, blank_bottom) in [
+                    ("above", top + 1.0, top + 3.0),
+                    ("between", place[1] - 1.0, place[1] + 1.0),
+                    ("below", bottom - 3.0, bottom - 1.0),
+                ] {
+                    let area = [left, blank_top, right, blank_bottom];
+                    let is_blank = picture.is_blank(area, background);
+                    assert!(is_blank, "{part} {index} {text_size} {dpi}");
+                }
+            }
+        }
+    }
+}
+
+/// The strongest color of the letters in that area, compared with the background.
+fn contrast_of_letters(picture: &Picture, area: BoxDip, background: [u8; 3]) -> f64 {
+    let color = |[blue, green, red]: [u8; 3]| {
+        theme::PaintColor::opaque(u32::from_be_bytes([0, red, green, blue]))
+    };
+    let letters = picture.colors_in(area).into_iter().map(color);
+    letters
+        .map(|letter| theme::contrast_ratio(letter, color(background)))
+        .fold(1.0, f64::max)
+}
+
+#[test]
+fn the_numbers_are_paler_than_the_second_line() {
+    for (name, palette) in [palettes()[0], palettes()[1]] {
+        let picture = Picture::new(&results(), palette, 192);
+        for index in [0, 3] {
+            let boxes = picture.layout.row(index, 0.0);
+            let background = picture.background_of(index);
+            let (_, place) = picture.layout.two_lines(boxes.text);
+            // The numbers end where the magnifying glass and the bottom bar end, too.
+            let [_, top, right, bottom] = boxes.shortcut;
+            assert!(!picture.is_blank([right - 6.0, top, right, bottom], background));
+
+            let contrast = |area| contrast_of_letters(&picture, area, background);
+            let (number, place) = (contrast(boxes.shortcut), contrast(place));
+            assert!(
+                number > 2.5 && number < 0.8 * place,
+                "{name}: {number} {place}"
+            );
+        }
     }
 }
 
@@ -379,14 +469,17 @@ fn matched_letters_have_the_accent_color() {
 fn high_contrast_uses_no_colors_of_its_own() {
     let picture = Picture::new(&results(), high_contrast(), 96);
     for index in 0..9 {
-        let letters = picture.layout.row(index, 0.0).text;
-        let tint = picture.tint_of_letters(letters, picture.background_of(index));
-        assert!(tint < 0.05, "row {index}: {tint}");
+        let boxes = picture.layout.row(index, 0.0);
+        let bg = picture.background_of(index);
+        for area in [boxes.text, boxes.shortcut] {
+            let tint = picture.tint_of_letters(area, bg);
+            assert!(tint < 0.05, "row {index}: {tint}");
+        }
     }
 }
 
 #[test]
-fn settings_of_windows_and_websites_have_a_sign_and_the_others_an_icon() {
+fn icons_glyphs_and_single_or_double_lines_match_each_kind_of_row() {
     for (name, palette) in palettes() {
         let picture =
             Picture::new(&system_items(), palette, 96).save(&format!("system-items-{name}"));
@@ -394,55 +487,247 @@ fn settings_of_windows_and_websites_have_a_sign_and_the_others_an_icon() {
             let icon = picture.colors_in(picture.layout.row(index, 0.0).icon);
             icon.contains(&PLACEHOLDER.to_be_bytes()[1..].try_into().unwrap())
         };
+        // Program(0), WinSetting(1,2), ControlPanel(3), File(4), Drive(5), Website(6)
         assert_eq!(
-            [0, 1, 2, 3, 4, 5].map(has_icon),
-            [true, false, false, true, true, false]
+            [0, 1, 2, 3, 4, 5, 6].map(has_icon),
+            [true, false, false, true, true, true, false]
         );
         let [display, gear, globe] =
-            [1, 2, 5].map(|index| picture.colors_in(picture.layout.row(index, 0.0).icon));
+            [1, 2, 6].map(|index| picture.colors_in(picture.layout.row(index, 0.0).icon));
         let background = picture.background_of(1);
         for sign in [&display, &gear, &globe] {
             assert!(sign.iter().any(|&color| color != background), "{name}");
         }
         assert_ne!(display, gear, "{name}");
         assert_ne!(gear, globe, "{name}");
-    }
-}
 
-#[test]
-fn a_long_folder_never_touches_the_name() {
-    for dpi in [96, 144, 192] {
-        let picture =
-            Picture::new(&results(), Palette::light(None), dpi).save(&format!("results-{dpi}"));
-        for index in [4, 5] {
-            let gap = picture.widest_gap(index);
-            assert!(gap >= 13.0, "row {index} at {dpi} dpi: {gap}");
+        // Programs (0), drives (5) and websites (6) have one line in the middle of the row,
+        // while settings (1, 3) and files (4) draw a second line below the name.
+        for one_line in [0, 5, 6] {
+            let bg = picture.background_of(one_line);
+            let [left, top, right, bottom] = picture.layout.row(one_line, 0.0).text;
+            for strip in [
+                [left, top + 1.0, right, top + 15.0],
+                [left, bottom - 15.0, right, bottom - 1.0],
+            ] {
+                assert!(picture.is_blank(strip, bg), "{name} row {one_line}");
+            }
+        }
+        for two_line in [1, 3, 4] {
+            let bg = picture.background_of(two_line);
+            let (upper, lower) = picture
+                .layout
+                .two_lines(picture.layout.row(two_line, 0.0).text);
+            assert!(!picture.is_blank(upper, bg), "{name} upper {two_line}");
+            assert!(!picture.is_blank(lower, bg), "{name} lower {two_line}");
         }
     }
 }
 
 #[test]
-fn rows_stay_inside_the_list_while_it_scrolls() {
-    let palette = Palette::light(None);
-    let scrolled = Shown {
-        scroll: 18.0,
-        ..results()
-    };
-    let picture = Picture::new(&scrolled, palette, 96).save("results-scrolled");
-    let top = Picture::new(&results(), palette, 96);
-    let [_, _, right, separator_bottom] = picture.layout.separator;
-    let header = [1.0, 1.0, right - 1.0, separator_bottom];
-    assert_eq!(picture.colors_in(header), top.colors_in(header));
+fn long_names_and_long_paths_never_reach_the_ctrl_numbers() {
+    for dpi in [96, 144, 192] {
+        for (theme_name, palette) in palettes() {
+            let picture = Picture::new(&results(), palette, dpi)
+                .save(&format!("results-long-{theme_name}-{dpi}"));
+            for index in [4, 5] {
+                let boxes = picture.layout.row(index, 0.0);
+                let bg = picture.background_of(index);
+                let gap = [
+                    boxes.text[2] + 1.0,
+                    boxes.text[1] + 2.0,
+                    boxes.shortcut[0] - 1.0,
+                    boxes.text[3] - 2.0,
+                ];
+                assert!(
+                    picture.is_blank(gap, bg),
+                    "{theme_name} row {index} at {dpi} dpi"
+                );
+                // And the shortcut itself IS drawn on rows 4 and 5.
+                assert!(
+                    !picture.is_blank(boxes.shortcut, bg),
+                    "{theme_name} shortcut {index} at {dpi} dpi"
+                );
+            }
+        }
+    }
+}
 
-    let below_the_list = [
-        1.0,
-        picture.layout.list[3],
-        right - 1.0,
-        picture.layout.window[3] - 1.0,
-    ];
-    let background = picture.background_of(1);
-    let below = picture.colors_in(below_the_list);
-    assert!(below.iter().all(|&color| color == background));
+#[test]
+fn halfway_scrolling_renumbers_only_complete_rows_and_clips_inside_the_list() {
+    for dpi in [96, 144] {
+        let palette = Palette::light(None);
+        // Half of a row: the first one is cut off at the top and the last one at the bottom.
+        let scrolled = Shown {
+            scroll: 26.0,
+            ..results()
+        };
+        let picture = Picture::new(&scrolled, palette, dpi).save(&format!("scrolled-{dpi}"));
+        let top = Picture::new(&results(), palette, dpi);
+
+        // The rows do not reach the input area, the gap below it or the bottom bar.
+        let [_, list_top, right, _] = picture.layout.list;
+        let above_the_list = [1.0, 1.0, right - 1.0, list_top];
+        assert_eq!(
+            picture.colors_in(above_the_list),
+            top.colors_in(above_the_list)
+        );
+
+        let footer_area = [
+            1.0,
+            picture.layout.footer_separator[1],
+            picture.layout.window[2] - 1.0,
+            picture.layout.window[3] - 1.0,
+        ];
+        assert_eq!(picture.colors_in(footer_area), top.colors_in(footer_area));
+
+        let list_bg = picture.background_of(3);
+        let [_, list_top, _, list_bottom] = picture.layout.list;
+
+        // Cut-off top half of row 0 has no Ctrl+number in its visible bottom strip.
+        let row0_shortcut = picture.layout.row(0, 26.0).shortcut;
+        let visible_row0_shortcut = [
+            row0_shortcut[0],
+            list_top + 1.0,
+            row0_shortcut[2],
+            row0_shortcut[3] - 1.0,
+        ];
+        assert!(picture.is_blank(visible_row0_shortcut, picture.color_at(4.0, list_top + 4.0)));
+
+        // Rows 1..=8 are complete and have Ctrl+1..=Ctrl+8.
+        for complete_index in 1..=8 {
+            let shortcut = picture.layout.row(complete_index, 26.0).shortcut;
+            let row_bg = picture.color_at(4.0, (shortcut[1] + shortcut[3]) / 2.0);
+            assert!(
+                !picture.is_blank(shortcut, row_bg),
+                "missing shortcut on row {complete_index} at {dpi} dpi"
+            );
+        }
+
+        // Cut-off bottom row 9 has no Ctrl+number in its visible top strip.
+        let row9_shortcut = picture.layout.row(9, 26.0).shortcut;
+        let visible_row9_shortcut = [
+            row9_shortcut[0],
+            row9_shortcut[1] + 1.0,
+            row9_shortcut[2],
+            list_bottom - 1.0,
+        ];
+        assert!(picture.is_blank(visible_row9_shortcut, list_bg));
+    }
+}
+
+#[test]
+fn footer_is_darker_than_list_and_hides_actions_when_there_are_no_results() {
+    let luminance = |[b, g, r]: [u8; 3]| u32::from(r) * 2 + u32::from(g) * 5 + u32::from(b);
+    for (name, palette) in [palettes()[0], palettes()[1]] {
+        assert_ne!(paint_footer::background(palette), palette.content, "{name}");
+        let with_rows = Picture::new(&results(), palette, 96);
+        let empty = Picture::new(&message("zzzz", "No results"), palette, 96);
+
+        let list_bg = empty.color_at(340.0, empty.layout.list[3] - 10.0);
+        let [_, footer_top, footer_right, footer_bottom] = with_rows.layout.footer;
+        let footer_bg = with_rows.color_at(340.0, (footer_top + footer_bottom) / 2.0);
+        assert!(
+            luminance(footer_bg) < luminance(list_bg),
+            "{name}: footer {footer_bg:?} vs list {list_bg:?}"
+        );
+
+        let left_icon_area = [14.0, footer_top + 4.0, 48.0, footer_bottom - 4.0];
+        let right_actions_area = [
+            footer_right - 120.0,
+            footer_top + 4.0,
+            footer_right - 10.0,
+            footer_bottom - 4.0,
+        ];
+        // Settings icon on the left is always drawn.
+        assert!(!with_rows.is_blank(left_icon_area, footer_bg), "{name}");
+        assert!(!empty.is_blank(left_icon_area, footer_bg), "{name}");
+        // "Actions [→]" on the right is drawn when results exist and hidden when empty.
+        assert!(!with_rows.is_blank(right_actions_area, footer_bg), "{name}");
+        assert!(empty.is_blank(right_actions_area, footer_bg), "{name}");
+    }
+}
+
+#[test]
+fn only_the_item_of_the_bottom_bar_below_the_mouse_looks_different() {
+    for (name, palette) in palettes() {
+        let still = Picture::new(&results(), palette, 96);
+        let [_, top, right, bottom] = still.layout.footer;
+        let settings = [2.0, top + 1.0, 60.0, bottom - 1.0];
+        let menu = [right - 120.0, top + 1.0, right - 2.0, bottom - 1.0];
+        let middle = (top + bottom) / 2.0;
+        for (item, x, hovered, other) in [
+            ("settings", 26.0, settings, menu),
+            ("menu", right - 30.0, menu, settings),
+        ] {
+            let shown = Shown {
+                pointer: Some([x, middle]),
+                ..results()
+            };
+            let picture = Picture::new(&shown, palette, 96).save(&format!("hovered-{item}-{name}"));
+            let looks_different = |area: BoxDip| picture.colors_in(area) != still.colors_in(area);
+            assert!(looks_different(hovered), "{item} {name}");
+            assert!(!looks_different(other), "{item} {name}");
+        }
+    }
+}
+
+/// The same searches as in the picture of Listary that the design follows. The engine puts
+/// the rows in order.
+#[test]
+fn searches_for_a_program_can_be_compared_with_listary() {
+    let wechat = rows_found_by_the_engine(
+        "微信",
+        &[
+            "卸载企业微信",
+            "企业微信",
+            "卸载微信输入法",
+            "微信输入法",
+            "卸载微信",
+            "微信",
+        ],
+        &[
+            (r"C:\Program Files\Tencent", &[folder("微信")]),
+            (r"D:\资料", &[folder("微信文件")]),
+            (r"C:\Users\Public\Desktop", &[file("微信.lnk")]),
+        ],
+    );
+    let listary = rows_found_by_the_engine(
+        "listary",
+        &["Uninstall Listary", "Listary"],
+        &[
+            (r"D:\Downloads", &[file("Listary-Setup.exe")]),
+            (
+                r"D:\Work",
+                &[
+                    folder("Listary"),
+                    file("listary notes.txt"),
+                    file("compare listary.xlsx"),
+                ],
+            ),
+        ],
+    );
+    for (search, query, rows, first_rows) in [
+        ("wechat", "微信", wechat, ["微信", "微信输入法", "企业微信"]),
+        (
+            "listary",
+            "listary",
+            listary,
+            ["Listary", "Uninstall Listary", "Listary"],
+        ),
+    ] {
+        let names: Vec<_> = rows.iter().take(3).map(|row| row.name.as_str()).collect();
+        assert_eq!(names, first_rows);
+        assert!(rows[0].as_program().is_some());
+        let shown = Shown {
+            query,
+            rows,
+            ..Shown::default()
+        };
+        for (name, palette) in [palettes()[0], palettes()[1]] {
+            Picture::new(&shown, palette, 144).save(&format!("{search}-{name}"));
+        }
+    }
 }
 
 #[test]
@@ -468,19 +753,13 @@ fn a_long_message_stays_inside_the_window() {
     let picture =
         Picture::new(&message("report", long), Palette::light(None), 96).save("message-long");
     let [_, top, right, bottom] = picture.layout.list;
-    let margin = picture.layout.glass[0] - 2.0;
+    let margin = picture.layout.input[0] - 2.0;
     let background = picture.color_at(right / 2.0, bottom - 4.0);
     let right_margin = [right - margin, top, right - 1.0, bottom];
-    let is_blank = |area| {
-        picture
-            .colors_in(area)
-            .iter()
-            .all(|&color| color == background)
-    };
-    assert!(is_blank(right_margin));
+    assert!(picture.is_blank(right_margin, background));
     // The second line has text too.
     let second_line = [margin, top + 36.0, right - margin, top + 52.0];
-    assert!(!is_blank(second_line));
+    assert!(!picture.is_blank(second_line, background));
 }
 
 #[test]
@@ -494,6 +773,13 @@ fn other_states_can_be_drawn_in_every_theme() {
             let picture = Picture::new(&shown, palette, 96).save(&format!("{state}-{name}"));
             let list = picture.colors_in(picture.layout.list);
             assert!(list.iter().any(|color| *color != list[0]), "{state} {name}");
+
+            // Top-right magnifying glass is always drawn in the input bar.
+            let header_bg = picture.color_at(340.0, 10.0);
+            assert!(
+                !picture.is_blank(picture.layout.glass, header_bg),
+                "{state} {name}"
+            );
         }
     }
 }

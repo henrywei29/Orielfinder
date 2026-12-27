@@ -1,7 +1,8 @@
 //! The mouse on the result list.
 
 use super::{
-    choosing::OpenedWith, input::Action, opening::Phase, pending::RowAction, thread::SearchWindow,
+    choosing::OpenedWith, footer::FooterAction, input::Action, opening::Phase, pending::RowAction,
+    thread::SearchWindow,
 };
 use std::mem::size_of;
 use windows::Win32::{
@@ -24,12 +25,23 @@ pub(super) struct Pointer {
     pressed: Option<Press>,
 }
 
-/// A click counts only if the button comes up on the same row of the same results.
+/// A click counts only if the button comes up on the same row or footer item.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Press {
     button: Button,
-    results: u64,
-    row: usize,
+    target: PressTarget,
+}
+
+impl Press {
+    fn is_on_footer(self) -> bool {
+        matches!(self.target, PressTarget::Footer(_))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PressTarget {
+    Row { results: u64, row: usize },
+    Footer(FooterAction),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,8 +93,8 @@ impl SearchWindow {
             }
             WM_LBUTTONDOWN => self.press(Button::Left, position),
             WM_RBUTTONDOWN => self.press(Button::Right, position),
-            WM_LBUTTONUP => {
-                if let Some(row) = self.release(Button::Left, position) {
+            WM_LBUTTONUP => match self.release(Button::Left, position) {
+                Some(PressTarget::Row { row, .. }) => {
                     let with_ctrl = message.wParam.0 & MK_CONTROL != 0;
                     let action = if with_ctrl {
                         Action::Reveal
@@ -91,9 +103,11 @@ impl SearchWindow {
                     };
                     self.act(RowAction { action, row });
                 }
-            }
+                Some(PressTarget::Footer(action)) => self.run_footer(action),
+                None => {}
+            },
             WM_RBUTTONUP => {
-                if let Some(row) = self.release(Button::Right, position) {
+                if let Some(PressTarget::Row { row, .. }) = self.release(Button::Right, position) {
                     self.open_menu(row, [x, y], OpenedWith::Mouse);
                 }
             }
@@ -103,28 +117,36 @@ impl SearchWindow {
 
     fn press(&mut self, button: Button, position: [f32; 2]) {
         self.pending.cancel();
-        if self.dismiss_failure() {
+        let pressed = self.press_at(button, position);
+        let is_on_footer = pressed.is_some_and(Press::is_on_footer);
+        // Anywhere else, the first click only takes the message away.
+        if !is_on_footer && self.dismiss_failure() {
             return;
         }
-        self.pointer.pressed = self.press_at(button, position);
+        self.pointer.pressed = pressed;
     }
 
-    fn release(&mut self, button: Button, position: [f32; 2]) -> Option<usize> {
+    fn release(&mut self, button: Button, position: [f32; 2]) -> Option<PressTarget> {
         let pressed = self.pointer.pressed.take()?;
         let released = self.press_at(button, position)?;
-        (pressed == released).then_some(released.row)
+        (pressed == released).then_some(released.target)
     }
 
-    fn press_at(&self, button: Button, position: [f32; 2]) -> Option<Press> {
-        let row = self
-            .surface
-            .layout
-            .row_at(position, self.list.scroll(), self.list.count())?;
-        Some(Press {
-            button,
-            results: self.shown_results,
-            row,
-        })
+    fn press_at(&mut self, button: Button, position: [f32; 2]) -> Option<Press> {
+        let has_results = self.failure.is_none() && !self.rows().is_empty();
+        let target = match self.surface.footer_action_at(position, has_results) {
+            Some(action) => PressTarget::Footer(action),
+            None => PressTarget::Row {
+                results: self.shown_results,
+                row: self.row_at(position)?,
+            },
+        };
+        Some(Press { button, target })
+    }
+
+    fn row_at(&self, position: [f32; 2]) -> Option<usize> {
+        let (scroll, count) = (self.list.scroll(), self.list.count());
+        self.surface.layout.row_at(position, scroll, count)
     }
 
     pub fn wheel(&mut self, message: &MSG) {

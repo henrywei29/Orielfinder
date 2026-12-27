@@ -1108,7 +1108,7 @@ Settings_WebSearchExample	Par exemple : g météo
 Settings_WebSearchAdd	Ajouter
 Settings_WebSearchFormat	Écrivez « mot-clé adresse ». L’adresse commence par https:// et contient {0} à la place du texte recherché.
 SearchWindow_ShortcutTaken	« {0} » est utilisé par une autre application et n’ouvre donc pas la fenêtre de recherche.
-SearchWindow_App	Application
+SearchWindow_Actions	Actions
 SearchWindow_ControlPanel	Panneau de configuration
 SearchWindow_SearchWeb	Rechercher « {1} » sur {0}
 SearchWindow_CopyAddress	Copier l’adresse web

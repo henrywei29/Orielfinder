@@ -1,7 +1,7 @@
 //! Sizes and positions of the search window. Pure: numbers in, rectangles out.
 //! `Placement` is in screen pixels, everything else in device-independent units.
 
-use crate::{geometry::Rect, views::image::small_icon_dip};
+use crate::{geometry::Rect, views::image::icon_dip};
 use oriel_core::view_mode::Metrics;
 use std::ops::Range;
 
@@ -14,24 +14,42 @@ pub(super) const SCREEN_MARGIN: f32 = 24.0;
 const TOP_SHARE: f32 = 0.22;
 const MOST_ROWS: usize = 9;
 const FEWEST_ROWS: usize = 3;
+/// Only `Ctrl+1` to `Ctrl+9` exist.
+const MOST_NUMBERS: usize = 9;
 
-// The command palette uses the same heights.
-const INPUT_HEIGHT: f32 = 42.0;
-const ROW_HEIGHT: f32 = 36.0;
+const INPUT_HEIGHT: f32 = 56.0;
+/// Keeps the background of a selected first row away from the line above it.
+const LIST_GAP: f32 = 8.0;
+const ROW_HEIGHT: f32 = 52.0;
+const ICON_SIZE: f32 = 32.0;
+const FOOTER_HEIGHT: f32 = 40.0;
 const SEPARATOR_HEIGHT: f32 = 1.0;
-const BOTTOM_PADDING: f32 = 6.0;
 
-const SIDE_PADDING: f32 = 18.0;
-pub(super) const ICON_GAP: f32 = 10.0;
-/// Between a name and the folder on its right.
-const FOLDER_GAP: f32 = 16.0;
+pub(super) const SIDE_PADDING: f32 = 18.0;
+pub(super) const ICON_GAP: f32 = 12.0;
+const SHORTCUT_GAP: f32 = 12.0;
+const GLASS_WIDTH: f32 = 24.0;
 
-/// Heights that grow with the text size the user chose.
+const NAME_FONT: f32 = 15.0;
+const PLACE_FONT: f32 = 12.0;
+const SHORTCUT_FONT: f32 = 13.0;
+/// Room for one line of text, compared with the size of its font.
+const LINE_HEIGHT: f32 = 1.4;
+/// Room for `Ctrl+9`, compared with the size of its font.
+const SHORTCUT_WIDTH: f32 = 4.0;
+
+/// Sizes that grow with the text size the user chose.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Sizes {
     pub input: f32,
+    pub list_gap: f32,
     pub row: f32,
     pub icon: f32,
+    pub footer: f32,
+    pub name_font: f32,
+    /// For the second line of a row.
+    pub place_font: f32,
+    pub shortcut_font: f32,
 }
 
 impl Sizes {
@@ -39,13 +57,23 @@ impl Sizes {
         let level = metrics.level() as f32;
         Self {
             input: INPUT_HEIGHT + level,
-            row: ROW_HEIGHT + level,
-            icon: small_icon_dip(metrics),
+            list_gap: LIST_GAP + level,
+            row: ROW_HEIGHT + 2.0 * level,
+            icon: icon_dip(ICON_SIZE, metrics),
+            footer: FOOTER_HEIGHT + level,
+            name_font: metrics.chrome_font(NAME_FONT),
+            place_font: metrics.chrome_font(PLACE_FONT),
+            shortcut_font: metrics.chrome_font(SHORTCUT_FONT),
         }
     }
 
-    fn window_height(self, rows: usize) -> f32 {
-        self.input + SEPARATOR_HEIGHT + rows as f32 * self.row + BOTTOM_PADDING
+    pub fn window_height(self, rows: usize) -> f32 {
+        self.input
+            + SEPARATOR_HEIGHT
+            + self.list_gap
+            + rows as f32 * self.row
+            + SEPARATOR_HEIGHT
+            + self.footer
     }
 }
 
@@ -94,34 +122,43 @@ fn rows_that_fit(available_height: f32, sizes: Sizes) -> usize {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Layout {
     pub window: BoxDip,
-    /// The magnifying glass in front of the text box.
-    pub glass: BoxDip,
     pub input: BoxDip,
+    /// The magnifying glass at the right end of the input area.
+    pub glass: BoxDip,
     pub separator: BoxDip,
+    /// Where rows are drawn and clicked. The gap above it is not a part of it.
     pub list: BoxDip,
+    pub footer_separator: BoxDip,
+    pub footer: BoxDip,
     pub sizes: Sizes,
 }
 
 /// The parts of one row that do not depend on its text.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct RowBoxes {
-    /// The rounded background of a selected row.
+    /// Full-width background of a selected or hovered row (square corners).
     pub highlight: BoxDip,
     pub icon: BoxDip,
     pub text: BoxDip,
+    pub shortcut: BoxDip,
 }
 
 impl Layout {
     pub fn new([width, height]: [f32; 2], sizes: Sizes) -> Self {
-        let icon_right = SIDE_PADDING + sizes.icon;
-        let list_top = sizes.input + SEPARATOR_HEIGHT;
+        let right_edge = (width - SIDE_PADDING).max(SIDE_PADDING);
+        let glass_left = (right_edge - GLASS_WIDTH).max(SIDE_PADDING);
+        let separator_bottom = sizes.input + SEPARATOR_HEIGHT;
+        let list_top = separator_bottom + sizes.list_gap;
+        let footer_top = (height - sizes.footer).max(list_top + SEPARATOR_HEIGHT);
+        let list_bottom = (footer_top - SEPARATOR_HEIGHT).max(list_top);
         Self {
             window: [0.0, 0.0, width, height],
-            glass: [SIDE_PADDING, 0.0, icon_right, sizes.input],
-            // The text box adds its own left padding, so the text starts where names start.
-            input: [icon_right, 0.0, width - SIDE_PADDING, sizes.input],
-            separator: [0.0, sizes.input, width, list_top],
-            list: [0.0, list_top, width, height - BOTTOM_PADDING],
+            input: [SIDE_PADDING, 0.0, glass_left, sizes.input],
+            glass: [glass_left, 0.0, right_edge, sizes.input],
+            separator: [SIDE_PADDING, sizes.input, right_edge, separator_bottom],
+            list: [0.0, list_top, width, list_bottom],
+            footer_separator: [0.0, list_bottom, width, footer_top],
+            footer: [0.0, footer_top, width, height],
             sizes,
         }
     }
@@ -141,11 +178,30 @@ impl Layout {
         let icon_left = left + SIDE_PADDING;
         let icon_right = icon_left + self.sizes.icon;
         let icon_top = (top + bottom - self.sizes.icon) / 2.0;
+        let text_left = icon_right + ICON_GAP;
+        let shortcut_right = (right - SIDE_PADDING).max(text_left);
+        let shortcut_width = (self.sizes.shortcut_font * SHORTCUT_WIDTH).ceil();
+        let shortcut_left = (shortcut_right - shortcut_width).max(text_left);
+        let text_right = (shortcut_left - SHORTCUT_GAP).max(text_left);
         RowBoxes {
-            highlight: [left + 6.0, top + 1.0, right - 6.0, bottom - 1.0],
+            highlight: [left, top, right, bottom],
             icon: [icon_left, icon_top, icon_right, icon_top + self.sizes.icon],
-            text: [icon_right + ICON_GAP, top, right - SIDE_PADDING, bottom],
+            text: [text_left, top, text_right, bottom],
+            shortcut: [shortcut_left, top, shortcut_right, bottom],
         }
+    }
+
+    /// The name and the second line, which are together in the middle of the row.
+    pub fn two_lines(&self, [left, top, right, bottom]: BoxDip) -> (BoxDip, BoxDip) {
+        let line_height = |font: f32| (font * LINE_HEIGHT).ceil();
+        let name_height = line_height(self.sizes.name_font);
+        let place_height = line_height(self.sizes.place_font);
+        let name_top = ((top + bottom - name_height - place_height) / 2.0).max(top);
+        let place_top = name_top + name_height;
+        (
+            [left, name_top, right, place_top],
+            [left, place_top, right, place_top + place_height],
+        )
     }
 
     pub fn row_at(&self, [x, y]: [f32; 2], scroll: f32, count: usize) -> Option<usize> {
@@ -158,18 +214,30 @@ impl Layout {
     pub fn visible_rows(&self, scroll: f32, count: usize) -> Range<usize> {
         crate::views::scroll::visible_range(scroll, self.list_height(), self.sizes.row, count)
     }
-}
 
-/// Shares the width of a row between the name and the folder on its right.
-/// The name gets at least half, more if the folder does not need its part.
-pub(super) fn share_row(total: f32, name: f32, folder: f32) -> (f32, f32) {
-    if folder <= 0.0 {
-        return (name.min(total), 0.0);
+    /// The rows with `Ctrl+1` and so on beside them. A row that is cut off has no number.
+    pub fn numbered_rows(&self, scroll: f32, count: usize) -> Range<usize> {
+        // Positions are not exact. A row still counts if so little of it is missing.
+        const TOLERANCE: f32 = 0.01;
+        let row = self.sizes.row;
+        let first = ((scroll - TOLERANCE) / row).ceil().max(0.0) as usize;
+        let end = ((scroll + self.list_height() + TOLERANCE) / row).floor() as usize;
+        let first = first.min(count);
+        first..end.min(count).min(first + MOST_NUMBERS).max(first)
     }
-    let most_for_name = (total / 2.0).max(total - FOLDER_GAP - folder);
-    let name = name.min(most_for_name).max(0.0);
-    let folder = folder.min(total - FOLDER_GAP - name).max(0.0);
-    (name, folder)
+
+    /// The number beside that row.
+    pub fn number_of_row(&self, index: usize, scroll: f32, count: usize) -> Option<u8> {
+        let rows = self.numbered_rows(scroll, count);
+        rows.contains(&index)
+            .then(|| (index - rows.start + 1) as u8)
+    }
+
+    /// The row beside that number, which is `1..=9`.
+    pub fn numbered_row(&self, number: u8, scroll: f32, count: usize) -> Option<usize> {
+        let mut rows = self.numbered_rows(scroll, count);
+        rows.nth(usize::from(number - 1))
+    }
 }
 
 #[cfg(test)]
@@ -177,11 +245,20 @@ mod tests {
     use super::*;
 
     const STANDARD: Sizes = Sizes {
-        input: 42.0,
-        row: 36.0,
-        icon: 16.0,
+        input: 56.0,
+        list_gap: 8.0,
+        row: 52.0,
+        icon: 32.0,
+        footer: 40.0,
+        name_font: 15.0,
+        place_font: 12.0,
+        shortcut_font: 13.0,
     };
-    const FULL_HEIGHT: i32 = 42 + 1 + 9 * 36 + 6;
+    const FULL_HEIGHT: i32 = height_with(9);
+
+    const fn height_with(rows: i32) -> i32 {
+        56 + 1 + 8 + rows * 52 + 1 + 40
+    }
 
     fn placed(work: Rect, dpi: u32) -> Rect {
         Placement::on_screen(work, dpi, STANDARD).bounds
@@ -192,6 +269,42 @@ mod tests {
             && inner.top >= outer.top
             && inner.right <= outer.right
             && inner.bottom <= outer.bottom
+    }
+
+    #[test]
+    fn everything_grows_with_the_text_size() {
+        assert_eq!(Sizes::new(Metrics::default()), STANDARD);
+        assert_eq!(
+            Sizes::new(Metrics::new(2.0, 5.0)),
+            Sizes {
+                input: 61.0,
+                list_gap: 13.0,
+                row: 62.0,
+                icon: 40.0,
+                footer: 45.0,
+                name_font: 20.0,
+                place_font: 17.0,
+                shortcut_font: 18.0,
+            }
+        );
+    }
+
+    #[test]
+    fn two_lines_are_in_the_middle_of_the_row_without_touching_its_edges() {
+        for text_size in 0..=5 {
+            let sizes = Sizes::new(Metrics::new(2.0, text_size as f32));
+            let layout = Layout::new([680.0, sizes.window_height(9)], sizes);
+            let [_, top, _, bottom] = layout.row(3, 0.0).text;
+            let (name, place) = layout.two_lines(layout.row(3, 0.0).text);
+            assert_eq!(name[3], place[1]);
+            assert!(name[3] - name[1] >= 1.4 * sizes.name_font);
+            assert!(place[3] - place[1] >= 1.4 * sizes.place_font);
+            let [above, below] = [name[1] - top, bottom - place[3]];
+            assert!(
+                above >= 4.0 && (above - below).abs() < 0.01,
+                "{above} {below}"
+            );
+        }
     }
 
     #[test]
@@ -207,7 +320,7 @@ mod tests {
     fn the_size_follows_the_scale_of_the_screen() {
         let window = placed(Rect::new(0, 0, 2880, 1560), 144);
         assert_eq!(window.right - window.left, 1020);
-        assert_eq!(window.bottom - window.top, FULL_HEIGHT * 3 / 2 + 1);
+        assert_eq!(window.bottom - window.top, FULL_HEIGHT * 3 / 2);
     }
 
     #[test]
@@ -223,9 +336,9 @@ mod tests {
         assert_eq!(window.bottom - window.top, FULL_HEIGHT);
         assert_eq!(window.bottom, height - 24);
 
-        let window = placed(Rect::new(0, 0, 1920, 300), 96);
-        assert_eq!(window.bottom - window.top, 42 + 1 + 5 * 36 + 6);
-        assert!(is_inside(window, Rect::new(0, 0, 1920, 300)));
+        let window = placed(Rect::new(0, 0, 1920, 420), 96);
+        assert_eq!(window.bottom - window.top, height_with(5));
+        assert!(is_inside(window, Rect::new(0, 0, 1920, 420)));
     }
 
     #[test]
@@ -264,12 +377,22 @@ mod tests {
     fn the_client_area_is_divided_without_overlap() {
         let layout = Layout::new([680.0, FULL_HEIGHT as f32], STANDARD);
         assert_eq!(layout.rows_per_page(), 9);
+        let first = layout.row(0, 0.0);
+        // The text starts above the icons, and the magnifying glass is on the right.
+        assert_eq!(layout.input[0], first.icon[0]);
+        assert!(layout.input[2] <= layout.glass[0]);
+        assert_eq!(layout.separator[0], SIDE_PADDING);
+        assert_eq!(layout.separator[2], 680.0 - SIDE_PADDING);
         assert_eq!(layout.input[3], layout.separator[1]);
-        assert_eq!(layout.separator[3], layout.list[1]);
-        assert!(layout.glass[2] <= layout.input[0]);
+        assert_eq!(layout.list[1], layout.separator[3] + 8.0);
+        assert_eq!(layout.list[3], layout.footer_separator[1]);
+        assert_eq!(layout.footer_separator[3], layout.footer[1]);
+        assert_eq!(layout.footer[3] - layout.footer[1], 40.0);
         let last = layout.row(8, 0.0);
+        assert_eq!((last.highlight[0], last.highlight[2]), (0.0, 680.0));
         assert!(last.highlight[3] <= layout.list[3]);
-        assert!(last.icon[2] < last.text[0] && last.text[2] < last.highlight[2]);
+        assert_eq!(last.text[0] - last.icon[2], 12.0);
+        assert!(last.text[2] < last.shortcut[0] && last.shortcut[2] < last.highlight[2]);
     }
 
     #[test]
@@ -277,25 +400,49 @@ mod tests {
         let layout = Layout::new([680.0, FULL_HEIGHT as f32], STANDARD);
         let top = layout.list[1];
         assert_eq!(layout.row_at([100.0, top], 0.0, 20), Some(0));
-        assert_eq!(layout.row_at([100.0, top + 36.0], 0.0, 20), Some(1));
-        assert_eq!(layout.row_at([100.0, top], 72.0, 20), Some(2));
-        assert_eq!(layout.row_at([100.0, top + 36.0], 0.0, 1), None);
-        assert_eq!(layout.row_at([100.0, top - 1.0], 72.0, 20), None);
+        assert_eq!(layout.row_at([100.0, top + 52.0], 0.0, 20), Some(1));
+        assert_eq!(layout.row_at([100.0, top], 104.0, 20), Some(2));
+        assert_eq!(layout.row_at([100.0, top + 52.0], 0.0, 1), None);
+        // Nothing is in the gap above, not even a row that is scrolled halfway out.
+        assert_eq!(layout.row_at([100.0, top - 1.0], 0.0, 20), None);
+        assert_eq!(layout.row_at([100.0, top - 1.0], 104.0, 20), None);
         assert_eq!(layout.row_at([-1.0, top], 0.0, 20), None);
         assert_eq!(layout.row_at([100.0, layout.list[3]], 0.0, 20), None);
     }
 
     #[test]
-    fn the_name_gets_at_least_half_of_the_row() {
-        // Both fit.
-        assert_eq!(share_row(600.0, 100.0, 200.0), (100.0, 200.0));
-        // A long folder gives way to the name, but keeps what the name does not need.
-        assert_eq!(share_row(600.0, 100.0, 900.0), (100.0, 484.0));
-        // Both are long.
-        assert_eq!(share_row(600.0, 900.0, 900.0), (300.0, 284.0));
-        // A short folder leaves more than half to a long name.
-        assert_eq!(share_row(600.0, 900.0, 84.0), (500.0, 84.0));
-        // A drive has no folder.
-        assert_eq!(share_row(600.0, 900.0, 0.0), (600.0, 0.0));
+    fn numbers_start_at_the_first_row_that_is_not_cut_off() {
+        let layout = Layout::new([680.0, FULL_HEIGHT as f32], STANDARD);
+        for (scroll, rows) in [
+            (0.0, 0..9),
+            // One row further down.
+            (52.0, 1..10),
+            // Half of the first row and half of the last one are cut off.
+            (26.0, 1..9),
+        ] {
+            assert_eq!(layout.numbered_rows(scroll, 20), rows);
+            for (number, row) in (1..).zip(rows.clone()) {
+                assert_eq!(layout.number_of_row(row, scroll, 20), Some(number));
+                assert_eq!(layout.numbered_row(number, scroll, 20), Some(row));
+            }
+            assert_eq!(layout.number_of_row(rows.end, scroll, 20), None);
+        }
+        assert_eq!(layout.number_of_row(0, 26.0, 20), None);
+        assert_eq!(layout.numbered_row(9, 26.0, 20), None);
+    }
+
+    #[test]
+    fn only_rows_that_are_there_and_fit_have_numbers() {
+        let layout = Layout::new([680.0, FULL_HEIGHT as f32], STANDARD);
+        assert_eq!(layout.numbered_rows(0.0, 0), 0..0);
+        assert_eq!(layout.numbered_rows(0.0, 3), 0..3);
+        assert_eq!(layout.numbered_row(4, 0.0, 3), None);
+
+        let tall = Layout::new([680.0, STANDARD.window_height(12)], STANDARD);
+        assert_eq!(tall.numbered_rows(0.0, 20), 0..9);
+
+        let short = Layout::new([680.0, STANDARD.window_height(5)], STANDARD);
+        assert_eq!(short.numbered_rows(0.0, 20), 0..5);
+        assert_eq!(short.numbered_row(6, 0.0, 20), None);
     }
 }

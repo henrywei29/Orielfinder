@@ -1,8 +1,11 @@
 use super::{
     boosts::{collect_recent_boost_pairs, BoostTable, BoostTrie},
     engine::{ClockFn, Engine, EngineConfig, PerfSink, Wanted},
-    rows::{IndexStatus, Results, Setting},
+    input::Action,
+    pending::{PendingAction, RowAction},
+    rows::{IndexStatus, Results, Row, Setting, Target},
     system_items::SystemSource,
+    thread::shown,
     worker::Worker,
     RECENT_RESULT_LIMIT,
 };
@@ -32,7 +35,7 @@ use std::{
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 
-fn file(name: &str) -> SyntheticRow {
+pub(super) fn file(name: &str) -> SyntheticRow {
     SyntheticRow {
         parent: None,
         name: name.to_owned(),
@@ -43,7 +46,7 @@ fn file(name: &str) -> SyntheticRow {
     }
 }
 
-fn folder(name: &str) -> SyntheticRow {
+pub(super) fn folder(name: &str) -> SyntheticRow {
     SyntheticRow {
         parent: None,
         name: name.to_owned(),
@@ -1548,14 +1551,14 @@ fn files_are_shown_before_the_programs_have_arrived() {
     h.run_until_idle();
     let files = h.engine.take().unwrap();
     assert_eq!(names(&files), ["calc.txt", "calc_old.txt"]);
-    assert!(!files.complete);
+    assert!(!files.complete && !files.first_is_settled);
 
-    // Enter may be on its way to the first row, so it stays until everything is there.
+    // Once programs arrive, matching programs outrank files right away.
     h.step_after(|| lists.programs.send(programs(&["Calculator"])).unwrap());
     let with_programs = h.engine.take().unwrap();
     assert_eq!(
         names(&with_programs),
-        ["calc.txt", "Calculator", "calc_old.txt"]
+        ["Calculator", "calc.txt", "calc_old.txt"]
     );
     assert!(with_programs.first_is_settled && !with_programs.complete);
 
@@ -1564,6 +1567,241 @@ fn files_are_shown_before_the_programs_have_arrived() {
         names(&h.wait_for_everything()),
         ["Calculator", "calc.txt", "Calculation", "calc_old.txt"]
     );
+}
+
+/// The window is open, and all programs and files have arrived.
+fn opened_with(
+    store: SettingsStore,
+    system_source: SystemSource,
+    snapshot: Arc<IndexSnapshot>,
+) -> Harness {
+    let config = EngineConfig {
+        system_source: Some(system_source),
+        ..ready_config(snapshot)
+    };
+    let mut h = Harness::new(store, config);
+    h.engine.opened(Instant::now()).unwrap();
+    h.run_until_idle();
+    let _ = h.engine.take();
+    h
+}
+
+fn everything_for(h: &mut Harness, text: &str) -> Results {
+    h.engine.search(text, Instant::now());
+    h.wait_for_everything()
+}
+
+/// The rows for this text, in the order of the window.
+pub(super) fn rows_found_by_the_engine(
+    text: &str,
+    program_names: &'static [&'static str],
+    files: &[(&str, &[SyntheticRow])],
+) -> Vec<Row> {
+    let dir = TestDir::new("imp019-rows-for-pictures", "search-window");
+    let (_, store) = make_store(dir.path());
+    let roots: Vec<_> = files
+        .iter()
+        .map(|(root, rows)| (Path::new(root), *rows))
+        .collect();
+    let snapshot = Arc::new(IndexSnapshot::synthetic_for_test(&roots, 1));
+    let mut h = opened_with(store, fast_lists(program_names), snapshot);
+    everything_for(&mut h, text).rows
+}
+
+#[test]
+fn a_website_comes_before_a_program_with_the_same_name() {
+    let dir = TestDir::new("imp019-website-first", "search-window");
+    let (_, store) = make_store(dir.path());
+    let snapshot = snapshot_of(r"D:\Docs", &[file("g listary.exe")], 1);
+    let mut h = opened_with(store, fast_lists(&["G Listary"]), snapshot);
+
+    h.engine.record_pick("g listary", r"D:\Docs\g listary.exe");
+    let results = everything_for(&mut h, "g listary");
+    assert!(matches!(results.rows[0].target, Target::Website(_)));
+    assert_eq!(names(&results)[1..], ["G Listary", "g listary.exe"]);
+}
+
+#[test]
+fn a_program_with_exactly_that_name_comes_before_a_file_that_was_picked() {
+    let dir = TestDir::new("imp019-exact-program", "search-window");
+    let (_, store) = make_store(dir.path());
+    let snapshot = snapshot_of(r"D:\Downloads", &[file("Listary-Setup.exe")], 1);
+    let programs = fast_lists(&["Uninstall Listary", "Listary"]);
+    let mut h = opened_with(store, programs, snapshot);
+
+    let installer = r"D:\Downloads\Listary-Setup.exe";
+    h.engine.record_pick("listary", installer);
+    let results = everything_for(&mut h, "listary");
+    assert_eq!(
+        names(&results),
+        ["Listary", "Listary-Setup.exe", "Uninstall Listary"]
+    );
+    assert!(results.rows[0].as_program().is_some());
+}
+
+#[test]
+fn what_was_picked_comes_before_other_programs() {
+    let dir = TestDir::new("imp019-picked-file", "search-window");
+    let (_, store) = make_store(dir.path());
+    let snapshot = snapshot_of(r"D:\Docs", &[file("wechat-notes.txt")], 1);
+    let mut h = opened_with(store, fast_lists(&["WeChat", "WeChat Work"]), snapshot);
+
+    h.engine.record_pick("wech", r"D:\Docs\wechat-notes.txt");
+    assert_eq!(
+        names(&everything_for(&mut h, "wech")),
+        ["wechat-notes.txt", "WeChat", "WeChat Work"]
+    );
+}
+
+#[test]
+fn programs_come_before_files_unless_there_is_a_typing_mistake() {
+    let dir = TestDir::new("imp019-programs-first", "search-window");
+    let (_, store) = make_store(dir.path());
+    let files = [folder("微信"), file("weixin.txt"), file("listry.txt")];
+    let snapshot = snapshot_of(r"D:\Docs", &files, 1);
+    let mut h = opened_with(store, fast_lists(&["企业微信", "Listary"]), snapshot);
+
+    let results = everything_for(&mut h, "微信");
+    assert_eq!(names(&results), ["企业微信", "微信"]);
+    // Pinyin and its initials count as well.
+    for text in ["weixin", "wx"] {
+        let results = everything_for(&mut h, text);
+        assert_eq!(names(&results)[0], "企业微信", "{text}");
+    }
+    let mistake = everything_for(&mut h, "listry");
+    assert_eq!(names(&mistake), ["listry.txt", "Listary"]);
+}
+
+#[test]
+fn uninstallers_come_after_programs_until_they_are_picked() {
+    let dir = TestDir::new("imp019-uninstallers", "search-window");
+    let (_, store) = make_store(dir.path());
+    let snapshot = snapshot_of(r"D:\Folders", &[folder("微信")], 1);
+    let programs = fast_lists(&[
+        "卸载企业微信",
+        "企业微信",
+        "卸载微信输入法",
+        "微信输入法",
+        "卸载微信",
+        "微信",
+    ]);
+    let mut h = opened_with(store, programs, snapshot);
+
+    let results = everything_for(&mut h, "微信");
+    assert_eq!(
+        names(&results),
+        [
+            "微信",
+            "微信输入法",
+            "企业微信",
+            "卸载微信",
+            "卸载微信输入法",
+            "卸载企业微信",
+            "微信",
+        ]
+    );
+    assert!(results.rows[0].as_program().is_some());
+    assert!(results.rows[6].file().is_some_and(|file| file.is_dir));
+
+    h.engine.record_pick("微信", &results.rows[5].address());
+    assert_eq!(
+        names(&everything_for(&mut h, "微信"))[..3],
+        ["微信", "卸载企业微信", "微信输入法"]
+    );
+}
+
+#[test]
+fn an_uninstaller_is_never_the_program_with_exactly_that_name() {
+    let dir = TestDir::new("imp019-uninstaller-file", "search-window");
+    let (_, store) = make_store(dir.path());
+    let snapshot = snapshot_of(r"D:\Docs", &[file("remove_tool.txt")], 1);
+    let source = SystemSource {
+        programs: Arc::new(|| Programs {
+            programs: vec![Program {
+                file: Some(r"C:\Tool\unins000.exe".into()),
+                ..program("Remove Tool")
+            }],
+            ..Programs::default()
+        }),
+        settings: Arc::new(Vec::new),
+    };
+    let mut h = opened_with(store, source, snapshot);
+
+    h.engine
+        .record_pick("remove tool", r"D:\Docs\remove_tool.txt");
+    assert_eq!(
+        names(&everything_for(&mut h, "remove tool")),
+        ["remove_tool.txt", "Remove Tool"]
+    );
+}
+
+#[test]
+fn settings_stay_between_files_with_exactly_that_name_and_the_others() {
+    let dir = TestDir::new("imp019-settings-order", "search-window");
+    let (_, store) = make_store(dir.path());
+    let files = [file("display.txt"), file("display_notes.txt")];
+    let snapshot = snapshot_of(r"D:\Docs", &files, 1);
+    let source = SystemSource {
+        programs: Arc::new(Programs::default),
+        settings: Arc::new(|| vec![setting("Display settings")]),
+    };
+    let mut h = opened_with(store, source, snapshot);
+    assert_eq!(
+        names(&everything_for(&mut h, "display")),
+        ["display.txt", "Display settings", "display_notes.txt"]
+    );
+}
+
+#[test]
+fn an_early_enter_opens_the_program_that_arrives_later() {
+    let dir = TestDir::new("imp019-late-program-enter", "search-window");
+    let (_, store) = make_store(dir.path());
+    store.note_recent_file(Path::new(r"D:\Recent\last.txt"));
+    let (lists, source) = slow_lists();
+    let snapshot = snapshot_of(r"D:\Downloads", &[file("Listary-Setup.exe")], 1);
+    let config = EngineConfig {
+        system_source: Some(source),
+        ..ready_config(snapshot)
+    };
+    let mut h = Harness::new(store, config);
+    let _ = h.engine.opened(Instant::now()).unwrap();
+    h.step();
+    let recent = h.engine.take().unwrap();
+    let installer = r"D:\Downloads\Listary-Setup.exe";
+    h.engine.record_pick("listary", installer);
+
+    // Enter comes while the recent files are still on the screen.
+    let current = h.engine.search("listary", Instant::now());
+    let mut pending = PendingAction::default();
+    let action = pending.press(Action::Open, current, Some(shown(&recent)), 0);
+    assert_eq!(action, None);
+
+    // The installer was picked the last time, but better rows may still come.
+    h.run_until_idle();
+    let only_files = h.engine.take().unwrap();
+    assert_eq!(names(&only_files), ["Listary-Setup.exe"]);
+    assert!(!only_files.first_is_settled);
+    assert_eq!(
+        pending.results_shown(current, shown(&only_files), 0..1),
+        None
+    );
+
+    let late = programs(&["Listary", "Uninstall Listary"]);
+    h.step_after(|| lists.programs.send(late).unwrap());
+    let with_programs = h.engine.take().unwrap();
+    assert_eq!(
+        names(&with_programs),
+        ["Listary", "Listary-Setup.exe", "Uninstall Listary"]
+    );
+    assert!(with_programs.rows[0].as_program().is_some());
+    assert_eq!(
+        pending.results_shown(current, shown(&with_programs), 0..3),
+        Some(RowAction {
+            action: Action::Open,
+            row: 0,
+        })
+    );
+    lists.settings.send(Vec::new()).unwrap();
 }
 
 #[test]

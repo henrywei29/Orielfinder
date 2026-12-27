@@ -5,7 +5,7 @@ use super::{
     rows::{FileTarget, Row},
 };
 use crate::{
-    pane::icons::{IconStore, FILE_KEY},
+    pane::icons::{IconStore, IconType, FILE_KEY},
     views::image::{draw_best_icon, Fit, IconChoices},
 };
 use oriel_fs::Entry;
@@ -182,8 +182,13 @@ impl KnownIcons {
             }
             RowSource::Recent => {
                 let icons = rows.iter().filter_map(|row| row.icon.as_ref());
-                let files = icons.filter(|icon| !icon.entry.is_dir());
-                store.plan_types(files.map(|icon| icon.path.as_path()))
+                store.plan_types(icons.map(|icon| {
+                    if icon.entry.is_dir() {
+                        IconType::Folder
+                    } else {
+                        IconType::File(&icon.path)
+                    }
+                }))
             }
         }
     }
@@ -302,6 +307,17 @@ mod tests {
         ];
         assert!(files_to_read(&rows, RowSource::Recent).is_empty());
         assert_eq!(files_to_read(&rows, RowSource::Index).len(), 3);
+
+        // A folder asks for the icon that all folders share, and never for its own.
+        let mut known = KnownIcons::default();
+        known.store.set_size(IconSize::new(48));
+        known.show(
+            &[Row::at(r"\\server\share\Music", FOLDER)],
+            RowSource::Recent,
+        );
+        let batch = known.missing(0..1).unwrap();
+        assert_eq!(batch.len(), 1);
+        assert!(matches!(batch[0].source, IconSource::Folder));
     }
 
     #[test]

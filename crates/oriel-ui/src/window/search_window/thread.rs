@@ -359,9 +359,12 @@ impl SearchWindow {
         self.results = Some(results);
         self.shown_results += 1;
         self.dirty = true;
+        let (scroll, count) = (self.list.scroll(), self.list.count());
+        let numbered_rows = self.surface.layout.numbered_rows(scroll, count);
+        let current = self.query.generation;
         let shown = self.results.as_ref().map(shown);
         let action =
-            shown.and_then(|shown| self.pending.results_shown(self.query.generation, shown));
+            shown.and_then(|shown| self.pending.results_shown(current, shown, numbered_rows));
         if let Some(action) = action {
             self.act(action);
         }

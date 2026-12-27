@@ -38,6 +38,12 @@ pub fn want(entry: &Entry) -> Want {
     }
 }
 
+/// Whose icon to ask for when only the type of an item counts.
+pub(crate) enum IconType<'a> {
+    Folder,
+    File(&'a Path),
+}
+
 pub struct IconStore {
     pub generation: u64,
     size: IconSize,
@@ -226,28 +232,34 @@ impl IconStore {
         items: &[oriel_core::settings::RecentItem],
     ) -> Option<Vec<IconRequest>> {
         let files = items.iter().filter(|item| !item.is_dir);
-        self.plan_types(files.map(|item| item.path.as_path()))
+        self.plan_types(files.map(|item| IconType::File(&item.path)))
     }
-    /// The batch for files whose icon may only come from their type: reading the files
+    /// The batch for items whose icon may only come from their type: reading the items
     /// themselves could wait for a server that is gone.
     pub(crate) fn plan_types<'a>(
         &mut self,
-        files: impl Iterator<Item = &'a Path>,
+        types: impl Iterator<Item = IconType<'a>>,
     ) -> Option<Vec<IconRequest>> {
         let mut keys = Vec::new();
         let mut batch = Vec::new();
-        for file in files {
-            let ext = file
-                .extension()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_lowercase();
-            let key = self.ext_key(&ext);
-            if !self.ext.contains_key(&key) && !keys.contains(&key) {
+        for icon_type in types {
+            let (key, is_known, source) = match icon_type {
+                IconType::Folder => (FOLDER_KEY, self.folder.is_some(), IconSource::Folder),
+                IconType::File(file) => {
+                    let ext = file
+                        .extension()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_lowercase();
+                    let key = self.ext_key(&ext);
+                    (key, self.ext.contains_key(&key), IconSource::Extension(ext))
+                }
+            };
+            if !is_known && !keys.contains(&key) {
                 keys.push(key);
                 batch.push(IconRequest {
                     key,
-                    source: IconSource::Extension(ext),
+                    source,
                     priority: IconPriority::Visible,
                 });
             }
