@@ -187,7 +187,7 @@ impl App {
                     .then_some(self.sidebar.network_drives.len());
                     self.check_sidebar_source(before);
                     self.sidebar.text = None;
-                    self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
+                    self.keep_sidebar_scroll();
                     self.clear_sidebar_hover();
                     changed(self, self.sidebar.visible);
                 }

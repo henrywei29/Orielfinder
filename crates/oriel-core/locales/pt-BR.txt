@@ -715,6 +715,10 @@ Text_ListView	Exibição de lista
 Text_IconView	Exibição de ícones
 Text_ToggleSplitView	Alternar visualização dividida
 Text_Deleted	Excluído
+Text_ToggleSidebar	Alternar barra lateral
+Text_CollapseSidebar	Recolher barra lateral
+Text_ExpandSidebar	Expandir barra lateral
+Text_PinSidebar	Fixar barra lateral
 Text_TogglePreview	Mostrar ou ocultar visualização
 Text_AutoFitColumns	Ajustar colunas automaticamente
 Text_OpenSelectionInNewTabs	Abrir seleção em novas guias
@@ -952,6 +956,8 @@ Settings_NavGroupAdvanced	Avançado
 Settings_NavAdvanced	Avançado
 Settings_NavOpenSource	Licenças de código aberto
 Settings_LaterStep	Disponível em uma etapa posterior
+Settings_SidebarAutoReveal	Deslizar os nomes ao passar o ponteiro
+Settings_SidebarAutoRevealDescription	Quando desativado, a barra de ícones permanece parada e mostra o nome ao lado do ícone sob o ponteiro.
 Settings_SidebarHome	Início
 Settings_SidebarHomeDescription	Mostrar Início na barra lateral.
 Settings_SidebarFavoritesDescription	Mostrar favoritos na barra lateral.

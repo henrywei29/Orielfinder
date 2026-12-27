@@ -135,8 +135,14 @@ fn matches_key(pattern: &str, key: &str) -> bool {
         .strip_suffix('*')
         .map_or(pattern == key, |prefix| key.starts_with(prefix))
 }
-fn sidebar(app: &mut App, _: &[String]) {
-    app.apply_sidebar_preferences();
+fn sidebar(app: &mut App, keys: &[String]) {
+    app.apply_collapse(false);
+    if keys
+        .iter()
+        .any(|key| !matches!(key.as_str(), "SidebarCollapsed" | "SidebarAutoReveal"))
+    {
+        app.apply_sidebar_preferences();
+    }
 }
 fn shelf(app: &mut App, keys: &[String]) {
     app.apply_shelf_preferences(keys);
@@ -544,6 +550,12 @@ fn run_window_test_step(op: &str) -> bool {
         "multi:",
         "tray:",
         "shelf:",
+        "side:collapse",
+        "side:cursor:",
+        "side:cell:",
+        "side:edge-drag:",
+        "side:leave",
+        "split:toggle",
         "progress:",
         "index:",
         "key:",

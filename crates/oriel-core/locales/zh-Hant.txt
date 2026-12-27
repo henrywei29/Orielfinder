@@ -715,6 +715,10 @@ Text_ListView	清單檢視
 Text_IconView	圖示檢視
 Text_ToggleSplitView	切換分割檢視
 Text_Deleted	已刪除
+Text_ToggleSidebar	切換側欄
+Text_CollapseSidebar	收合側欄
+Text_ExpandSidebar	展開側欄
+Text_PinSidebar	釘選側欄
 Text_TogglePreview	切換預覽
 Text_AutoFitColumns	自動調整欄寬
 Text_OpenSelectionInNewTabs	在新索引標籤中開啟所選項目
@@ -846,6 +850,8 @@ Settings_NavTools	工具
 Settings_NavShortcuts	快速鍵
 Settings_NavAdvanced	進階
 Settings_NavAbout	關於
+Settings_SidebarAutoReveal	滑鼠移到圖示列時滑出名稱
+Settings_SidebarAutoRevealDescription	關閉後圖示列保持不動，只在滑鼠所指的圖示旁顯示名稱。
 Settings_SidebarHome	首頁
 Settings_SidebarFavorites	我的最愛
 Settings_SidebarCloud	雲端

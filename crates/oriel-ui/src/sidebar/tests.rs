@@ -318,8 +318,9 @@ const FULL: Show = Show {
 fn sidebar_order_original_rectangles() {
     use SideHit::*;
     let l = SidebarLayout::compute(200., 800., 0., true, FULL, 2);
+    assert_eq!(l.rect(Home), Some([4., 12., 164., 40.]));
+    assert_eq!(l.rect(Toggle), Some([168., 12., 196., 40.]));
     for (hit, y, b) in [
-        (Home, 12., 40.),
         (FavoritesCaption, 73., 97.),
         (Favorite(0), 97., 123.),
         (Favorite(1), 123., 149.),
@@ -477,5 +478,165 @@ fn sidebar_order_drop_slots_and_dead_zones() {
         [50., 780.],
     ] {
         assert!(!l.in_viewport(p));
+    }
+}
+
+#[test]
+fn sidebar_button_wins_over_home_even_at_large_font_scale() {
+    for home in [true, false] {
+        for scale in [1., 1.5, 2.] {
+            let l =
+                SidebarLayout::compute_scaled(150., 520., 0., true, Show { home, ..ALL }, 3, scale);
+            let [x, y, _, b] = l.visible_rect(SideHit::Toggle).unwrap();
+            assert_eq!(l.hit(x + 1., y + 1.), Some(SideHit::Toggle));
+            assert!(b <= l.viewport[1]);
+            assert!(l.rect(SideHit::Home).is_none_or(|r| r[2] <= x));
+            assert!(SideHit::Toggle.section().is_none());
+        }
+    }
+}
+
+fn rail_show() -> Show {
+    Show {
+        sections: [
+            Section::Cloud,
+            Section::Labels,
+            Section::Network,
+            Section::Favorites,
+            Section::Drives,
+        ],
+        dots: true,
+        color_labels: true,
+        favorites: Some(3),
+        cloud: Some(1),
+        cloud_expanded: false,
+        network: Some(2),
+        ..ALL
+    }
+}
+
+#[test]
+fn rail_lists_only_its_groups_in_saved_order_even_when_collapsed() {
+    use SideHit::*;
+    let show = rail_show();
+    // Row 1 is a nested favourite, which the rail leaves out.
+    let l = SidebarLayout::rail(RAIL, 600., 0., show, &[0, 2], 2, 1.);
+    let rows: Vec<_> = l.rail_rows().collect();
+    assert_eq!(
+        rows,
+        [Cloud(0), Favorite(0), Favorite(2), Drive(0), Drive(1)]
+    );
+    assert_eq!(l.rail_lines().count(), 2);
+    for hit in [
+        Home,
+        TagDot(0),
+        ColorLabelsToggle,
+        ColorLabel(0),
+        FavoritesCaption,
+        Favorite(1),
+        GroupToggle,
+        CloudToggle,
+        NetworkCaption,
+        Network(0),
+        Help,
+        Log,
+        Workspace,
+    ] {
+        assert_eq!(l.rect(hit), None, "{hit:?}");
+    }
+    for hit in rows.into_iter().chain([Toggle, Bin, Settings]) {
+        let [left, t, r, b] = l.visible_rect(hit).unwrap();
+        assert!(left >= 8. && r <= RAIL);
+        assert_eq!(l.hit((left + r) * 0.5, (t + b) * 0.5), Some(hit));
+    }
+    let full = SidebarLayout::compute(200., 600., 0., true, show, 2);
+    assert_eq!(l.rect(Toggle).unwrap()[1], full.rect(Toggle).unwrap()[1]);
+
+    let hidden = Show {
+        favorites: None,
+        drives: false,
+        bin: false,
+        ..show
+    };
+    let l = SidebarLayout::rail(RAIL, 600., 0., hidden, &[0, 2], 2, 1.);
+    assert_eq!(l.rail_rows().collect::<Vec<_>>(), [Cloud(0)]);
+    assert_eq!((l.rail_lines().count(), l.rect(Bin)), (0, None));
+}
+
+#[test]
+fn rail_scrolls_its_rows_and_keeps_bin_and_settings_fixed() {
+    use SideHit::*;
+    for scale in [1., 1.25] {
+        let layout =
+            |scroll| SidebarLayout::rail(RAIL, 400., scroll, rail_show(), &[0, 1, 2], 8, scale);
+        let (top, end) = (layout(0.), layout(f32::MAX));
+        assert!(top.max_scroll > 0.);
+        assert_eq!(end.scroll, end.max_scroll);
+        assert_eq!(top.visible_rect(Drive(7)), None);
+        assert_eq!(end.visible_rect(Cloud(0)), None);
+        let last = end.visible_rect(Drive(7)).unwrap();
+        assert!((last[3] - end.viewport[3]).abs() < 0.01);
+        for hit in [Toggle, Bin, Settings] {
+            assert_eq!(top.rect(hit), end.rect(hit));
+        }
+        let (bin, settings) = (end.rect(Bin).unwrap(), end.rect(Settings).unwrap());
+        assert!(end.viewport[3] <= bin[1] && bin[3] <= settings[1] && settings[3] <= 400.);
+        // A clipped row never answers for the fixed area below it.
+        assert_eq!(top.hit(28., bin[1] + 1.), Some(Bin));
+    }
+}
+
+#[test]
+fn rail_and_slid_out_panel_share_vertical_bounds_left_edges_and_icon_center_hits() {
+    use SideHit::*;
+    let show = rail_show();
+    let favorites = [0, 2, 4];
+    for scale in [1., 29. / 26., 31. / 26.] {
+        for scroll in [0., 45., f32::MAX] {
+            for panel_width in [DEFAULT_WIDTH, MAX_WIDTH] {
+                let rail = SidebarLayout::rail(RAIL, 460., scroll, show, &favorites, 6, scale);
+                let panel =
+                    SidebarLayout::rail(panel_width, 460., scroll, show, &favorites, 6, scale);
+
+                let rows: Vec<_> = rail.rail_rows().collect();
+                assert_eq!(rows, panel.rail_rows().collect::<Vec<_>>());
+                assert_eq!(
+                    rail.rail_lines().collect::<Vec<_>>(),
+                    panel.rail_lines().collect::<Vec<_>>(),
+                );
+                assert_eq!(rail.header_line, panel.header_line);
+                assert_eq!(rail.group_line, panel.group_line);
+                assert_eq!(rail.bottom_line, panel.bottom_line);
+                assert_eq!(rail.scroll, panel.scroll);
+                assert_eq!(rail.max_scroll, panel.max_scroll);
+
+                for hit in rows.into_iter().chain([Toggle, Bin, Settings]) {
+                    let [rl, rt, rr, rb] = rail.rect(hit).unwrap();
+                    let [pl, pt, pr, pb] = panel.rect(hit).unwrap();
+                    assert_eq!([rl, rt, rb], [pl, pt, pb], "{hit:?} at {scale}x");
+                    if hit == Toggle {
+                        assert_eq!(rr, pr, "top toggle button must stay fixed");
+                    } else {
+                        assert_eq!(rr, RAIL - 8.);
+                        assert_eq!(pr, panel_width - 8.);
+                    }
+
+                    assert_eq!(
+                        rail.visible_rect(hit).map(|[l, t, _, b]| [l, t, b]),
+                        panel.visible_rect(hit).map(|[l, t, _, b]| [l, t, b]),
+                        "{hit:?} visible bounds at {scale}x",
+                    );
+                    if let Some([_, vt, _, vb]) = rail.visible_rect(hit) {
+                        let y = (vt + vb) * 0.5;
+                        assert_eq!(rail.hit(RAIL * 0.5, y), Some(hit));
+                        assert_eq!(panel.hit(RAIL * 0.5, y), Some(hit));
+                        if hit != Toggle {
+                            assert_eq!(rail.hit(RAIL + 20., y), None);
+                            assert_eq!(panel.hit(RAIL + 20., y), Some(hit));
+                        }
+                    }
+                }
+            }
+        }
     }
 }

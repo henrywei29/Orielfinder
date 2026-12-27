@@ -38,6 +38,20 @@ fn workspace(id: &str, name: &str) -> NamedWorkspace {
 }
 
 #[test]
+fn sidebar_collapse_defaults_for_legacy_settings_and_backup_roundtrip() {
+    let mut settings = Settings::default();
+    for (key, default) in [("SidebarCollapsed", false), ("SidebarAutoReveal", true)] {
+        assert!(settings.json(key).is_none());
+        assert_eq!(settings.get_bool(key), Some(default));
+        settings.set_bool(key, !default);
+    }
+    let doc = backup::export_document(&settings, &[]);
+    let prefs = plan(&doc).unwrap().prefs;
+    assert!(prefs.contains(&("SidebarCollapsed".into(), json!(true))));
+    assert!(prefs.contains(&("SidebarAutoReveal".into(), json!(false))));
+}
+
+#[test]
 fn export_includes_normalized_defaults_legacy_names_and_no_runtime_data() {
     let mut settings = Settings::default();
     for key in [
@@ -402,6 +416,8 @@ fn v2_roundtrip_preserves_preferences_workspaces_home_tabs_and_pixel_sizes() {
     let mut settings = Settings::default();
     settings.set_string("Language", "zh-Hans");
     settings.set_number("iconFontScale", 3.25);
+    settings.set_bool("SidebarCollapsed", true);
+    settings.set_bool("SidebarAutoReveal", false);
     settings.set_number("CustomSidebarWidth", 275.5);
     let mut home = workspace("home", "Home and bin");
     home.session.tabs = vec![

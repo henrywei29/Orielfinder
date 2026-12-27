@@ -91,8 +91,13 @@ pub fn nullable<T>(value: Result<T>) -> Result<Option<T>> {
 fn required<T>(value: Result<T>) -> Result<T> {
     nullable(value)?.ok_or_else(|| windows::Win32::Foundation::E_POINTER.into())
 }
+/// Windows' UIA client library fails with E_FAIL when two threads use it for the
+/// first time at once, as tests in one process do. So connect one at a time.
+static CONNECTING: Mutex<()> = Mutex::new(());
+
 impl Client {
     pub fn new(hwnd: isize, pid: u32) -> Result<Self> {
+        let _connecting = CONNECTING.lock().unwrap_or_else(|e| e.into_inner());
         let hwnd = HWND(hwnd as *mut _);
         let mut owner = 0;
         // SAFETY: read-only pid query for the child-provided HWND only.

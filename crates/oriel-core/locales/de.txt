@@ -715,6 +715,10 @@ Text_ListView	Listenansicht
 Text_IconView	Symbolansicht
 Text_ToggleSplitView	Geteilte Ansicht umschalten
 Text_Deleted	Gelöscht
+Text_ToggleSidebar	Seitenleiste umschalten
+Text_CollapseSidebar	Seitenleiste einklappen
+Text_ExpandSidebar	Seitenleiste ausklappen
+Text_PinSidebar	Seitenleiste anheften
 Text_TogglePreview	Vorschau ein-/ausblenden
 Text_AutoFitColumns	Spaltenbreite automatisch anpassen
 Text_OpenSelectionInNewTabs	Auswahl in neuen Registerkarten öffnen
@@ -953,6 +957,8 @@ Settings_HexPreview	Hexadezimalvorschau
 Settings_NavGroupBrowser	Navigation
 Settings_NavOpenSource	Open-Source-Lizenzen
 Settings_LaterStep	In einem späteren Schritt verfügbar
+Settings_SidebarAutoReveal	Namen beim Darüberzeigen ausfahren
+Settings_SidebarAutoRevealDescription	Wenn deaktiviert, bleibt die Symbolspalte unverändert und zeigt den Namen direkt neben dem Symbol unter dem Zeiger an.
 Settings_SidebarHome	Start
 Settings_SidebarHomeDescription	Start in der Seitenleiste anzeigen.
 Settings_SidebarFavoritesDescription	Favoriten in der Seitenleiste anzeigen.

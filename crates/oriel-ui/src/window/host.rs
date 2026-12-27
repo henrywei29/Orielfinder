@@ -296,6 +296,10 @@ fn execute_source(command: Command, toolbar: bool) {
     }
     // Classic split (M5.7): toggle, F6 / Shift+F6 between panes, pane headers.
     match command {
+        Command::ToggleSidebar => {
+            with_app(App::toggle_sidebar);
+            return;
+        }
         Command::TogglePreview => {
             with_app(|a| a.toggle_preview(a.win.panes.active_id()));
             return;
@@ -514,6 +518,11 @@ pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, L
         with_app(|a| queue_char(a, true));
         return true;
     }
+    if chord.bare(27) && with_app(|a| a.hwnd == hwnd && a.escape_sidebar()).unwrap_or(false) {
+        with_app(|a| queue_char(a, true));
+        sync_focus(false);
+        return true;
+    }
     if uia::chrome::keyboard(chord) {
         with_app(|a| queue_char(a, true));
         return true;
@@ -639,6 +648,7 @@ pub(super) fn dispatch_chord(hwnd: HWND, chord: KeyChord, native: Option<(u32, L
                 entry.command,
                 Command::ToggleFullscreen
                     | Command::TogglePreview
+                    | Command::ToggleSidebar
                     | Command::ToggleHelp
                     | Command::ToggleCommandPalette
                     | Command::Setting(_)

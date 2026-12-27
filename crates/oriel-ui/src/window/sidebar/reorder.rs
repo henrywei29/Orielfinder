@@ -246,22 +246,30 @@ impl SidebarState {
     }
 
     pub(super) fn keyboard_rows(&self) -> impl Iterator<Item = SideHit> + '_ {
-        self.show.sections.into_iter().flat_map(move |s| {
-            let count = match s {
-                Section::Favorites => self.show.favorites.unwrap_or(0),
-                Section::Labels if self.show.color_labels && self.show.labels_expanded => {
-                    COLORS.len()
+        let mut rows = Vec::new();
+        for section in self.show.sections {
+            match section {
+                Section::Favorites => {
+                    let count = self.show.favorites.unwrap_or(0);
+                    for i in 0..count {
+                        if !self.collapsed()
+                            || self.favorites.rows.get(i).is_none_or(|row| row.depth == 0)
+                        {
+                            rows.push(SideHit::Favorite(i));
+                        }
+                    }
                 }
-                _ => 0,
-            };
-            (0..count).map(move |i| {
-                s.item(if s == Section::Labels {
-                    self.show.labels[i] as usize
-                } else {
-                    i
-                })
-            })
-        })
+                Section::Labels
+                    if !self.collapsed() && self.show.color_labels && self.show.labels_expanded =>
+                {
+                    for label in self.show.labels {
+                        rows.push(SideHit::ColorLabel(label as usize));
+                    }
+                }
+                _ => {}
+            }
+        }
+        rows.into_iter()
     }
     pub(super) fn focused_row(&self) -> Option<SideHit> {
         self.label_focus
@@ -295,7 +303,7 @@ impl App {
         order_drives(&self.settings, Section::Network, &mut side.network_drives);
         side.uia_key = None;
         side.text = None;
-        self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
+        self.keep_sidebar_scroll();
         self.clear_sidebar_hover();
         changed(self, true);
     }
@@ -353,6 +361,7 @@ impl App {
     pub(super) fn move_reorder(&mut self, point: POINT, hit: Option<SideHit>) -> bool {
         if self.sidebar.drag.is_none() {
             if self.sidebar.press.is_none()
+                || self.sidebar.collapsed()
                 || !self.sidebar.begin_reorder(
                     [point.x, point.y],
                     platform::drag_threshold(self.ui.dpi()),
@@ -419,7 +428,7 @@ impl App {
         let Some(point) = self.sidebar.drag.as_ref().map(|d| d.point) else {
             return;
         };
-        if !self.sidebar.visible || self.strip_blocked() {
+        if !self.sidebar.shown() || self.strip_blocked() {
             self.invalidate_sidebar_press();
             return;
         }
@@ -710,5 +719,30 @@ mod tests {
         assert_eq!(root_slot(&roots, 6, 2), (1, 3));
         assert_eq!(root_slot(&roots, 6, 3), (1, 3));
         assert_eq!(root_slot(&roots, 6, 5), (3, 6));
+    }
+
+    #[test]
+    fn collapsed_keyboard_rows_include_only_root_favorites_and_omit_labels() {
+        use oriel_core::favorites::QuickFolder;
+        let mut settings = Settings::default();
+        settings.set_string(SECTIONS, r#"["labels","favorites"]"#);
+        let mut side = SidebarState::new(&settings);
+        side.favorites.tree = true;
+        for (name, depth) in [("root-a", 0), ("child", 1), ("root-b", 0)] {
+            side.favorites.rows.push(favorite_rows::Row {
+                folder: QuickFolder {
+                    name: name.into(),
+                    path: name.into(),
+                },
+                depth,
+            });
+        }
+        side.show.favorites = Some(3);
+        side.show.labels_expanded = true;
+        side.reveal.state.configure(true, false, false);
+        assert_eq!(
+            side.keyboard_rows().collect::<Vec<_>>(),
+            vec![SideHit::Favorite(0), SideHit::Favorite(2)],
+        );
     }
 }

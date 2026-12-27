@@ -618,6 +618,9 @@ fn nc_hit(hwnd: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
             Ok(rects) => hit_test(&geometry, pt.x, pt.y, maximized, &rects),
             Err(_) => hit_test(&geometry, pt.x, pt.y, maximized, &[]),
         });
+        if hit == Hit::Caption && with_app(|a| a.over_sidebar(pt)).unwrap_or(false) {
+            return LRESULT(HTCLIENT as isize);
+        }
         LRESULT(native_hit(hit) as isize)
     }
 }
@@ -710,6 +713,7 @@ unsafe extern "system" fn dispatch_window_message(
     if let Some(result) = uia::message(hwnd, msg, wp, lp) {
         return result;
     }
+    sidebar::observe(msg, wp, lp);
     if let Some(result) = frame::message(hwnd, msg, wp, lp) {
         return result;
     }
@@ -766,20 +770,28 @@ unsafe extern "system" fn dispatch_window_message(
             return result;
         }
     }
+    let sidebar_first = sidebar::pointer_priority(hwnd, msg, lp);
     // The search icon and padding belong to the focused EDIT too. Releasing
     // focus here would interrupt composition and uncover buttons mid-click.
-    if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) && search::keep_edit_focus(screen_point(lp))
+    if !sidebar_first
+        && matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
+        && search::keep_edit_focus(screen_point(lp))
     {
         return LRESULT(0);
     }
     // A native EDIT does not lose focus when a painted control is clicked.
     // Run before sidebar/tab/preview interceptors, outside any APP borrow.
     if host::mouse_down(msg)
-        && !nav_completion::keep_edit_focus(screen_point(lp))
+        && (sidebar_first || !nav_completion::keep_edit_focus(screen_point(lp)))
         && !(matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
             && with_app(|a| a.over_tag_dot(screen_point(lp))).unwrap_or(false))
     {
         host::release_native_edit_focus(hwnd);
+    }
+    if sidebar_first {
+        if let Some(result) = sidebar::message(hwnd, msg, wp, lp) {
+            return result;
+        }
     }
     if !tool::TOOL_THREAD.get() {
         if let Some(result) = nav_popup::message(hwnd, msg, wp, lp) {

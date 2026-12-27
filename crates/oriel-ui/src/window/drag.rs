@@ -3,6 +3,7 @@
 //! the pane through `with_app` (never across an OLE call); the drag source runs
 //! `SHDoDragDrop` with no App borrow held (its modal loop dispatches our messages and,
 //! for drops on our own window, calls our drop target).
+use super::sidebar::DropTarget;
 use super::*;
 use crate::pane::drag::{TIMER_DRAG_SCROLL, TIMER_SPRING, WM_DROP_RUN};
 use oriel_core::catalogue::Key;
@@ -63,13 +64,27 @@ impl Handler {
         }
         self.text_only.get().then(Feedback::refused)
     }
-    fn sidebar_feedback(&self, a: &mut App, p: [f32; 2], bin: bool, allowed: u32) -> Feedback {
-        if a.sidebar_favorite_drop(p) {
+    fn sidebar_feedback(
+        &self,
+        a: &mut App,
+        target: DropTarget,
+        keys: Keys,
+        allowed: u32,
+    ) -> Feedback {
+        a.shelf_drag_hover(false, false);
+        a.cancel_tab_hover();
+        a.tabs.ole_strip = false;
+        if self.text_only.get() || a.strip_blocked() || a.help.is_some() {
             a.sidebar_drop_hot(false);
-            a.cancel_tab_hover();
-            a.tabs.ole_strip = false;
-            if !a.strip_blocked()
-                && allowed & DROPEFFECT_LINK != 0
+            return Feedback::refused();
+        }
+        if let DropTarget::Drive(root) = target {
+            a.sidebar_drop_hot(false);
+            return a.with_pane(|pane, _| pane.sidebar_drive_feedback(&root, keys, allowed));
+        }
+        if matches!(target, DropTarget::Favorites) {
+            a.sidebar_drop_hot(false);
+            if allowed & DROPEFFECT_LINK != 0
                 && self.folders.borrow().get().is_some_and(|v| !v.is_empty())
             {
                 return Feedback {
@@ -83,7 +98,7 @@ impl Handler {
             }
             return Feedback::refused();
         }
-        sidebar_feedback(a, bin, allowed)
+        sidebar_feedback(a, matches!(target, DropTarget::Bin), allowed)
     }
     fn client(&self, screen: [i32; 2]) -> [f32; 2] {
         let mut p = POINT {
@@ -114,18 +129,24 @@ impl DropHandler for Handler {
             });
         let p = self.client(point);
         with_app(|a| {
+            a.sidebar_files_dragged(p);
+            if let Some(target) = a.sidebar_drop_hit(p) {
+                a.with_pane(|pane, ctx| {
+                    pane.begin_drop_session(ctx, paths, allowed);
+                    pane.drag_outside_pane(ctx);
+                });
+                return self.sidebar_feedback(
+                    a,
+                    target,
+                    keys,
+                    if paths.is_empty() { 0 } else { allowed },
+                );
+            }
             if let Some(feedback) = self.shelf_feedback(a, p, allowed) {
                 if !self.text_only.get() {
                     a.with_pane(|pane, ctx| pane.begin_drop_session(ctx, paths, allowed));
                 }
                 return feedback;
-            }
-            if let Some(bin) = a.sidebar_drop_hit(p) {
-                a.with_pane(|pane, ctx| {
-                    pane.begin_drop_session(ctx, paths, allowed);
-                    pane.drag_outside_pane(ctx);
-                });
-                return self.sidebar_feedback(a, p, bin && !paths.is_empty(), allowed);
             }
             a.sidebar_drop_hot(false);
             let target = drop_target(a, p);
@@ -143,13 +164,14 @@ impl DropHandler for Handler {
     fn over(&self, point: [i32; 2], keys: Keys, allowed: u32) -> Feedback {
         let p = self.client(point);
         with_app(|a| {
-            if let Some(feedback) = self.shelf_feedback(a, p, allowed) {
-                return feedback;
-            }
-            if let Some(bin) = a.sidebar_drop_hit(p) {
+            a.sidebar_files_dragged(p);
+            if let Some(target) = a.sidebar_drop_hit(p) {
                 clear_drop_pane(a);
                 a.with_pane(|pane, ctx| pane.drag_outside_pane(ctx));
-                return self.sidebar_feedback(a, p, bin, allowed);
+                return self.sidebar_feedback(a, target, keys, allowed);
+            }
+            if let Some(feedback) = self.shelf_feedback(a, p, allowed) {
+                return feedback;
             }
             a.sidebar_drop_hot(false);
             let target = drop_target(a, p);
@@ -172,6 +194,7 @@ impl DropHandler for Handler {
     fn leave(&self) {
         let released = platform::buttons_released();
         with_app(|a| {
+            a.recheck_sidebar_cursor();
             a.shelf_drag_hover(false, false);
             a.sidebar_drop_hot(false);
             a.cancel_tab_hover();
@@ -186,7 +209,9 @@ impl DropHandler for Handler {
     fn drop_files(&self, paths: &[PathBuf], point: [i32; 2], keys: Keys, allowed: u32) -> u32 {
         let p = self.client(point);
         with_app(|a| {
-            let shelf = a.over_shelf(p);
+            a.sidebar_files_dropped(p);
+            let side = a.sidebar_drop_hit(p);
+            let shelf = side.is_none() && a.over_shelf(p);
             a.shelf_drag_hover(false, false);
             a.cancel_tab_hover();
             a.tabs.ole_strip = false;
@@ -206,11 +231,18 @@ impl DropHandler for Handler {
                 }
                 return 0;
             }
-            if let Some(bin) = a.sidebar_drop_hit(p) {
-                if a.sidebar_favorite_drop(p)
-                    && allowed & DROPEFFECT_LINK != 0
-                    && !a.strip_blocked()
-                {
+            if let Some(target) = side {
+                clear_drop_pane(a);
+                if a.strip_blocked() || a.help.is_some() {
+                    a.with_pane(|pane, ctx| pane.drag_leave(ctx, false));
+                    return dnd::DROPEFFECT_NONE;
+                }
+                if let DropTarget::Drive(root) = target {
+                    return a.with_pane(|pane, ctx| {
+                        pane.sidebar_drive_drop(ctx, paths, root, keys, allowed)
+                    });
+                }
+                if matches!(target, DropTarget::Favorites) && allowed & DROPEFFECT_LINK != 0 {
                     let folders = self.folders.borrow();
                     let dirs = folders.get().map(Vec::as_slice).unwrap_or_default();
                     for path in dirs {
@@ -219,7 +251,7 @@ impl DropHandler for Handler {
                     a.with_pane(|pane, ctx| pane.drag_leave(ctx, false));
                     return if dirs.is_empty() { 0 } else { DROPEFFECT_LINK };
                 }
-                if bin && allowed & DROPEFFECT_MOVE != 0 && !a.strip_blocked() {
+                if matches!(target, DropTarget::Bin) && allowed & DROPEFFECT_MOVE != 0 {
                     return a.with_pane(|pane, ctx| pane.sidebar_recycle(ctx, paths));
                 }
                 a.with_pane(|pane, ctx| pane.drag_leave(ctx, false));
@@ -265,8 +297,6 @@ fn clear_drop_pane(a: &mut App) {
 }
 
 fn sidebar_feedback(a: &mut App, bin: bool, allowed: u32) -> Feedback {
-    a.tabs.ole_strip = false;
-    a.cancel_tab_hover();
     let hot = bin && allowed & DROPEFFECT_MOVE != 0 && !a.strip_blocked();
     a.sidebar_drop_hot(hot);
     if hot {

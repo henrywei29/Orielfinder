@@ -8,6 +8,9 @@ pub const DEFAULT_WIDTH: f32 = 200.0;
 pub const MIN_WIDTH: f32 = 150.0;
 pub const MAX_WIDTH: f32 = 400.0;
 pub const SPLITTER: f32 = 6.0;
+/// Total width of the icon rail that replaces the collapsed sidebar.
+pub const RAIL: f32 = 56.0;
+pub(crate) const RAIL_ROW: f32 = 38.0;
 pub const DEBOUNCE_MS: u64 = 1000;
 
 pub fn clamp_width(width: f64) -> f32 {
@@ -112,6 +115,7 @@ pub struct Show {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SideHit {
+    Toggle,
     Home,
     TagDot(usize),
     ColorLabelsToggle,
@@ -152,8 +156,16 @@ impl SideHit {
     }
 }
 
+/// Icon rows of the rail, as offsets from the start of the scrollable content.
+#[derive(Clone)]
+struct Rail {
+    rows: Vec<(SideHit, f32)>,
+    lines: Vec<f32>,
+}
+
 #[derive(Clone)]
 pub struct SidebarLayout {
+    rail: Option<Rail>,
     row_scale: f32,
     pub viewport: [f32; 4],
     pub header_line: Option<f32>,
@@ -177,14 +189,20 @@ impl SidebarLayout {
         row_scale: f32,
     ) -> Self {
         let row_scale = row_scale.max(1.);
+        // Keep the pin accessible even when the Home shortcut is disabled.
         let mut layout = Self::compute(
             width,
             height / row_scale,
             scroll / row_scale,
             expanded,
-            show,
+            Show {
+                home: true,
+                dots: show.home && show.dots,
+                ..show
+            },
             drive_count,
         );
+        layout.show.home = show.home;
         layout.scale_y(row_scale);
         layout.row_scale = row_scale;
         layout
@@ -244,6 +262,7 @@ impl SidebarLayout {
         let max_scroll = (content + separator + bin_height - (bottom - top)).max(0.);
         let scroll = scroll.clamp(0.0, max_scroll);
         Self {
+            rail: None,
             row_scale: 1.,
             viewport: [0.0, top, width, bottom],
             header_line: show.home.then_some(top - 1.),
@@ -256,8 +275,84 @@ impl SidebarLayout {
         }
     }
 
+    /// The collapsed sidebar: the narrow icon bar (`RAIL`) or the slid-out panel
+    /// showing names beside the same fixed icons. Collapsed groups are listed too,
+    /// because there are no captions to expand them with.
+    pub fn rail(
+        width: f32,
+        height: f32,
+        scroll: f32,
+        show: Show,
+        favorites: &[usize],
+        drive_count: usize,
+        row_scale: f32,
+    ) -> Self {
+        let width = width.max(RAIL);
+        let scale = row_scale.max(1.);
+        let pitch = RAIL_ROW * scale;
+        let (mut rows, mut lines, mut content) = (Vec::new(), Vec::new(), 0.);
+        for section in show.sections {
+            let items: Vec<usize> = match section {
+                Section::Favorites if show.favorites.is_some() => favorites.to_vec(),
+                Section::Drives if show.drives => (0..drive_count).collect(),
+                Section::Cloud => (0..show.cloud.unwrap_or(0)).collect(),
+                _ => Vec::new(),
+            };
+            if !items.is_empty() && content > 0. {
+                lines.push(content + 5.);
+                content += 10.;
+            }
+            for index in items {
+                rows.push((section.item(index), content));
+                content += pitch;
+            }
+        }
+        let top = 49. * scale;
+        let bottom_line = (height - pitch - 9.).max(0.);
+        let group_line = show.bin.then_some(bottom_line - pitch - 10.);
+        let bottom = group_line.unwrap_or(bottom_line).max(top);
+        let max_scroll = (content - (bottom - top)).max(0.);
+        Self {
+            rail: Some(Rail { rows, lines }),
+            row_scale: scale,
+            viewport: [0., top, width, bottom],
+            header_line: Some(top - 1.),
+            group_line,
+            bottom_line,
+            scroll: scroll.clamp(0., max_scroll),
+            max_scroll,
+            blocks: [None; 5],
+            show,
+        }
+    }
+    /// Icon rows inside the scrolling part of the rail; empty for the full sidebar.
+    pub fn rail_rows(&self) -> impl Iterator<Item = SideHit> + '_ {
+        self.rail.iter().flat_map(|r| r.rows.iter().map(|r| r.0))
+    }
+    pub fn rail_lines(&self) -> impl Iterator<Item = f32> + '_ {
+        let top = self.viewport[1] - self.scroll;
+        self.rail
+            .iter()
+            .flat_map(move |r| r.lines.iter().map(move |y| top + y))
+    }
+    fn rail_rect(&self, rail: &Rail, item: SideHit) -> Option<[f32; 4]> {
+        let cell = |y: f32| [8., y, self.viewport[2] - 8., y + RAIL_ROW * self.row_scale];
+        Some(match item {
+            SideHit::Toggle => [14., 12. * self.row_scale, 42., 40. * self.row_scale],
+            SideHit::Bin => cell(self.group_line? + 5.),
+            SideHit::Settings => cell(self.bottom_line + 5.),
+            _ => {
+                let row = rail.rows.iter().find(|r| r.0 == item)?;
+                cell(self.viewport[1] - self.scroll + row.1)
+            }
+        })
+    }
+
     pub fn rect(&self, item: SideHit) -> Option<[f32; 4]> {
         use SideHit::*;
+        if let Some(rail) = &self.rail {
+            return self.rail_rect(rail, item);
+        }
         let scale = self.row_scale;
         let top = self.viewport[1] - self.scroll;
         let row = |y, h| [4., y, self.viewport[2] - 4., y + h * scale];
@@ -270,7 +365,14 @@ impl SidebarLayout {
             ]
         };
         match item {
-            Home if self.show.home => Some(row(12.0 * scale, 28.0)),
+            Toggle => {
+                let [_, t, r, b] = row(12. * scale, 28.);
+                Some([r - 28., t, r, b])
+            }
+            Home if self.show.home => {
+                let [l, t, r, b] = row(12. * scale, 28.);
+                Some([l, t, r - 32., b])
+            }
             TagDot(i) if self.show.home && self.show.dots && i < 8 => {
                 let w = self.viewport[2] / 8.;
                 Some([w * i as f32, 42. * scale, w * (i + 1) as f32, 68. * scale])
@@ -306,7 +408,12 @@ impl SidebarLayout {
 
     pub fn visible_rect(&self, item: SideHit) -> Option<[f32; 4]> {
         let mut rect = self.rect(item)?;
-        if matches!(
+        if self.rail.is_some() {
+            if item.section().is_some() {
+                rect[1] = rect[1].max(self.viewport[1]);
+                rect[3] = rect[3].min(self.viewport[3]);
+            }
+        } else if matches!(
             item,
             SideHit::FavoritesCaption
                 | SideHit::ColorLabel(_)
@@ -322,7 +429,7 @@ impl SidebarLayout {
         ) {
             rect[1] = rect[1].max(self.viewport[1]);
             rect[3] = rect[3].min(self.viewport[3]);
-        } else if matches!(item, SideHit::Home | SideHit::TagDot(_)) {
+        } else if matches!(item, SideHit::Toggle | SideHit::Home | SideHit::TagDot(_)) {
             rect[3] = rect[3].min(self.bottom_line);
         }
         (rect[3] > rect[1]).then_some(rect)
@@ -334,6 +441,12 @@ impl SidebarLayout {
             self.visible_rect(h)
                 .is_some_and(|[l, t, r, b]| x >= l && x < r && y >= t && y < b)
         };
+        if self.rail.is_some() {
+            return [Toggle, Bin, Settings]
+                .into_iter()
+                .chain(self.rail_rows())
+                .find(contains);
+        }
         if self.in_viewport([x, y]) {
             for s in self.visible_sections() {
                 let (offset, count) = self.blocks[s as usize]?;
@@ -354,6 +467,7 @@ impl SidebarLayout {
             return Some(Bin).filter(contains);
         }
         [
+            Toggle,
             Home,
             TagDot((x / (self.viewport[2] / 8.)).floor() as usize),
             Help,

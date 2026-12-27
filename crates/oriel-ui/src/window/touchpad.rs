@@ -263,6 +263,7 @@ impl App {
         let xy = [point.x as f32, point.y as f32];
         let tab = self.win.panes.active_tab();
         if self.tool.is_some()
+            || self.over_sidebar(point)
             || self.strip_blocked()
             || self.help.is_some()
             || self.palette.is_open()

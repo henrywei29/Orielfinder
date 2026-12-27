@@ -167,6 +167,38 @@ pub fn description(
     }
 }
 
+// A drive row already provides its root. Compare drive letters without probing
+// volumes in DragOver; archive sources still only advertise copy.
+fn drive_feedback(
+    strings: &crate::strings::Strings,
+    paths: &[PathBuf],
+    root: &Path,
+    keys: Keys,
+    allowed: u32,
+    archive: bool,
+) -> Feedback {
+    let Some(first) = paths.first() else {
+        return Feedback::refused();
+    };
+    if oriel_fs::route::write_gate(root).is_err() {
+        return Feedback::refused();
+    }
+    let effect = if archive {
+        allowed & DROPEFFECT_COPY
+    } else {
+        dnd::resolve_effect(keys, same_or_under(first, root), allowed)
+    };
+    let refused = refusal(paths, root, effect);
+    Feedback {
+        effect: if refused.is_none() {
+            effect
+        } else {
+            DROPEFFECT_NONE
+        },
+        description: description(strings, effect, refused, &display_name(root)),
+    }
+}
+
 /// Spring folder key: the Miller column and the hovered folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpringKey {
@@ -641,6 +673,43 @@ impl Pane<'_> {
         );
         self.end_drop_session(ctx);
         if drop_spec(effect, paths.to_vec(), dest).is_some_and(|spec| self.queue_drop(ctx, spec)) {
+            effect
+        } else {
+            DROPEFFECT_NONE
+        }
+    }
+    pub(crate) fn sidebar_drive_feedback(&self, root: &Path, keys: Keys, allowed: u32) -> Feedback {
+        let Some(s) = &self.w.drag.session else {
+            return Feedback::refused();
+        };
+        drive_feedback(
+            self.s.model.strings,
+            &s.paths,
+            root,
+            keys,
+            allowed,
+            s.archive,
+        )
+    }
+    pub(crate) fn sidebar_drive_drop(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+        paths: &[PathBuf],
+        root: PathBuf,
+        keys: Keys,
+        allowed: u32,
+    ) -> u32 {
+        self.end_drop_session(ctx);
+        let effect = drive_feedback(
+            self.s.model.strings,
+            paths,
+            &root,
+            keys,
+            allowed,
+            oriel_fs::archive::staging::contains_archive(paths),
+        )
+        .effect;
+        if drop_spec(effect, paths.to_vec(), root).is_some_and(|spec| self.queue_drop(ctx, spec)) {
             effect
         } else {
             DROPEFFECT_NONE

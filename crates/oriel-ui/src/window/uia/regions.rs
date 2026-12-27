@@ -118,6 +118,9 @@ pub(in crate::window) fn cycle(app: &mut App, reverse: bool) -> bool {
     app.blur_shelf_keyboard();
     match region {
         Region::Chrome(surface) => {
+            if surface == Surface::Sidebar {
+                app.reveal_for_keyboard();
+            }
             chrome::focus_first(app, surface);
         }
         Region::Address => {

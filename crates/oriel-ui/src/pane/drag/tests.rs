@@ -445,3 +445,34 @@ fn press_on_a_selected_item_defers_its_click() {
     assert!(!Pane::defer_click(&m, Some(Item::Up), 0));
     assert!(!Pane::defer_click(&m, None, 0));
 }
+
+#[test]
+fn sidebar_drive_drop_respects_modifiers_archive_and_refusal() {
+    let dest = Path::new(r"D:\");
+    let paths = [PathBuf::from(r"D:\folder\demo.txt")];
+    let effect = |paths: &[PathBuf], keys, archive| {
+        drive_feedback(
+            &crate::strings::EN,
+            paths,
+            dest,
+            Keys::from_state(keys),
+            DROPEFFECT_MOVE | DROPEFFECT_COPY | DROPEFFECT_LINK,
+            archive,
+        )
+        .effect
+    };
+    assert_eq!(effect(&paths, 0, false), DROPEFFECT_MOVE);
+    assert_eq!(effect(&paths, 8, false), DROPEFFECT_COPY);
+    assert_eq!(effect(&paths, 32, false), DROPEFFECT_LINK);
+    assert_eq!(effect(&paths, 4, true), DROPEFFECT_COPY);
+    assert_eq!(
+        effect(&[PathBuf::from(r"E:\demo.txt")], 0, false),
+        DROPEFFECT_COPY
+    );
+    assert_eq!(
+        effect(&[PathBuf::from(r"D:\demo.txt")], 4, false),
+        DROPEFFECT_NONE
+    );
+    assert_eq!(effect(&[dest.to_owned()], 8, false), DROPEFFECT_NONE);
+    assert_eq!(effect(&[], 0, false), DROPEFFECT_NONE);
+}

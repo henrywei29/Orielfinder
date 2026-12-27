@@ -49,6 +49,7 @@ struct EditFont {
     family: String,
     line_height: i32,
     line: Option<(Rect, f32)>,
+    sidebar_clip: Option<[i32; 3]>,
 }
 // A main window and its Quick Look editors share a UI thread. Weak references
 // let an asset notification remeasure live children without owning their HWNDs
@@ -65,6 +66,62 @@ pub(super) fn refresh_fonts() {
         }
     }
 }
+/// Clip only our main-window editors. The password field owns its own region.
+pub(super) fn clip_sidebar(parent: HWND, edge: i32) {
+    let fonts = SHARED.with_borrow(|fonts| fonts.clone());
+    for font in fonts.into_iter().filter_map(|f| f.upgrade()) {
+        let Ok(editor) = font.try_borrow() else {
+            continue;
+        };
+        let hwnd = editor.hwnd;
+        // SAFETY: all editors are weakly registered by this UI thread. No APP
+        // borrow is held. SetWindowRgn takes ownership only on success.
+        unsafe {
+            if GetParent(hwnd).ok() != Some(parent)
+                || GetWindowLongW(hwnd, GWL_STYLE) & ES_PASSWORD != 0
+            {
+                continue;
+            }
+            let mut bounds = RECT::default();
+            if GetWindowRect(hwnd, &mut bounds).is_err() {
+                continue;
+            }
+            let mut origin = POINT {
+                x: bounds.left,
+                y: bounds.top,
+            };
+            if !ScreenToClient(parent, &mut origin).as_bool() {
+                continue;
+            }
+            let cut = if edge == 0 {
+                0
+            } else {
+                (edge - origin.x).max(0)
+            };
+            let width = bounds.right - bounds.left;
+            let clip = (cut > 0).then_some([cut.min(width), width, bounds.bottom - bounds.top]);
+            if clip == editor.sidebar_clip {
+                continue;
+            }
+            drop(editor);
+            let region = if let Some([left, right, bottom]) = clip {
+                let region = CreateRectRgn(left, 0, right, bottom);
+                if region.is_invalid() {
+                    continue;
+                }
+                region
+            } else {
+                HRGN::default()
+            };
+            if SetWindowRgn(hwnd, region, true) != 0 {
+                font.borrow_mut().sidebar_clip = clip;
+            } else if !region.is_invalid() {
+                let _ = DeleteObject(region);
+            }
+        }
+    }
+}
+
 /// Subclass procedure of a hosted EDIT.
 pub(super) type SubclassProc =
     unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM, usize, usize) -> LRESULT;
@@ -167,6 +224,7 @@ impl EditHost {
             family: "Segoe UI".into(),
             line_height: 0,
             line: None,
+            sidebar_clip: None,
         };
         if let Err(error) = font.set_font(dpi) {
             // SAFETY: unwind only the child this constructor owns, before font drop.

@@ -33,6 +33,7 @@ impl Strings {
             "span.view.list" => self.t(Key::Text_ListView),
             "span.view.icon" => self.t(Key::Text_IconView),
             "span.view.splitView" => self.t(Key::Text_ToggleSplitView),
+            "span.view.sidebar" => self.t(Key::Text_ToggleSidebar),
             "span.view.preview" => self.t(Key::Text_TogglePreview),
             "span.view.equalizeColumns" => self.t(Key::Shortcut_EqualizeColumns),
             "span.view.autoFitColumns" => self.t(Key::Text_AutoFitColumns),

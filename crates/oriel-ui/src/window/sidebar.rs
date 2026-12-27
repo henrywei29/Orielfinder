@@ -14,9 +14,11 @@ use oriel_shell::{
 use std::time::Instant;
 
 use oriel_core::tags::{label_uri, COLORS, DOT_COLORS};
+mod collapse;
 mod favorite_rows;
 mod paint;
 mod reorder;
+mod reveal;
 mod services;
 #[cfg(not(feature = "release"))]
 mod test_hook;
@@ -24,8 +26,16 @@ mod test_hook;
 pub(super) const WM_SIDEBAR: u32 = WM_APP + 49;
 // Workers post with WPARAM 0. This payload queues native child repositioning.
 const SYNC_HOSTS: usize = 1;
+const CLIP_HOSTS: usize = 3;
 const TIMER_TOOLTIP: usize = 28;
 const TOOLTIP_MS: u32 = 600;
+
+pub(super) enum DropTarget {
+    Favorites,
+    Drive(std::path::PathBuf),
+    Bin,
+    Blocked,
+}
 
 struct Press {
     hit: Option<SideHit>,
@@ -50,11 +60,13 @@ struct AccessibilityKey {
     dpi: u32,
     favorite: Option<usize>,
     label: Option<usize>,
+    rail: Option<(f32, Option<SideHit>)>,
     focused: bool,
 }
 pub(super) struct SidebarState {
     uia_key: Option<AccessibilityKey>,
     width: f32,
+    reveal: reveal::Reveal,
     pub(super) visible: bool,
     favorites: favorite_rows::Favorites,
     expanded: bool,
@@ -62,6 +74,9 @@ pub(super) struct SidebarState {
     dots_enabled: bool,
     show: Show,
     scroll: f32,
+    rail_scroll: f32,
+    /// Row of the current folder, shown in the rail.
+    current: Option<SideHit>,
     drives: Vec<DriveInfo>,
     cloud_drives: Vec<DriveInfo>,
     network_drives: Vec<DriveInfo>,
@@ -130,6 +145,7 @@ impl SidebarState {
                             .sidebar_default_width(),
                     )),
             ),
+            reveal: reveal::Reveal::new(settings),
             visible: true,
             favorites: Default::default(),
             expanded: flag("SidebarLocalExpanded"),
@@ -152,6 +168,8 @@ impl SidebarState {
                 bin: flag("SidebarShowRecycleBin"),
             },
             scroll: 0.0,
+            rail_scroll: 0.0,
+            current: None,
             drives: Vec::new(),
             cloud_drives: Vec::new(),
             network_drives: Vec::new(),
@@ -179,8 +197,11 @@ impl SidebarState {
         }
     }
 
+    /// Width the sidebar takes from the content: the full panel or the icon rail.
     pub(super) fn width(&self) -> Option<f32> {
-        self.visible.then_some(self.width)
+        let rail = crate::sidebar::RAIL - crate::sidebar::SPLITTER;
+        self.visible
+            .then(|| self.reveal.state.layout_width(self.width).unwrap_or(rail))
     }
 
     pub(super) fn close(&mut self, slot: &AtomicIsize) {
@@ -203,6 +224,31 @@ impl SidebarState {
     }
 
     fn layout(&self, height: f32) -> SidebarLayout {
+        if !self.collapsed() {
+            return self.full_layout(height);
+        }
+        // Nested folders look the same as their parents without a caption.
+        let rows = self.favorites.rows.iter().enumerate();
+        let favorites: Vec<_> = rows.filter(|r| r.1.depth == 0).map(|r| r.0).collect();
+        let width = if self.icons_only() {
+            crate::sidebar::RAIL
+        } else {
+            self.width
+        };
+        SidebarLayout::rail(
+            width,
+            height,
+            self.rail_scroll,
+            self.show,
+            &favorites,
+            self.drives.len(),
+            Self::row_scale(),
+        )
+    }
+    fn row_scale() -> f32 {
+        (26. + appearance_assets::metrics().level() as f32) / 26.
+    }
+    fn full_layout(&self, height: f32) -> SidebarLayout {
         SidebarLayout::compute_scaled(
             self.width,
             height,
@@ -210,7 +256,7 @@ impl SidebarState {
             self.expanded,
             self.show,
             self.drives.len(),
-            (26. + appearance_assets::metrics().level() as f32) / 26.,
+            Self::row_scale(),
         )
     }
 
@@ -219,6 +265,24 @@ impl SidebarState {
             || self.splitter.is_some()
             || self.drag.is_some()
             || self.release_pending
+    }
+
+    fn wants_delayed_tooltip(&self, hit: Option<SideHit>) -> bool {
+        self.shown()
+            && (matches!(
+                hit,
+                Some(
+                    SideHit::Toggle
+                        | SideHit::TagDot(_)
+                        | SideHit::ColorLabel(_)
+                        | SideHit::Favorite(_)
+                        | SideHit::Drive(_)
+                        | SideHit::Cloud(_)
+                        | SideHit::Network(_)
+                        | SideHit::Workspace
+                        | SideHit::Help
+                )
+            ) || (hit == Some(SideHit::Settings) && self.pinned()))
     }
 }
 
@@ -232,6 +296,7 @@ impl App {
             return Vec::new();
         }
         let s = self.win.active().model.strings;
+        let collapsed = self.sidebar.collapsed();
         let l = self.sidebar_layout();
         let root = ElementInfo::new(
             Surface::Sidebar,
@@ -242,7 +307,7 @@ impl App {
             [
                 0.,
                 0.,
-                self.sidebar.width,
+                l.viewport[2],
                 self.geometry.height as f32 / self.sidebar_scale(),
             ],
         );
@@ -266,8 +331,12 @@ impl App {
         )
         .parent(Surface::Sidebar, 0, 0);
         let mut out = vec![root];
-        out.extend([tree, tags]);
+        out.push(tree);
+        if !collapsed {
+            out.push(tags);
+        }
         let mut hits = vec![
+            SideHit::Toggle,
             SideHit::Home,
             SideHit::ColorLabelsToggle,
             SideHit::FavoritesCaption,
@@ -291,6 +360,14 @@ impl App {
                 continue;
             };
             let (code, name, help, path, expanded, selected) = match hit {
+                SideHit::Toggle => (
+                    50,
+                    s.t(self.sidebar.toggle_label()).into(),
+                    String::new(),
+                    None,
+                    Some(self.sidebar.pinned()),
+                    false,
+                ),
                 SideHit::Home => (
                     1,
                     s.t(Key::Home).into(),
@@ -388,9 +465,7 @@ impl App {
                         s.favorite_name(kind, &row.folder.name).into(),
                         path.display().to_string(),
                         Some(path.as_path()),
-                        self.sidebar
-                            .favorites
-                            .chevron(path)
+                        (!collapsed && self.sidebar.favorites.chevron(path))
                             .then(|| self.sidebar.favorites.expanded.contains(path)),
                         *path == self.win.active().navigation.current,
                     )
@@ -444,6 +519,7 @@ impl App {
             e = e.parent(
                 Surface::Sidebar,
                 match hit {
+                    _ if collapsed => 0,
                     SideHit::Favorite(_) => 3,
                     SideHit::Drive(_) => 4,
                     SideHit::Cloud(_) => 5,
@@ -456,14 +532,15 @@ impl App {
             if matches!(hit, SideHit::TagDot(_)) {
                 e = e.parent(Surface::Sidebar, 0, 2);
             } else if !unified_button(hit)
-                && !matches!(
-                    hit,
-                    SideHit::Favorite(_)
-                        | SideHit::Drive(_)
-                        | SideHit::Cloud(_)
-                        | SideHit::Network(_)
-                        | SideHit::ColorLabel(_)
-                )
+                && (collapsed
+                    || !matches!(
+                        hit,
+                        SideHit::Favorite(_)
+                            | SideHit::Drive(_)
+                            | SideHit::Cloud(_)
+                            | SideHit::Network(_)
+                            | SideHit::ColorLabel(_)
+                    ))
             {
                 e = e.parent(Surface::Sidebar, 0, 1);
             }
@@ -501,6 +578,12 @@ impl App {
             }
             out.push(e);
         }
+        // The panel is uncovered from left to right while it slides out.
+        let edge = self.sidebar_columns().sidebar.right as f32 / self.sidebar_scale();
+        for element in &mut out {
+            element.rect[0] = element.rect[0].min(edge);
+            element.rect[2] = element.rect[2].min(edge);
+        }
         out[1..].sort_by(|a, b| {
             a.rect[1]
                 .total_cmp(&b.rect[1])
@@ -510,6 +593,7 @@ impl App {
     }
     pub(super) fn activate_sidebar_element(&mut self, hit: SideHit, expand: Option<bool>) {
         let current = match hit {
+            SideHit::Toggle => Some(self.sidebar.pinned()),
             SideHit::GroupToggle => Some(self.sidebar.expanded),
             SideHit::CloudToggle => Some(self.sidebar.show.cloud_expanded),
             SideHit::NetworkCaption => Some(self.sidebar.show.network_expanded),
@@ -567,11 +651,10 @@ impl App {
     }
 
     pub(super) fn sidebar_columns(&self) -> ShellColumns {
-        ShellColumns::compute(
+        self.sidebar.hit_columns(
             self.geometry.width,
             self.geometry.height,
             self.g.dpi() as u32,
-            self.sidebar.width(),
         )
     }
 
@@ -585,8 +668,20 @@ impl App {
     }
 
     pub(super) fn workspace_anchor(&self) -> Option<[i32; 2]> {
+        if !self.sidebar.shown() {
+            return None;
+        }
         let [left, _, _, bottom] = self.sidebar_layout().visible_rect(SideHit::Workspace)?;
         Some([left, bottom].map(|dip| (dip * self.sidebar_scale()).round() as i32))
+    }
+
+    fn keep_sidebar_scroll(&mut self) {
+        let height = self.geometry.height as f32 / self.sidebar_scale();
+        self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar.full_layout(height));
+        if self.sidebar.collapsed() {
+            self.sidebar.rail_scroll =
+                keep_scroll(self.sidebar.rail_scroll, &self.sidebar.layout(height));
+        }
     }
 
     pub(super) fn client_dimensions(&self) -> (i32, i32) {
@@ -599,30 +694,38 @@ impl App {
         self.geometry = update_shell_geometry(size, self.g.dpi() as u32, width);
         relayout(self);
         self.relayout_command_bar();
-        self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
+        self.keep_sidebar_scroll();
         if self.sidebar.tooltip.take().is_some() {
             self.clear_sidebar_hover();
         }
     }
 
-    #[cfg(not(feature = "release"))]
     fn defer_sidebar_hosts(&self) {
         let _ = platform::post_with(self.hwnd, WM_SIDEBAR, SYNC_HOSTS);
     }
 
-    pub(super) fn sidebar_favorite_drop(&self, px: [f32; 2]) -> bool {
-        let scale = self.sidebar_scale();
-        self.sidebar.visible
-            && matches!(
-                self.sidebar_layout().hit(px[0] / scale, px[1] / scale),
-                Some(SideHit::FavoritesCaption | SideHit::Favorite(_))
-            )
-    }
-    pub(super) fn sidebar_drop_hit(&self, px: [f32; 2]) -> Option<bool> {
+    pub(super) fn sidebar_drop_hit(&self, px: [f32; 2]) -> Option<DropTarget> {
+        use oriel_shell::home::DriveKind;
         let cols = self.sidebar_columns();
-        cols.sidebar.contains(px[0] as i32, px[1] as i32).then(|| {
-            let scale = self.sidebar_scale();
-            self.sidebar_layout().hit(px[0] / scale, px[1] / scale) == Some(SideHit::Bin)
+        let (x, y) = (px[0] as i32, px[1] as i32);
+        if cols.splitter.contains(x, y) {
+            return Some(DropTarget::Blocked);
+        }
+        if !cols.sidebar.contains(x, y) {
+            return None;
+        }
+        let scale = self.sidebar_scale();
+        let hit = self.sidebar_layout().hit(px[0] / scale, px[1] / scale);
+        Some(match hit {
+            Some(SideHit::FavoritesCaption | SideHit::Favorite(_)) => DropTarget::Favorites,
+            Some(SideHit::Bin) => DropTarget::Bin,
+            Some(SideHit::Drive(i)) => self
+                .sidebar
+                .drives
+                .get(i)
+                .filter(|d| matches!(d.kind, DriveKind::Fixed | DriveKind::Removable))
+                .map_or(DropTarget::Blocked, |d| DropTarget::Drive(d.root.clone())),
+            _ => DropTarget::Blocked,
         })
     }
 
@@ -647,22 +750,12 @@ impl App {
             );
             self.sidebar.tooltip = None;
             platform::kill_timer(self.hwnd, TIMER_TOOLTIP);
-            if matches!(
-                hit,
-                Some(
-                    SideHit::TagDot(_)
-                        | SideHit::ColorLabel(_)
-                        | SideHit::Favorite(_)
-                        | SideHit::Drive(_)
-                        | SideHit::Cloud(_)
-                        | SideHit::Network(_)
-                        | SideHit::Workspace
-                        | SideHit::Help
-                        | SideHit::Settings
-                )
-            ) && !self.sidebar.owns_pointer()
-            {
-                platform::set_timer(self.hwnd, TIMER_TOOLTIP, TOOLTIP_MS);
+            if !self.sidebar.owns_pointer() {
+                if self.sidebar.icons_only() {
+                    self.show_sidebar_tooltip();
+                } else if self.sidebar.wants_delayed_tooltip(hit) {
+                    platform::set_timer(self.hwnd, TIMER_TOOLTIP, TOOLTIP_MS);
+                }
             }
             changed(self, true);
         }
@@ -696,7 +789,11 @@ impl App {
         }
         self.sidebar.width = width;
         self.sidebar.text = None;
-        self.relayout_shell(self.client_dimensions());
+        if self.sidebar.pinned() {
+            self.relayout_shell(self.client_dimensions());
+        } else {
+            self.queue_sidebar_clip();
+        }
         changed(self, true);
         true
     }
@@ -715,11 +812,36 @@ impl App {
         }
     }
 
+    pub(in crate::window) fn reveal_sidebar_hit(&mut self, hit: SideHit) {
+        let scrollable = if self.sidebar.collapsed() {
+            hit.section().is_some()
+        } else {
+            hit.section().is_some() || hit == SideHit::Bin
+        };
+        if !scrollable {
+            return;
+        }
+        let layout = self.sidebar_layout();
+        let Some(rect) = layout.rect(hit) else {
+            return;
+        };
+        let delta = (rect[3] - layout.viewport[3]).max(0.) + (rect[1] - layout.viewport[1]).min(0.);
+        if delta != 0. {
+            self.scroll_sidebar(delta);
+            uia::chrome::invalidate_surface(uia::chrome::Surface::Sidebar);
+        }
+    }
+
     fn scroll_sidebar(&mut self, delta: f32) {
-        let scroll = keep_scroll(self.sidebar.scroll + delta, &self.sidebar_layout());
+        let layout = self.sidebar_layout();
+        let scroll = keep_scroll(layout.scroll + delta, &layout);
         self.clear_sidebar_hover();
-        if scroll != self.sidebar.scroll {
-            self.sidebar.scroll = scroll;
+        if scroll != layout.scroll {
+            if self.sidebar.collapsed() {
+                self.sidebar.rail_scroll = scroll;
+            } else {
+                self.sidebar.scroll = scroll;
+            }
             changed(self, true);
         }
     }
@@ -747,13 +869,13 @@ impl App {
         };
         self.check_sidebar_source(before);
         self.sidebar.text = None;
-        self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
+        self.keep_sidebar_scroll();
         changed(self, true);
     }
 
     pub(super) fn over_tag_dot(&self, point: POINT) -> bool {
         let scale = self.sidebar_scale();
-        self.sidebar.visible
+        self.sidebar_columns().sidebar.contains(point.x, point.y)
             && matches!(
                 self.sidebar_layout()
                     .hit(point.x as f32 / scale, point.y as f32 / scale),
@@ -790,6 +912,10 @@ impl App {
             return false;
         }
         let target = match hit {
+            SideHit::Toggle => {
+                self.toggle_sidebar();
+                return false;
+            }
             SideHit::TagDot(i) => {
                 let Some(&c) = DOT_COLORS.get(i) else {
                     return false;
@@ -824,7 +950,7 @@ impl App {
                 let expanded = !self.sidebar.show.labels_expanded;
                 self.tag_preference("ColorLabelsExpanded", expanded);
                 self.sidebar.label_focus = None;
-                self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
+                self.keep_sidebar_scroll();
                 changed(self, true);
                 return false;
             }
@@ -876,7 +1002,7 @@ impl App {
                 let before = self.sidebar.source_snapshot();
                 self.sidebar.expanded = !self.sidebar.expanded;
                 self.check_sidebar_source(before);
-                self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
+                self.keep_sidebar_scroll();
                 self.settings
                     .set_bool("SidebarLocalExpanded", self.sidebar.expanded);
                 self.save_sidebar_settings();
@@ -892,7 +1018,7 @@ impl App {
                     .set_bool("SidebarCloudExpanded", self.sidebar.show.cloud_expanded);
                 self.save_sidebar_settings();
                 self.sidebar.text = None;
-                self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
+                self.keep_sidebar_scroll();
                 self.clear_sidebar_hover();
                 changed(self, true);
                 "cloud_toggle".into()
@@ -991,7 +1117,7 @@ impl App {
             .set_bool("SidebarNetworkExpanded", self.sidebar.show.network_expanded);
         self.save_sidebar_settings();
         self.sidebar.text = None;
-        self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
+        self.keep_sidebar_scroll();
         self.clear_sidebar_hover();
         changed(self, true);
     }
@@ -1054,6 +1180,12 @@ impl App {
             return Some(effects);
         }
         if msg == WM_MOUSELEAVE {
+            // Windows follows the user's real cursor, so during a test it also
+            // reports a leave that the simulated cursor never made.
+            #[cfg(not(feature = "release"))]
+            if self.sidebar.tracking && self.sidebar.reveal.test_cursor_is_here() {
+                return Some(effects);
+            }
             let tracked = std::mem::take(&mut self.sidebar.tracking);
             self.clear_sidebar_hover();
             return (tracked || owns).then_some(effects);
@@ -1066,7 +1198,8 @@ impl App {
             self.invalidate_sidebar_press();
             return Some(effects);
         }
-        if !owns && (captured || blocked || self.over_progress(point)) {
+        if !owns && (captured || blocked || (!self.sidebar.overlay() && self.over_progress(point)))
+        {
             self.clear_sidebar_hover();
             return None;
         }
@@ -1081,7 +1214,7 @@ impl App {
             self.clear_sidebar_hover();
             return None;
         }
-        let [x, y] = [point.x as f32, point.y as f32].map(|px| px / self.sidebar_scale());
+        let [x, y] = [point.x, point.y].map(|px| px as f32 / self.sidebar_scale());
         let layout = self.sidebar_layout();
         let hit = if inside && !blocked {
             layout.hit(x, y)
@@ -1130,7 +1263,8 @@ impl App {
                     let chevron = if let SideHit::Favorite(i) = hit {
                         self.ui.input.keyboard_cues = false;
                         let row = &self.sidebar.favorites.rows[i];
-                        self.sidebar.favorites.chevron(&row.folder.path)
+                        !self.sidebar.collapsed()
+                            && self.sidebar.favorites.chevron(&row.folder.path)
                             && x < 28. + row.depth as f32 * 16.
                     } else {
                         false
@@ -1201,12 +1335,20 @@ impl App {
             return Some(IDC_SIZEWE);
         }
         let scale = self.sidebar_scale();
-        (cols.sidebar.contains(point.x, point.y)
-            && self
+        if !cols.sidebar.contains(point.x, point.y) {
+            return None;
+        }
+        Some(
+            if self
                 .sidebar_layout()
                 .hit(point.x as f32 / scale, point.y as f32 / scale)
-                .is_some())
-        .then_some(IDC_HAND)
+                .is_some()
+            {
+                IDC_HAND
+            } else {
+                IDC_ARROW
+            },
+        )
     }
 }
 
@@ -1319,6 +1461,49 @@ pub(super) fn cancel_reorder() -> bool {
     false
 }
 
+// Offer input over the sliding panel to the sidebar before the controls it covers.
+pub(super) fn pointer_priority(hwnd: HWND, msg: u32, lp: LPARAM) -> bool {
+    if !matches!(
+        msg,
+        WM_MOUSEMOVE
+            | WM_LBUTTONDOWN
+            | WM_LBUTTONUP
+            | WM_LBUTTONDBLCLK
+            | WM_RBUTTONDOWN
+            | WM_RBUTTONUP
+            | WM_MBUTTONDOWN
+            | WM_MBUTTONUP
+            | WM_MOUSEWHEEL
+            | WM_MOUSEHWHEEL
+    ) {
+        return false;
+    }
+    let mut point = screen_point(lp);
+    if matches!(msg, WM_MOUSEWHEEL | WM_MOUSEHWHEEL) {
+        // SAFETY: convert screen wheel coordinates into our window's client space.
+        unsafe {
+            let _ = ScreenToClient(hwnd, &mut point);
+        }
+    }
+    with_app(|a| a.sidebar.overlay() && (a.sidebar.owns_pointer() || a.over_sidebar(point)))
+        .unwrap_or(false)
+}
+
+pub(super) fn observe(msg: u32, wp: WPARAM, lp: LPARAM) {
+    if matches!(
+        msg,
+        WM_MOUSEMOVE
+            | WM_NCMOUSEMOVE
+            | WM_MOUSELEAVE
+            | WM_NCMOUSELEAVE
+            | WM_NCLBUTTONDOWN
+            | WM_ENTERSIZEMOVE
+    ) || msg == WM_ACTIVATE && wp.0 & 0xffff == WA_INACTIVE as usize
+    {
+        with_app(|a| a.observe_pointer(msg, wp, lp));
+    }
+}
+
 pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     match msg {
         favorites::WM_FAVORITES => {
@@ -1330,7 +1515,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                     return false;
                 }
                 let total = a.sidebar.keyboard_rows().count();
-                if !a.sidebar.visible || a.strip_blocked() || total == 0 {
+                if !a.sidebar.shown() || a.strip_blocked() || total == 0 {
                     return false;
                 }
                 let index = a
@@ -1352,6 +1537,9 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                         a.ui.input.focus(&a.ui.tree, Some(a.ui.content), true);
                     }
                     37 | 39 => {
+                        if a.sidebar.collapsed() {
+                            return true;
+                        }
                         let SideHit::Favorite(index) = current else {
                             return true;
                         };
@@ -1386,12 +1574,20 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                 return None;
             }
         }
+        WM_TIMER if wp.0 == reveal::TIMER => {
+            with_app(|a| a.sidebar_tick(crate::anim::now_ms(), crate::anim::enabled()));
+        }
         WM_TIMER if wp.0 == reorder::TIMER => {
             with_app(App::reorder_tick);
         }
         WM_SIDEBAR if wp.0 == reorder::RELEASE => {
             if with_app(|a| std::mem::take(&mut a.sidebar.release_pending)) == Some(true) {
                 reorder::release(hwnd);
+            }
+        }
+        WM_SIDEBAR if wp.0 == CLIP_HOSTS => {
+            if let Some(edge) = with_app(App::sidebar_clip_edge) {
+                edit::clip_sidebar(hwnd, edge);
             }
         }
         WM_SIDEBAR if wp.0 == SYNC_HOSTS => sync_shell_hosts(),
@@ -1427,8 +1623,8 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
             return Some(LRESULT(1));
         }
         WM_MOUSEMOVE | WM_MOUSELEAVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP
-        | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL | WM_MOUSEHWHEEL
-        | WM_CAPTURECHANGED => {
+        | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MOUSEWHEEL
+        | WM_MOUSEHWHEEL | WM_CAPTURECHANGED => {
             let mut point = screen_point(lp);
             // SAFETY: stack point and live HWND; capture query does not dispatch.
             let captured = unsafe {
@@ -1458,7 +1654,10 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                     let _ = ReleaseCapture();
                 }
             }
-            if effects.resize {
+            if effects.release || msg == WM_CAPTURECHANGED {
+                with_app(App::refresh_sidebar_panel_use);
+            }
+            if effects.resize && with_app(|a| a.sidebar.pinned()).unwrap_or(false) {
                 sync_shell_hosts();
             }
             if let Some((hit, middle)) = effects.click {
@@ -1477,6 +1676,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LR
                 rename::finish(false, false);
                 if let Some(popup) = with_app(|a| a.sidebar_popup(hit, at)).flatten() {
                     client::show_menu(hwnd, popup, started);
+                    with_app(App::recheck_sidebar_cursor);
                 }
             }
         }
@@ -1495,12 +1695,13 @@ pub(super) fn keyboard_menu(hit: SideHit, point: POINT) {
     {
         popup.keyboard = true;
         client::show_menu(hwnd, popup, Instant::now());
+        with_app(App::recheck_sidebar_cursor);
     }
 }
 pub(super) fn unified_button(hit: SideHit) -> bool {
     matches!(
         hit,
-        SideHit::Help | SideHit::Log | SideHit::Workspace | SideHit::Settings
+        SideHit::Toggle | SideHit::Help | SideHit::Log | SideHit::Workspace | SideHit::Settings
     )
 }
 

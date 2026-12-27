@@ -274,6 +274,7 @@ impl App {
                 if self.tool.is_none() {
                     tab_strip::draw_tab_tooltip(frame, strip, client[0]);
                 }
+                sidebar.draw_overlay(frame, geometry, dpi);
                 if sidebar_tooltip {
                     sidebar.draw_tooltip(frame, client);
                 }
@@ -543,6 +544,7 @@ impl App {
                                 };
                                 pane.draw_fallback(f, ui.input.active);
                             }
+                            self.sidebar.draw_overlay(f, &self.geometry, dpi);
                         },
                         false,
                     )

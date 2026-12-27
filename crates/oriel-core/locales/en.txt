@@ -715,6 +715,10 @@ Text_ListView	List view
 Text_IconView	Icon view
 Text_ToggleSplitView	Toggle split view
 Text_Deleted	Deleted
+Text_ToggleSidebar	Toggle sidebar
+Text_CollapseSidebar	Collapse sidebar
+Text_ExpandSidebar	Expand sidebar
+Text_PinSidebar	Pin sidebar
 Text_TogglePreview	Toggle preview
 Text_AutoFitColumns	Auto-fit columns
 Text_OpenSelectionInNewTabs	Open selection in new tabs
@@ -798,6 +802,8 @@ Settings_NavAdvanced	Advanced
 Settings_NavAbout	About
 Settings_NavOpenSource	Open-source licenses
 Settings_LaterStep	Coming in a later step
+Settings_SidebarAutoReveal	Slide out names on hover
+Settings_SidebarAutoRevealDescription	When off, the icon bar stays still and shows the name next to the icon under the pointer.
 Settings_SidebarHome	Home
 Settings_SidebarHomeDescription	Show Home in the sidebar.
 Settings_SidebarFavorites	Favorites

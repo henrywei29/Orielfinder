@@ -499,13 +499,132 @@ impl App {
         let (verb, arg) = step.split_once(':').unwrap_or((step, ""));
         match verb {
             "state" => self.record_sidebar_order("sidebar_state"),
+            // Hover only: this verb can never perform a drop.
+            "cell" => {
+                let mut parts = arg.splitn(3, ':');
+                let (stage, cell) = (parts.next(), parts.next());
+                let hit = self
+                    .rail_cells()
+                    .into_iter()
+                    .find(|h| Some(format!("{h:?}").as_str()) == cell);
+                if let (Some(stage @ ("hover" | "over")), Some(hit), Some(path)) =
+                    (stage, hit, parts.next())
+                {
+                    self.test_sidebar_drop(path, stage, hit);
+                }
+            }
+            // Only says where the cursor is. The test sends the mouse messages.
+            "cursor" => {
+                let at = arg.split_once(',').and_then(|(x, y)| {
+                    Some(POINT {
+                        x: x.parse().ok()?,
+                        y: y.parse().ok()?,
+                    })
+                });
+                self.sidebar.reveal.test_cursor = match at {
+                    Some(p) => Some(reveal::TestCursor::Over(p)),
+                    None => Some(reveal::TestCursor::Elsewhere),
+                };
+                record(&self.diag, "sidebar_cursor", &[("at", arg)]);
+            }
+            "collapse" => {
+                let state = self.sidebar.reveal.state;
+                let layout = self.sidebar_layout();
+                let [l, t, r, b] = layout.visible_rect(SideHit::Toggle).unwrap_or_default();
+                let rail: Vec<_> = layout.rail_rows().map(|h| format!("{h:?}")).collect();
+                let scale = self.sidebar_scale();
+                let px_rect = |rect: [f32; 4]| {
+                    let [l, t, r, b] = rect.map(|v| (v * scale).round() as i32);
+                    format!("{l},{t},{r},{b}")
+                };
+                let cells: Vec<_> = self
+                    .rail_cells()
+                    .into_iter()
+                    .filter_map(|h| {
+                        let [l, t, r, b] = layout.visible_rect(h)?;
+                        let icon_center =
+                            [crate::sidebar::RAIL * 0.5 * scale, (t + b) * 0.5 * scale];
+                        let target = match self.sidebar_drop_hit(icon_center) {
+                            Some(DropTarget::Favorites) => "favorites".into(),
+                            Some(DropTarget::Drive(root)) => root.display().to_string(),
+                            Some(DropTarget::Bin) => "bin".into(),
+                            _ => "none".into(),
+                        };
+                        Some(format!("{h:?}={},{target}", px_rect([l, t, r, b])))
+                    })
+                    .collect();
+                let mut drive = [0; 2];
+                if let Some([_, t, _, b]) = layout.visible_rect(SideHit::Drive(0)) {
+                    drive = [crate::sidebar::RAIL * 0.5, (t + b) * 0.5]
+                        .map(|v| (v * scale).round() as i32);
+                }
+                let client = [
+                    self.geometry.width as f32 / scale,
+                    self.geometry.height as f32 / scale,
+                ];
+                let focus = self
+                    .sidebar_elements()
+                    .into_iter()
+                    .find(|element| element.has_key_focus())
+                    .and_then(|element| element.sidebar_hit)
+                    .map(|hit| format!("{hit:?}"));
+                let tooltip = self.sidebar.tooltip.as_ref();
+                let tooltip_item = tooltip.map(|tip| format!("{:?}", tip.hit));
+                let tooltip_box = self.sidebar.tooltip_box(client).map(px_rect);
+                let body = self.win.active().views.active().body();
+                record(
+                    &self.diag,
+                    "sidebar_collapse",
+                    &[
+                        ("pinned", &state.pinned().to_string()),
+                        ("overlay", &state.open().to_string()),
+                        (
+                            "auto",
+                            &self
+                                .settings
+                                .get_bool("SidebarAutoReveal")
+                                .unwrap_or(true)
+                                .to_string(),
+                        ),
+                        ("drive_x", &drive[0].to_string()),
+                        ("drive_y", &drive[1].to_string()),
+                        ("toggle", &px_rect([l, t, r, b])),
+                        ("rail", &rail.join(",")),
+                        ("cells", &cells.join("|")),
+                        ("rail_scroll", &self.sidebar.rail_scroll.to_string()),
+                        ("drop_hot", &self.sidebar.drop_hot.to_string()),
+                        ("focus", &focus.unwrap_or_default()),
+                        ("tooltip_item", &tooltip_item.unwrap_or_default()),
+                        ("tooltip_box", &tooltip_box.unwrap_or_default()),
+                        (
+                            "files_scroll",
+                            &format!("{:?}", self.win.active().views.active().scroll_offset()),
+                        ),
+                        ("current", &format!("{:?}", self.sidebar.current)),
+                        ("active", &self.window_active.to_string()),
+                        ("moving", &state.animating().to_string()),
+                        ("x", &(((l + r) * 0.5 * scale).round() as i32).to_string()),
+                        ("y", &(((t + b) * 0.5 * scale).round() as i32).to_string()),
+                        ("body", &format!("{body:?}")),
+                        (
+                            "left",
+                            &self
+                                .ui
+                                .rects
+                                .get(self.ui.content)
+                                .map_or(-1, |r| r.left)
+                                .to_string(),
+                        ),
+                    ],
+                );
+            }
             "drag" | "drag_cancel" | "drag_esc" => {
                 self.test_sidebar_drag(arg, verb);
             }
             "refresh" => self.signal_sidebar_device(),
             "width" => {
                 if let Ok(width) = arg.parse::<f64>() {
-                    if self.sidebar.visible && !self.strip_blocked() && !self.sidebar.owns_pointer()
+                    if self.sidebar.shown() && !self.strip_blocked() && !self.sidebar.owns_pointer()
                     {
                         let x = self.sidebar.width;
                         self.start_sidebar_resize(x);
@@ -519,8 +638,9 @@ impl App {
             }
             "scroll" => {
                 if let Ok(scroll) = arg.parse::<f32>() {
-                    if scroll.is_finite() && self.sidebar.visible {
-                        self.scroll_sidebar(scroll - self.sidebar.scroll);
+                    if scroll.is_finite() && self.sidebar.shown() {
+                        let current = self.sidebar_layout().scroll;
+                        self.scroll_sidebar(scroll - current);
                     }
                 }
             }
@@ -569,6 +689,13 @@ impl App {
         }
     }
 
+    fn rail_cells(&self) -> Vec<SideHit> {
+        self.sidebar_layout()
+            .rail_rows()
+            .chain([SideHit::Bin, SideHit::Settings])
+            .collect()
+    }
+
     fn test_drive(&self, arg: &str) -> Option<SideHit> {
         let letter = arg.parse::<char>().ok()?.to_ascii_uppercase();
         self.sidebar
@@ -600,9 +727,14 @@ impl App {
             return;
         };
         let scale = self.sidebar_scale();
+        let x = if self.sidebar.collapsed() {
+            crate::sidebar::RAIL * 0.5
+        } else {
+            (left + right) * 0.5
+        };
         self.win.services.drag.test = Some(TestDrop {
             paths,
-            point: [(left + right) * 0.5 * scale, (top + bottom) * 0.5 * scale],
+            point: [x * scale, (top + bottom) * 0.5 * scale],
             keys: 1,
             stage: stage.into(),
         });

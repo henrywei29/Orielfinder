@@ -127,7 +127,7 @@ pub fn route_command(location: Location, command: &Command) -> Route {
         | Command::Setting(_)
         | Command::Unavailable
         | Command::NoAction => Route::Pass,
-        Command::PaneCopyPath | Command::TogglePreview => Route::Inert,
+        Command::PaneCopyPath | Command::TogglePreview | Command::ToggleSidebar => Route::Inert,
         // Edit commands act on folder views only.
         Command::Copy
         | Command::Cut

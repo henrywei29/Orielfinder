@@ -689,7 +689,7 @@ fn closed() {
     hub::set_recording_shortcut(false);
 }
 
-const SIDEBAR: [(&str, &str, TextKey, TextKey); 7] = [
+const SIDEBAR: [(&str, &str, TextKey, TextKey); 8] = [
     (
         "sidebar.showHome",
         "SidebarShowHome",
@@ -731,6 +731,12 @@ const SIDEBAR: [(&str, &str, TextKey, TextKey); 7] = [
         "ShowFavoritesTree",
         TextKey::Settings_SidebarFavoritesTree,
         TextKey::Settings_SidebarFavoritesTreeDescription,
+    ),
+    (
+        "sidebar.autoReveal",
+        "SidebarAutoReveal",
+        TextKey::Settings_SidebarAutoReveal,
+        TextKey::Settings_SidebarAutoRevealDescription,
     ),
 ];
 impl State {

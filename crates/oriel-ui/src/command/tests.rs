@@ -35,6 +35,25 @@ fn settings_commands_and_palette_sections_are_enabled_without_changing_defaults(
         .all(|i| i.is_enabled));
 }
 #[test]
+fn sidebar_command_is_rebindable_without_stealing_shelf_or_editor_keys() {
+    let button = entry("span.view.sidebar").unwrap();
+    assert_eq!(button.command, Command::ToggleSidebar);
+    assert!(button.default_keys.is_empty());
+    assert_eq!(
+        index(&Bindings::default())
+            .resolve(key("Ctrl+B"), 0)
+            .unwrap()
+            .id,
+        "span.shelf.toggle"
+    );
+    assert!(protected_in_edit(key("Ctrl+J"), Some(&button.command)));
+    assert!(
+        palette::build_catalog(&EN, &Bindings::default(), &Settings::default(), &[])
+            .iter()
+            .any(|item| item.command_id == button.id && item.is_enabled)
+    );
+}
+#[test]
 fn shelf_commands_dispatch_with_the_registered_defaults() {
     for (verb, action) in [
         ("add", ShelfAction::Add),

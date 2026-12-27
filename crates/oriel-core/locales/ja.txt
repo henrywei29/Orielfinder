@@ -715,6 +715,10 @@ Text_ListView	一覧表示
 Text_IconView	アイコン表示
 Text_ToggleSplitView	分割ビュー切替
 Text_Deleted	削除済み
+Text_ToggleSidebar	サイドバーの表示を切り替え
+Text_CollapseSidebar	サイドバーを折りたたむ
+Text_ExpandSidebar	サイドバーを展開
+Text_PinSidebar	サイドバーを固定
 Text_TogglePreview	プレビューの表示を切り替え
 Text_AutoFitColumns	列幅を自動調整
 Text_OpenSelectionInNewTabs	選択項目を新しいタブで開く
@@ -844,6 +848,8 @@ Settings_NavBrowsing	ブラウズ
 Settings_NavTools	ツール
 Settings_NavShortcuts	ショートカット
 Settings_NavAbout	情報
+Settings_SidebarAutoReveal	アイコンバーにポインターを合わせたときに名前をスライド表示
+Settings_SidebarAutoRevealDescription	オフにするとアイコンバーは動かず、ポインターを合わせたアイコンの横にだけ名前を表示します。
 Settings_SidebarHome	ホーム
 Settings_SidebarFavorites	お気に入り
 Settings_SidebarCloud	クラウド

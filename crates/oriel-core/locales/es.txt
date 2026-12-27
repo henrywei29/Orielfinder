@@ -715,6 +715,10 @@ Text_ListView	Vista de lista
 Text_IconView	Vista de iconos
 Text_ToggleSplitView	Alternar vista dividida
 Text_Deleted	Eliminado
+Text_ToggleSidebar	Alternar barra lateral
+Text_CollapseSidebar	Contraer barra lateral
+Text_ExpandSidebar	Expandir barra lateral
+Text_PinSidebar	Fijar barra lateral
 Text_TogglePreview	Mostrar u ocultar la vista previa
 Text_AutoFitColumns	Autoajustar columnas
 Text_OpenSelectionInNewTabs	Abrir selección en pestañas nuevas
@@ -844,6 +848,8 @@ Settings_NavTools	Herramientas
 Settings_NavShortcuts	Atajos
 Settings_NavAdvanced	Avanzado
 Settings_NavAbout	Acerca de
+Settings_SidebarAutoReveal	Deslizar los nombres al pasar el puntero
+Settings_SidebarAutoRevealDescription	Si se desactiva, la barra de iconos permanece fija y muestra el nombre junto al icono bajo el puntero.
 Settings_SidebarHome	Inicio
 Settings_SidebarFavorites	Favoritos
 Settings_SidebarCloud	Nube

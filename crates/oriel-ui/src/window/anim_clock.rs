@@ -92,6 +92,9 @@ impl App {
         if self.shelf_animating() {
             names.push("shelf");
         }
+        if self.sidebar.sliding() {
+            names.push("sidebar");
+        }
         if self.command_bar.fade.active() || self.tabs.fade.active() || self.sidebar.fade.active() {
             names.push("button");
         }
@@ -144,6 +147,7 @@ impl App {
         self.command_bar.fade.tick(hover_now);
         self.tabs.fade.tick(hover_now);
         self.sidebar.fade.tick(hover_now);
+        self.sidebar_tick(hover_now, true);
         self.anim.frame_pending = true;
         changed(self, true);
     }
@@ -189,6 +193,7 @@ impl App {
         self.command_bar.fade.finish();
         self.tabs.fade.finish();
         self.sidebar.fade.finish();
+        self.sidebar_tick(crate::anim::now_ms(), false);
     }
 
     /// Re-resolves the effective switch (`AnimationsEnabled` and Windows "show

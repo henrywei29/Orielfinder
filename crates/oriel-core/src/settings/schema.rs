@@ -571,6 +571,8 @@ pub static SETTINGS: &[SettingSpec] = &[
         Instant,
         true
     ),
+    b!("SidebarCollapsed", false, Instant, true),
+    b!("SidebarAutoReveal", true, Instant, true),
     b!("SidebarShowHome", true, Instant, true),
     b!("SidebarShowFavorites", true, Instant, true),
     b!("SidebarShowLocalDrives", true, Instant, true),

@@ -715,6 +715,10 @@ Text_ListView	Affichage en liste
 Text_IconView	Affichage en icônes
 Text_ToggleSplitView	Basculer la vue partagée
 Text_Deleted	Supprimé
+Text_ToggleSidebar	Afficher ou masquer la barre latérale
+Text_CollapseSidebar	Réduire la barre latérale
+Text_ExpandSidebar	Développer la barre latérale
+Text_PinSidebar	Épingler la barre latérale
 Text_TogglePreview	Afficher ou masquer l’aperçu
 Text_AutoFitColumns	Ajuster automatiquement les colonnes
 Text_OpenSelectionInNewTabs	Ouvrir la sélection dans de nouveaux onglets
@@ -842,6 +846,8 @@ Settings_NavBrowsing	Navigation
 Settings_NavTools	Outils
 Settings_NavShortcuts	Raccourcis
 Settings_NavAbout	À propos
+Settings_SidebarAutoReveal	Faire glisser les noms au survol
+Settings_SidebarAutoRevealDescription	Si cette option est désactivée, la barre d’icônes reste immobile et affiche le nom à côté de l’icône sous le pointeur.
 Settings_SidebarHome	Accueil
 Settings_SidebarFavorites	Favoris
 Settings_SidebarCloud	Cloud

@@ -715,6 +715,10 @@ Text_ListView	列表视图
 Text_IconView	图标视图
 Text_ToggleSplitView	切换分屏
 Text_Deleted	已删除
+Text_ToggleSidebar	切换侧栏
+Text_CollapseSidebar	收起侧栏
+Text_ExpandSidebar	展开侧栏
+Text_PinSidebar	固定侧栏
 Text_TogglePreview	切换预览
 Text_AutoFitColumns	自适应列宽
 Text_OpenSelectionInNewTabs	在新标签页打开选中项
@@ -798,6 +802,8 @@ Settings_NavAdvanced	高级
 Settings_NavAbout	关于
 Settings_NavOpenSource	开源许可
 Settings_LaterStep	下一步实现
+Settings_SidebarAutoReveal	鼠标移到图标栏时滑出名称
+Settings_SidebarAutoRevealDescription	关闭后图标栏保持不动，只在鼠标所指的图标旁显示名称。
 Settings_SidebarHome	主页
 Settings_SidebarHomeDescription	在侧边栏中显示主页。
 Settings_SidebarFavorites	收藏

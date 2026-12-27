@@ -150,7 +150,8 @@ fn covered(a: &App, field: [f32; 4]) -> bool {
     let ops = &a.win.services.ops;
     let scale = a.g.dpi().max(96.) / 96.;
     let overlaps = |r: [f32; 4]| intersection(field, r.map(|v| v * scale)).is_some();
-    a.help.is_some()
+    (a.sidebar.overlay() && field[0] < a.sidebar_columns().splitter.right as f32)
+        || a.help.is_some()
         || a.palette.is_open()
         || a.nav_popup.popup.is_open()
         || a.win.active().menu.is_open()

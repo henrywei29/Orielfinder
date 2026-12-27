@@ -145,7 +145,7 @@ impl App {
             side.focusable = self.sidebar.tab_focusable();
         }
         self.sidebar.text = None;
-        self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar_layout());
+        self.keep_sidebar_scroll();
         changed(self, true);
     }
     pub(super) fn expand_favorite(&mut self, index: usize) {

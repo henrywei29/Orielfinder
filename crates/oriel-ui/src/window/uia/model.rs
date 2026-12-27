@@ -853,7 +853,24 @@ pub(super) fn focus(app: &mut App) -> Result<Option<Node>> {
 pub(super) fn hit(app: &mut App, x: f64, y: f64) -> Result<Option<Node>> {
     let origin = origin(app);
     let scale = app.ui.dpi().max(96) as f32 / 96.0;
-    for e in chrome::snapshot(app).into_iter().rev() {
+    let elements = chrome::snapshot(app);
+    let over_panel = app.sidebar.overlay()
+        && app
+            .sidebar_columns()
+            .sidebar
+            .contains((x - origin[0]) as i32, (y - origin[1]) as i32);
+    for e in elements.into_iter().rev() {
+        if over_panel
+            && !matches!(
+                e.node.kind,
+                Kind::Chrome {
+                    surface: chrome::Surface::Sidebar,
+                    ..
+                }
+            )
+        {
+            continue;
+        }
         let r = screen(e.rect, origin, scale);
         if x >= r[0] && x < r[2] && y >= r[1] && y < r[3] {
             return Ok(Some(e.node));

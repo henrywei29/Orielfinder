@@ -849,12 +849,11 @@ pub(super) fn run_pending_test() {
                     .map(|v| v * scale),
                 "preview" => a.win.active().preview.test_rect()?.map(|v| v * scale),
                 "sidebar" | "breadcrumb" => {
-                    let id = if target == "sidebar" {
-                        a.ui.sidebar
+                    let r = if target == "sidebar" {
+                        a.sidebar_columns().sidebar
                     } else {
-                        a.ui.path
+                        a.ui.rects.get(a.ui.path)?
                     };
-                    let r = a.ui.rects.get(id)?;
                     [r.left as f32, r.top as f32, r.right as f32, r.bottom as f32]
                 }
                 _ => return None,

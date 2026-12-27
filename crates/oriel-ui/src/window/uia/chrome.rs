@@ -126,6 +126,11 @@ pub(in crate::window) struct ElementInfo {
     pub modal: bool,
 }
 impl ElementInfo {
+    /// F6, Tab or an arrow key has moved the focus here.
+    #[cfg(not(feature = "release"))]
+    pub fn has_key_focus(&self) -> bool {
+        FOCUS.get() == Some(self.node)
+    }
     pub fn new(
         surface: Surface,
         index: u32,
@@ -745,6 +750,19 @@ pub(super) fn focus(app: &mut App, node: Node) -> Result<()> {
     {
         if index > 0 {
             app.reveal_tab_focus(index);
+        }
+    }
+    if matches!(
+        node.kind,
+        Kind::Chrome {
+            surface: Surface::Sidebar,
+            ..
+        }
+    ) {
+        if let Ok(item) = element(app, node) {
+            if let Some(hit) = item.sidebar_hit {
+                app.reveal_sidebar_hit(hit);
+            }
         }
     }
     let e = element(app, node)?;

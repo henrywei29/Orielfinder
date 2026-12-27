@@ -179,6 +179,7 @@ pub static REGISTRY: &[CommandEntry] = &[
         Command::ToggleSplit,
         &["Ctrl+Shift+E"]
     ),
+    entry!("span.view.sidebar", View, Command::ToggleSidebar, &[]),
     entry!(
         "span.view.preview",
         View,

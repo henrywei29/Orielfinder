@@ -715,6 +715,10 @@ Text_ListView	Widok listy
 Text_IconView	Widok ikon
 Text_ToggleSplitView	Przełącz widok dzielony
 Text_Deleted	Usunięto
+Text_ToggleSidebar	Przełącz pasek boczny
+Text_CollapseSidebar	Zwiń pasek boczny
+Text_ExpandSidebar	Rozwiń pasek boczny
+Text_PinSidebar	Przypnij pasek boczny
 Text_TogglePreview	Pokaż lub ukryj podgląd
 Text_AutoFitColumns	Automatycznie dopasuj kolumny
 Text_OpenSelectionInNewTabs	Otwórz zaznaczenie w nowych kartach
@@ -846,6 +850,8 @@ Settings_NavTools	Narzędzia
 Settings_NavShortcuts	Skróty
 Settings_NavAdvanced	Zaawansowane
 Settings_NavAbout	Informacje
+Settings_SidebarAutoReveal	Wysuwaj nazwy po wskazaniu
+Settings_SidebarAutoRevealDescription	Po wyłączeniu pasek ikon pozostaje nieruchomy i pokazuje nazwę obok ikony pod wskaźnikiem.
 Settings_SidebarHome	Strona główna
 Settings_SidebarFavorites	Ulubione
 Settings_SidebarCloud	Chmura
