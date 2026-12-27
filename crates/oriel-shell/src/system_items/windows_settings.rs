@@ -109,7 +109,9 @@ fn read_entry(entry: &str, text_of: impl Fn(&str) -> Option<String>) -> Option<E
             is_page: place[1].is_empty() && place[2].is_empty(),
         },
         place,
-        is_rewording: attributes.contains("cludeWithFeature="),
+        is_rewording: ["IncludeWithFeature=", "ExcludeWithFeature="]
+            .iter()
+            .any(|condition| attributes.contains(condition)),
     })
 }
 

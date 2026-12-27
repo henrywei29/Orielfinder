@@ -187,7 +187,7 @@ fn skips_and_reparse() {
     }
     assert!(!skipped(&p.join("user-skip-other"), &e));
     let mut s = sample(p);
-    s.flags[1] |= REPARSE;
+    s.flags[1] |= NOT_ENTERED;
     s.reindex();
     assert!(!s.is_root_covered(&p.join("dir")));
     assert_eq!(s.query_subtree(p, true, 9).len(), 2);
@@ -387,7 +387,7 @@ fn everything_combines_drive_verbatim_deep_shared_and_nested_roots_into_corpus()
         300,
     );
     s.push(unreadable, "secret.dat", 0, 128, 300);
-    let junction = s.push(c_root, "Documents and Settings", DIR | REPARSE, 0, 300);
+    let junction = s.push(c_root, "Documents and Settings", DIR | NOT_ENTERED, 0, 300);
     s.push(junction, "never.txt", 0, 32, 300);
     let part_name = format!("video.mp4{}0123456789abcdef", crate::remote::PART_MARKER);
     s.push(win, &part_name, 0, 512, 300);

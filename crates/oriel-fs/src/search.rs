@@ -1,6 +1,6 @@
 //! Recursive, bounded streaming enumeration. No UI/COM, no joins (including Drop).
 //! A directory is scheduled only after its own entry has reached the channel.
-use crate::{path::wide_path, should_hide, CancellationToken};
+use crate::{cloud::is_link_to_folder, path::wide_path, should_hide, CancellationToken};
 use oriel_search::{LocalDateTime, PreparedName};
 use std::{
     collections::VecDeque,
@@ -19,7 +19,8 @@ use windows::{
         Foundation::{FILETIME, HANDLE, SYSTEMTIME},
         Storage::FileSystem::{
             FileTimeToLocalFileTime, FindClose, FindExInfoBasic, FindExSearchNameMatch,
-            FindFirstFileExW, FindNextFileW, FIND_FIRST_EX_LARGE_FETCH, WIN32_FIND_DATAW,
+            FindFirstFileExW, FindNextFileW, FILE_ATTRIBUTE_DIRECTORY, FIND_FIRST_EX_LARGE_FETCH,
+            WIN32_FIND_DATAW,
         },
         System::Time::FileTimeToSystemTime,
     },
@@ -299,6 +300,11 @@ fn worker(shared: Arc<Shared>, cancel: CancellationToken, tx: SyncSender<WalkEve
         );
     }
 }
+/// Whether the search goes on inside. Unlike the index it also enters folders whose content the
+/// cloud drive has to fetch first: the user is searching right here and would miss them.
+fn is_entered(attributes: u32, tag: u32) -> bool {
+    attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 && !is_link_to_folder(attributes, tag)
+}
 struct Find(HANDLE);
 impl Drop for Find {
     fn drop(&mut self) {
@@ -362,7 +368,7 @@ fn scan_directory(
                 shared.capped.store(true, Ordering::Release);
                 break;
             };
-            if data.dwFileAttributes & 0x410 == 0x10 {
+            if is_entered(data.dwFileAttributes, data.dwReserved0) {
                 use std::os::windows::ffi::OsStringExt;
                 children.push(Directory {
                     path: dir.path.join(std::ffi::OsString::from_wide(name)),
@@ -434,4 +440,24 @@ pub fn local_time(time: FILETIME) -> Option<LocalDateTime> {
         value.wSecond.try_into().ok()?,
         u32::from(value.wMilliseconds) * 1_000_000,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_search_enters_cloud_folders_but_no_links() {
+        const FOLDER: u32 = 0x10;
+        const REPARSE_POINT: u32 = 0x400;
+        let needs_download = oriel_preview::RECALL_ATTRIBUTES;
+        assert!(is_entered(FOLDER, 0));
+        assert!(is_entered(FOLDER | needs_download, 0));
+        assert!(is_entered(
+            FOLDER | REPARSE_POINT | needs_download,
+            0x9000_301a
+        ));
+        assert!(!is_entered(FOLDER | REPARSE_POINT, 0xa000_0003));
+        assert!(!is_entered(0, 0));
+    }
 }

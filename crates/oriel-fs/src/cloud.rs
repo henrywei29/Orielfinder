@@ -3,8 +3,21 @@
 mod native;
 use oriel_core::location::VirtualLocation;
 use std::path::{Path, PathBuf};
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 pub use oriel_preview::RECALL_ATTRIBUTES;
+
+/// The files and folders of a cloud drive have this tag. Bits 12 to 15 tell the drives apart.
+fn is_cloud_tag(tag: u32) -> bool {
+    tag & !0xf000 == 0x9000_001a
+}
+
+/// Whether a folder leads to another place. Its content belongs to that place, and following
+/// it could go round in circles. The folder of a cloud drive has a reparse point too, but its
+/// content is its own. Without a reparse point `tag` means nothing.
+pub(crate) fn is_link_to_folder(attributes: u32, tag: u32) -> bool {
+    attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 && !is_cloud_tag(tag)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloudState {

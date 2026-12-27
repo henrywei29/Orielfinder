@@ -21,7 +21,9 @@ const ROOT: u32 = u32::MAX;
 const DIR: u8 = 1;
 const HIDDEN: u8 = 2;
 const DEAD: u8 = 4;
-const REPARSE: u8 = 8;
+/// A folder that the index does not look into, see `service::is_entered`. An older index file
+/// has this mark for every reparse point, also for files and for the folders of cloud drives.
+const NOT_ENTERED: u8 = 8;
 const ARCHIVE: u8 = 16;
 const UNREADABLE: u8 = 32;
 
@@ -214,7 +216,7 @@ pub struct IndexSnapshot {
     ids: Vec<(FileId, u32)>,
     // Archive fits in the flags byte. Less common Win32 attributes use sparse storage.
     extra_attrs: HashMap<u32, u32>,
-    // Sorted by (parent_entry, hash_lower32(name), dir_entry) for live readable non-reparse dirs.
+    // Sorted by (parent_entry, hash_lower32(name), dir_entry) for the live readable folders that are entered.
     dir_children: Vec<(u32, u32, u32)>,
     dir_count: usize,
 }
@@ -423,7 +425,7 @@ impl IndexSnapshot {
         for i in 0..n {
             let p = self.parent[i];
             if p != ROOT
-                && self.flags[i] & (DIR | DEAD | REPARSE | UNREADABLE) == DIR
+                && self.flags[i] & (DIR | DEAD | NOT_ENTERED | UNREADABLE) == DIR
                 && reachable[p as usize]
             {
                 reachable[i] = true;
@@ -477,7 +479,7 @@ impl IndexSnapshot {
         Some(cur)
     }
 
-    /// Reconstruct the absolute path for a live readable non-reparse directory entry on demand.
+    /// Reconstruct the absolute path for a live readable folder that is entered.
     fn path_of(&self, entry: u32) -> Option<PathBuf> {
         let mut cur = entry;
         let mut parts = Vec::new();
@@ -496,7 +498,7 @@ impl IndexSnapshot {
                 }
                 return Some(path);
             }
-            if flags & (DIR | DEAD | REPARSE | UNREADABLE) != DIR {
+            if flags & (DIR | DEAD | NOT_ENTERED | UNREADABLE) != DIR {
                 return None;
             }
             parts.push(self.text(idx));
@@ -740,7 +742,7 @@ impl Subtree {
             };
             let id = self.count;
             self.count += 1;
-            if flags & (DIR | REPARSE | UNREADABLE) == DIR {
+            if flags & (DIR | NOT_ENTERED | UNREADABLE) == DIR {
                 self.parents.insert(i as u32, Some(id));
             }
             let ticks = s.modified_ticks[i];
@@ -762,7 +764,7 @@ impl Subtree {
                 modified,
                 attributes: (if flags & DIR != 0 { 16 } else { 0 })
                     | (if flags & HIDDEN != 0 { 2 } else { 0 })
-                    | (if flags & REPARSE != 0 { 0x400 } else { 0 })
+                    | (if flags & NOT_ENTERED != 0 { 0x400 } else { 0 })
                     | (if flags & ARCHIVE != 0 { 32 } else { 0 })
                     | s.extra_attrs.get(&(i as u32)).copied().unwrap_or(0),
             });

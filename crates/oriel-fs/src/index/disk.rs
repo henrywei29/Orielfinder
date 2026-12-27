@@ -322,7 +322,7 @@ fn decode_stream<R: Read>(r: &mut StreamReader<'_, R>) -> Option<IndexSnapshot> 
     for i in 0..n {
         let p = s.parent[i];
         let flags = s.flags[i];
-        if flags & !(DIR | HIDDEN | DEAD | REPARSE | ARCHIVE | UNREADABLE) != 0 {
+        if flags & !(DIR | HIDDEN | DEAD | NOT_ENTERED | ARCHIVE | UNREADABLE) != 0 {
             return None;
         }
         if p == ROOT {

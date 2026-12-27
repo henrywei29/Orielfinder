@@ -6,7 +6,9 @@ use std::{
 };
 use windows::{
     core::PCWSTR,
-    Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN},
+    Win32::Storage::FileSystem::{
+        SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_OFFLINE,
+    },
 };
 
 fn collect(walk: &Walk) -> (Vec<String>, bool) {
@@ -106,6 +108,20 @@ fn junction_is_listed_and_not_followed() {
     }
     let (names, _) = collect(&Walk::start(root, true).unwrap());
     assert_eq!(names, ["junction"]);
+}
+
+/// The user is searching right here. The index leaves such a folder out instead.
+#[test]
+fn a_folder_that_is_not_downloaded_yet_is_searched() {
+    let root = oriel_core::test_root::TestDir::new("m74/walker-tests", "online");
+    let online = root.path().join("online");
+    std::fs::create_dir(&online).unwrap();
+    std::fs::write(online.join("inside.txt"), b"x").unwrap();
+    let path = windows::core::HSTRING::from(online.as_path());
+    // SAFETY: a folder of this test, and a path that lives until the call returns.
+    unsafe { SetFileAttributesW(&path, FILE_ATTRIBUTE_OFFLINE) }.unwrap();
+    let (names, _) = collect(&Walk::start(root.path().to_owned(), false).unwrap());
+    assert_eq!(names, ["online", "inside.txt"]);
 }
 
 #[test]

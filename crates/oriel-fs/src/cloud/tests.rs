@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn only_the_reparse_points_of_cloud_drives_do_not_lead_away() {
+    // As Windows reports the folders of iCloud and OneDrive.
+    for tag in [0x9000_301a, 0x9000_701a, 0x9000_001a] {
+        assert!(!is_link_to_folder(0x431, tag), "tag={tag:#x}");
+    }
+    let (symbolic_link, junction, unknown) = (0xa000_000c, 0xa000_0003, 0x1_2345);
+    for tag in [symbolic_link, junction, unknown] {
+        assert!(is_link_to_folder(0x431, tag), "tag={tag:#x}");
+        // Without a reparse point there is any value in the place of the tag.
+        assert!(!is_link_to_folder(0x31, tag), "tag={tag:#x}");
+    }
+}
+
+#[test]
 fn excluded_onedrive_items_with_both_pin_flags_have_no_badge() {
     for attributes in [0x0018_0000, 0x0018_0020, 0x0018_0026] {
         assert_eq!(state(attributes), None, "attributes={attributes:#x}");

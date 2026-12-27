@@ -98,6 +98,10 @@ pub(crate) fn per_file(ext: &str, attributes: u32, drive_root: bool) -> bool {
     if drive_root {
         return true;
     }
+    // The icon is in the file, and reading it would download what is only in the cloud.
+    if oriel_preview::cloud_only(attributes) {
+        return false;
+    }
     if attributes & 0x10 != 0 {
         return attributes & (0x1 | 0x4) != 0;
     }
@@ -219,5 +223,17 @@ mod tests {
         assert!(per_file("", 0x14, false));
         assert!(!per_file("txt", 0x4, false));
         assert!(per_file("", 0x10, true));
+    }
+
+    #[test]
+    fn an_icon_is_never_read_from_what_is_only_in_the_cloud() {
+        const FOLDER_WITH_OWN_ICON: u32 = 0x11;
+        for only_in_the_cloud in [0x1000, 0x4_0000, 0x40_0000] {
+            for ext in ["exe", "ico", "lnk", "msi"] {
+                assert!(!per_file(ext, only_in_the_cloud, false), "{ext}");
+            }
+            let folder = FOLDER_WITH_OWN_ICON | only_in_the_cloud;
+            assert!(!per_file("", folder, false));
+        }
     }
 }

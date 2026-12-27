@@ -3,6 +3,7 @@
 //! Nothing here connects to the network. The result is an address for the browser.
 
 use crate::language::Lang;
+
 /// Stands in an address for the words that the user is looking for.
 pub const WORDS: &str = "{query}";
 

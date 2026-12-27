@@ -1,6 +1,8 @@
 //! Directory handles only. Never open a file to query size or hard-link identity.
 use super::tree::Flags;
-use crate::{enumerate::scan_all, path::wide_path, CancellationToken, FsError};
+use crate::{
+    cloud::is_link_to_folder, enumerate::scan_all, path::wide_path, CancellationToken, FsError,
+};
 use std::{mem::offset_of, path::Path, sync::OnceLock};
 use windows::{
     core::PCWSTR,
@@ -20,17 +22,13 @@ pub(super) struct Entry {
 }
 
 fn classify(attrs: u32, tag: u32) -> Flags {
-    let reparse = attrs & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0;
-    // IO_REPARSE_TAG_CLOUD and CLOUD_1 through CLOUD_F differ only at bits 12..15.
-    let cloud_tag = tag & !0xf000 == 0x9000001a;
     let directory = attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
-    // Non-surrogates such as WOF and DEDUP store real file data.
-    let link = reparse
-        && if directory {
-            !cloud_tag
-        } else {
-            tag & 0x2000_0000 != 0
-        };
+    let link = if directory {
+        is_link_to_folder(attrs, tag)
+    } else {
+        // Non-surrogates such as WOF and DEDUP store real file data.
+        attrs & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 && tag & 0x2000_0000 != 0
+    };
     let recall = FILE_ATTRIBUTE_RECALL_ON_OPEN.0 | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0;
     Flags {
         directory,

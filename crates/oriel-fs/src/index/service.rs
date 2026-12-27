@@ -1,5 +1,8 @@
 use super::*;
-use crate::{enumerate::scan, CancellationToken, WatchEvent, Watcher};
+use crate::{
+    cloud::is_link_to_folder, enumerate::scan, path::wide_path, CancellationToken, WatchEvent,
+    Watcher,
+};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io,
@@ -14,7 +17,10 @@ use std::{
 use windows::{
     core::PCWSTR,
     Win32::{
-        Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives},
+        Storage::FileSystem::{
+            FindClose, FindFirstFileW, GetDriveTypeW, GetLogicalDrives, FILE_ATTRIBUTE_DIRECTORY,
+            FILE_ATTRIBUTE_REPARSE_POINT, WIN32_FIND_DATAW,
+        },
         System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL},
     },
 };
@@ -528,6 +534,8 @@ mod tests {
     use super::*;
     use crate::index::tests::fixture;
     use std::fs;
+
+    mod cloud;
 
     /// Hang guard only: every wait below ends on its real condition. The index threads run
     /// below normal priority, so a busy machine can hold them back for seconds.
@@ -1819,7 +1827,7 @@ fn roots(config: &IndexConfig) -> Vec<PathBuf> {
             && p.ancestors()
                 .last()
                 .is_some_and(|root| matches!(drive_type(root), 2 | 3 | 5 | 6))
-            && p.ancestors().all(safe_directory)
+            && p.ancestors().all(can_enter)
             && p.is_absolute()
             && !skipped(&p, &config.excluded)
             && !chosen.iter().any(|c| key(&p).starts_with(key(c)))
@@ -1830,8 +1838,38 @@ fn roots(config: &IndexConfig) -> Vec<PathBuf> {
     chosen
 }
 
-fn safe_directory(p: &Path) -> bool {
-    std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && m.file_attributes() & 0x400 == 0)
+/// Whether the index looks into a folder. It does not if the cloud drive would have to fetch the
+/// list of files first: nobody has asked for that.
+fn is_entered(attributes: u32, tag: u32) -> bool {
+    !is_link_to_folder(attributes, tag) && !oriel_preview::cloud_only(attributes)
+}
+
+/// The same for a folder of which only the path is known. It may have changed meanwhile.
+fn can_enter(folder: &Path) -> bool {
+    let Ok(metadata) = std::fs::symlink_metadata(folder) else {
+        return false;
+    };
+    let attributes = metadata.file_attributes();
+    // This runs for every folder, and hardly any of them makes the second question necessary.
+    let tag = if attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+        reparse_tag(folder)
+    } else {
+        Some(0)
+    };
+    // `is_dir` would leave links out as well. Which links lead away is decided in one place only.
+    let is_folder = attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
+    is_folder && tag.is_some_and(|tag| is_entered(attributes, tag))
+}
+
+fn reparse_tag(path: &Path) -> Option<u32> {
+    let path = wide_path(path).ok()?;
+    let mut data = WIN32_FIND_DATAW::default();
+    // SAFETY: a path that ends with 0 and lives long enough, and the handle is closed at once.
+    unsafe {
+        let found = FindFirstFileW(PCWSTR(path.as_ptr()), &mut data).ok()?;
+        let _ = FindClose(found);
+    }
+    Some(data.dwReserved0)
 }
 
 pub(super) fn wait_idle(gated: bool, idle: &IdleCheck, token: &CancellationToken) -> bool {
@@ -1860,7 +1898,7 @@ struct Job {
 impl Item {
     fn same_kind(&self, flags: u8) -> bool {
         (self.flags ^ flags) & DIR == 0
-            && (self.flags & DIR == 0 || (self.flags ^ flags) & REPARSE == 0)
+            && (self.flags & DIR == 0 || (self.flags ^ flags) & NOT_ENTERED == 0)
     }
 
     fn unchanged(&self, s: &IndexSnapshot, row: u32) -> bool {
@@ -1889,7 +1927,7 @@ impl Item {
         if let Some(id) = self.id {
             s.push_id_unsorted(id, entry);
         }
-        if self.flags & (DIR | REPARSE) == DIR {
+        if self.flags & (DIR | NOT_ENTERED) == DIR {
             queue.push_back(Job {
                 entry,
                 path: job.path.join(self.name),
@@ -2011,7 +2049,7 @@ impl Changes {
 }
 
 fn listing(job: &Job, config: &IndexConfig, token: &CancellationToken) -> Option<Vec<Item>> {
-    if !wait_idle(job.gated, &config.idle_check, token) || !safe_directory(&job.path) {
+    if !wait_idle(job.gated, &config.idle_check, token) || !can_enter(&job.path) {
         return None;
     }
     let mut rows = Vec::new();
@@ -2026,7 +2064,7 @@ fn listing(job: &Job, config: &IndexConfig, token: &CancellationToken) -> Option
         };
         let p = job.path.join(&name);
         let dir = data.dwFileAttributes & 16 != 0;
-        let reparse = data.dwFileAttributes & 0x400 != 0;
+        let entered = dir && is_entered(data.dwFileAttributes, data.dwReserved0);
         let excluded = if dir {
             skipped(&p, &config.excluded)
         } else {
@@ -2036,14 +2074,14 @@ fn listing(job: &Job, config: &IndexConfig, token: &CancellationToken) -> Option
         if excluded {
             return;
         }
-        let id = (dir && !reparse).then(|| journal::file_id(&p)).flatten();
+        let id = entered.then(|| journal::file_id(&p)).flatten();
         let flags = (u8::from(dir) * DIR)
-            | (u8::from(reparse) * REPARSE)
+            | (u8::from(dir && !entered) * NOT_ENTERED)
             | (u8::from(data.dwFileAttributes & 2 != 0) * HIDDEN)
             | (u8::from(data.dwFileAttributes & 32 != 0) * ARCHIVE);
         rows.push(Item {
             name,
-            extra: data.dwFileAttributes & !(16 | 2 | 32 | 0x400),
+            extra: data.dwFileAttributes & !(16 | 2 | 32),
             flags,
             size: (u64::from(data.nFileSizeHigh) << 32) | u64::from(data.nFileSizeLow),
             ticks: (u64::from(data.ftLastWriteTime.dwHighDateTime) << 32)
@@ -2303,7 +2341,7 @@ impl Pool {
         drop(identified);
         let has_dir_addition = additions
             .iter()
-            .any(|(_, item)| item.flags & (DIR | REPARSE) == DIR);
+            .any(|(_, item)| item.flags & (DIR | NOT_ENTERED) == DIR);
         let mut need_names: HashMap<String, Option<u32>> = HashMap::new();
         for (row, item) in &updates {
             if item.name != s.text(*row as usize) {
@@ -2419,6 +2457,20 @@ fn take_known_paths(
     jobs
 }
 
+/// The folders with something in them that an older version did not enter and this one does.
+/// Reading them again adds what is missing.
+fn folders_above_newly_entered(s: &IndexSnapshot) -> HashSet<PathBuf> {
+    let rows = 0..s.flags.len() as u32;
+    let not_entered =
+        rows.filter(|&row| s.flags[row as usize] & (DIR | DEAD | NOT_ENTERED) == DIR | NOT_ENTERED);
+    not_entered
+        .filter_map(|row| {
+            let above = s.path_of(s.parent[row as usize])?;
+            can_enter(&above.join(s.text(row as usize))).then(|| key(&above))
+        })
+        .collect()
+}
+
 /// The live rows directly inside each of `directories`.
 fn live_children(
     s: &IndexSnapshot,
@@ -2441,7 +2493,7 @@ fn live_children(
 }
 
 fn is_unreadable_directory(flags: u8) -> bool {
-    flags & (DIR | DEAD | REPARSE | UNREADABLE) == DIR | UNREADABLE
+    flags & (DIR | DEAD | NOT_ENTERED | UNREADABLE) == DIR | UNREADABLE
 }
 
 /// Adds the new place of every directory inside `parent` that `updates` gives another name.
@@ -2795,7 +2847,8 @@ fn run(
                         distinct: s.strings.len(),
                         bytes: load_bytes,
                     });
-                    if !usn_checked {
+                    let is_first_load = !usn_checked;
+                    if is_first_load {
                         usn_checked = true;
                         run_usn_catchup(&mut s, shared, &mut dirty, &report);
                     }
@@ -2822,6 +2875,11 @@ fn run(
                     Arc::make_mut(&mut snap).content_version = content_version;
                     let old = shared.snapshot.write().unwrap().replace(snap.clone());
                     drop(old);
+                    if is_first_load {
+                        // Step 2 reads them. The searches that wait for this index get it as it
+                        // is, because a cloud drive can take many seconds.
+                        dirty = folders_above_newly_entered(&snap);
+                    }
                     published = Some(snap);
                     shared.pending.set_dormant(false);
                     shared.touch_access();
