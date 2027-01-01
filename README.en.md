@@ -26,7 +26,7 @@
 
 [![Download OrielFolder](https://img.shields.io/badge/Download%20OrielFolder-Windows%20x64-2f7de1?style=for-the-badge)](https://github.com/henrywei29/Orielfinder/releases/latest)
 
-Free and open source · 23 MB installer · No administrator rights needed · [How to install](#install)
+Free and open source · 24 MB installer · No administrator rights needed · [How to install](#install)
 
 <table>
   <tr>
@@ -45,6 +45,8 @@ Free and open source · 23 MB installer · No administrator rights needed · [Ho
 
 - **You don't get lost in folders.** Open a folder and its contents appear in a new column on the right, while the level above stays in place.
 - **You can look without opening an app.** Select an image, PDF, Office document, code file or archive and press Space.
+- **You can search from anywhere.** Double-press `Ctrl` while you're in another app to find files, apps and Windows settings, including files on cloud and external drives. Turn it on in **Settings → Search**.
+- **Downloads land in the right place.** Use the built-in queue, or let it take over downloads from Chrome and Edge and sort them into a folder for each site.
 - **It copies lots of small files quickly.** Pause, resume or cancel at any time, and press `Ctrl+Z` if you copied the wrong thing.
 - **You can sort things out in one window.** Panes, tabs, the Shelf, batch rename and colour labels are all built in.
 - **It leaves you alone.** No ads, no account, no usage data collected.
@@ -121,7 +123,7 @@ Free and open source · 23 MB installer · No administrator rights needed · [Ho
   </tr>
 </table>
 
-<sub>Screenshots come from a development build on a Chinese version of Windows, which is why file types appear in Chinese. All files shown are demo files. The theme image combines five screenshots.</sub>
+<sub>Screenshots come from an earlier development build, so some details differ from the latest version. It ran on a Chinese version of Windows, which is why file types appear in Chinese. All files shown are demo files. The theme image combines five screenshots.</sub>
 
 ### Everything it does
 
@@ -130,18 +132,22 @@ Free and open source · 23 MB installer · No administrator rights needed · [Ho
 | **Views** | Miller columns, details, list, and icons in four sizes; sorting, grouping, folder sizes, and a filter for the current folder |
 | **Tabs and windows** | Tabs, multiple windows, dual pane, tiled and floating panes, named workspaces; can keep your tabs after you close the main window |
 | **Preview** | Images, HEIC photos ¹, PDF, Office, Markdown, CSV, code, fonts, audio and video ²; zoom, rotate, annotate, and text recognition |
-| **File operations** | Copy, move, Recycle Bin, undo and redo, name conflict handling, batch rename, duplicate, paste as shortcut, and an operation log |
+| **File operations** | Copy, move, Recycle Bin, undo and redo, name conflict handling, batch rename, duplicate, paste as shortcut, an operation log, and optional byte-by-byte checks after copying |
 | **Archives** | Browse ZIP, 7z and RAR in place, including encrypted archives and archives inside archives; extract ZIP, 7z, RAR, TAR, GZ, BZ2, XZ and CAB; compress to ZIP; choose the encoding when an old ZIP has garbled file names |
-| **Search** | Searches subfolders, with `kind:` `size:` `ext:` `date:` `content:` filters, `*` and `?` wildcards, and a background index you can turn off |
-| **Organize** | 7 colour labels you can rename (the files themselves aren't changed), favorites, and the Shelf |
-| **Connections** | FTP, FTPS, SFTP, network shares, WSL ³; detects cloud drives such as OneDrive, iCloud and Dropbox and shows their sync status |
-| **System integration** | Become the default file manager, take over newly opened File Explorer windows, or replace the Open and Save dialogs of other apps. All three are off by default and can be turned off again at any time |
-| **Personalization** | Theme, accent colour, font, icon pack, app icon and row spacing; custom keyboard shortcuts; settings export and import |
+| **Search** | Searches subfolders, with `kind:` `size:` `ext:` `date:` `content:` filters and `*` and `?` wildcards; a background index you can turn off covers cloud drives, external drives and the network shares you add |
+| **Search window** | Double-press `Ctrl` or use your own shortcut to find files, apps, Windows settings and websites; preview files and add your own commands. Off by default |
+| **Downloads** | A download queue with pause, resume and a speed limit; Chrome and Edge extensions ³, with takeover off by default; sort by site into one or more folders, with undo; or use IDM or Mister DM instead. Web videos aren't supported |
+| **Organize** | 7 colour labels you can rename (the files themselves aren't changed), favorites, and the Shelf; the 20 files and folders you used last on Home; a sidebar you can collapse, reorder and give new icons; disk usage |
+| **Connections** | FTP, FTPS, SFTP, network shares, WSL ⁴; detects cloud drives such as OneDrive, iCloud and Dropbox and shows their sync status |
+| **System integration** | One switch, **Take over new File Explorer windows**: become the default file manager, open archives ⁵, respond to `Win+E`, take over newly opened File Explorer windows, and replace the Open and Save dialogs of other apps. Off by default, and turning it off restores everything |
+| **Personalization** | Theme, accent colour, font, icon pack, app icon and row spacing; custom keyboard shortcuts; the main feature switches on one **Recommended** page; settings export and import |
 | **Languages** | English, 简体中文, 繁體中文, 日本語, 한국어, Deutsch, Español, Français, Polski, Português (Brasil) |
 
 <sub>¹ Previewing HEIC photos needs an HEVC decoder on your computer.<br>
-² Previewing audio or video can crash versions 2.0.0 to 2.0.2, so please update to the latest version. Windows N editions also need the Media Feature Pack. Office preview needs the matching Microsoft Office app installed.<br>
-³ WSL has not been tested on a computer with a Linux distribution installed. Please report any problems.</sub>
+² Windows N editions need the Media Feature Pack. Office preview needs the matching Microsoft Office app installed.<br>
+³ The extensions aren't in the browser stores. Load them by hand with the steps in **Settings → Downloads → Browser extensions**.<br>
+⁴ WSL has not been tested on a computer with a Linux distribution installed. Please report any problems.<br>
+⁵ After you turn this on, also choose OrielFolder for .zip, .rar and .7z when Windows opens **Default apps**.</sub>
 
 <details>
 <summary><b>Common keyboard shortcuts</b></summary>
@@ -149,6 +155,7 @@ Free and open source · 23 MB installer · No administrator rights needed · [Ho
 | Keys | Action |
 |---|---|
 | `Space` | Quick Look |
+| Double-press `Ctrl` | Open the search window, even from other apps (turn it on first in **Settings → Search**) |
 | `←` `→` | Move between columns |
 | `Ctrl+1` … `Ctrl+4` | Miller columns, details, list, icons |
 | `Ctrl+T` / `Ctrl+W` | New tab / close tab |
@@ -205,14 +212,18 @@ OrielFolder is written in Rust and draws its interface directly with Win32, Dire
 
 ## Privacy
 
-2.x collects no usage data, and crash information stays on your computer. The app reads an update manifest from GitHub once an hour without sending any device or user identifier. You can turn this off in **Settings → About**.
+OrielFolder collects no usage data, and crash information stays on your computer. Apart from downloads you add and the servers and network shares you connect to, it goes online only for these:
+
+- **Update checks.** It reads an update manifest from GitHub once an hour without sending any device or user identifier. You can turn this off in **Settings → About**.
+- **Search suggestions.** When you search the web with a keyword in the search window, such as `g weather`, the text after the keyword goes to that site, without cookies. File searches are never sent. This is on by default, and you can turn it off in **Settings → Search**.
+- **Browser download takeover.** Off by default. When it's on, the extension passes the sign-in cookies a download needs to OrielFolder. They stay in memory, are never written to disk, and go only to the sites they belong to.
 
 ## Roadmap
 
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-en-dark.svg">
-  <img src="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-en-light.svg" alt="OrielFolder roadmap. Released in 2.0.3: open 7z and RAR in place, HEIC photo preview, audio and video previews fixed, safer deletion, more reliable updates. Planned: recommended settings, sort downloads automatically, recent items on Home, drag to reorder the sidebar, toolbar for narrow windows">
+  <img src="https://raw.githubusercontent.com/henrywei29/Orielfinder/roadmap/roadmap-en-light.svg" alt="OrielFolder roadmap. Released in 2.1.0: download queue, take over browser downloads, sort downloads by site, search the whole computer from Home, verify after copying. Next: a bar at the top of the screen. Planned: delete many files faster, copy many small files faster, faster extraction, faster short searches">
 </picture>
 </p>
 
@@ -230,6 +241,22 @@ If you like OrielFolder, a star helps other people find it.
 |---|---|
 | `main` (this page) | Source of the released version |
 | [`rewrite/v2`](https://github.com/henrywei29/Orielfinder/tree/rewrite/v2) | The next version, in development |
+
+<details>
+<summary>Build from source</summary>
+
+You need 64-bit Windows 10 or 11, stable [Rust](https://rustup.rs/) with the MSVC toolchain, and the **Desktop development with C++** workload from Visual Studio or Build Tools.
+
+```powershell
+git clone --depth 1 https://github.com/henrywei29/Orielfinder.git
+cd Orielfinder
+cargo fetch --locked
+powershell -ExecutionPolicy Bypass -File tools\build-dev.ps1
+```
+
+The first build takes about 10 minutes. Then run `build\oriel-target\release\OrielFolderDev.exe`. This is a development build that keeps its own settings and can't be set as the default file manager.
+
+</details>
 
 ## License and origin
 
