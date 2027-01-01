@@ -170,6 +170,7 @@ impl RecycleService {
     pub fn delete(&self, ids: Vec<BinItemId>) {
         self.send(Request::Delete(ids), true);
     }
+    /// Publish the outcome on its own. The UI refreshes totals after applying it.
     pub fn empty(&self, owner: isize) {
         self.send(Request::Empty(owner), true);
     }
@@ -248,10 +249,7 @@ fn process(
 ) -> Vec<BinEvent> {
     let mut backend = backend.as_mut().map_err(|e| e.clone());
     let mut events = Vec::new();
-    let mutation = matches!(
-        request,
-        Request::Restore(_) | Request::Delete(_) | Request::Empty(_)
-    );
+    let refresh_totals = matches!(request, Request::Restore(_) | Request::Delete(_));
     match request {
         Request::Enumerate(generation) => {
             if !shared.current(generation) {
@@ -309,7 +307,7 @@ fn process(
             }
         }
     }
-    if mutation {
+    if refresh_totals {
         events.push(BinEvent::Totals(
             backend
                 .as_mut()

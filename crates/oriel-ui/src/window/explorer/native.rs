@@ -346,18 +346,18 @@ unsafe extern "system" fn event(
             live,
             destroyed: birth.destroyed.clone(),
             epoch: birth.epoch,
-            deadline: Instant::now() + Duration::from_secs(4),
+            deadline: Instant::now() + Lease::TAKEOVER,
             displayed: birth.displayed.clone(),
         };
         // SAFETY: same wrapping tick clock as the WinEvent timestamp.
-        let age = unsafe { GetTickCount().wrapping_sub(tick) } as u64;
+        let age = Duration::from_millis(unsafe { GetTickCount().wrapping_sub(tick) }.into());
         Ok(Candidate {
             id,
             pid,
             tid,
             input: Cell::new(Input::read().ok_or("input_unavailable")?.0),
             front: RefCell::default(),
-            age: Duration::from_millis(age),
+            shown: Instant::now() - age,
             placeholder: birth.placeholder.clone(),
             had_view: birth.view.is_some(),
             // CREATE can consume the one allowed replacement before the old
@@ -408,7 +408,7 @@ struct Candidate {
     tid: u32,
     input: Cell<Input>,
     front: RefCell<front::Front>,
-    age: Duration,
+    shown: Instant,
     placeholder: Arc<AtomicBool>,
     had_view: bool,
     preloaded_view: Option<isize>,
@@ -532,14 +532,6 @@ pub(super) fn location_matches(url: &str, folder: &Path) -> bool {
 fn browser_matches(browser: &IWebBrowser2, folder: &Path) -> bool {
     // SAFETY: the bound browser stays on its original STA.
     unsafe { browser.LocationURL() }.is_ok_and(|url| location_matches(&url.to_string(), folder))
-}
-
-impl Reshow {
-    fn sampled(&self, empty: bool) {
-        if !empty {
-            self.advance(Self::ARMED, Self::CLOSED);
-        }
-    }
 }
 
 fn selection_delay(selected: bool, elapsed: Duration, wait: &mut Duration) -> Duration {
@@ -958,9 +950,7 @@ impl Candidate {
         }
         if let (true, true, Some(cover)) = (ready, visible, &self.covered) {
             let r = self.reshow.as_ref().ok_or(("window_changed", 0))?;
-            // SAFETY: same wrapping millisecond clock as the first SHOW.
-            let tick = unsafe { GetTickCount() };
-            let hidden = match r.take(tick) {
+            let hidden = match r.take() {
                 Ok(false) => return Ok(false),
                 Ok(true) => self.rehide(cover, r),
                 Err(reason) => Err((reason, 0)),
@@ -1061,12 +1051,9 @@ impl Candidate {
             })();
             match attempt {
                 Ok(snapshot) => {
-                    if let Some(r) = &self.reshow {
-                        // A SHOW queued during the last COM call may already
-                        // have won. Resolve it before accepting this snapshot.
-                        self.guard()?;
-                        r.sampled(snapshot.target.selected.is_empty());
-                    }
+                    // A SHOW queued during the last COM call may already
+                    // have won. Resolve it before accepting this snapshot.
+                    self.guard()?;
                     self.preloaded_view = None;
                     self.placeholder.store(false, Ordering::Release);
                     break snapshot;
@@ -1104,9 +1091,6 @@ impl Candidate {
                 &mut wait,
             ));
             let next = self.snapshot(&browser)?;
-            if let Some(r) = &self.reshow {
-                r.sampled(next.target.selected.is_empty());
-            }
             let allow_empty = archive
                 || empty_ready(
                     self.reshow.as_ref().is_some_and(|r| r.preloaded),
@@ -1121,10 +1105,6 @@ impl Candidate {
             }
             first = next;
         };
-        // Without that wait, the automatic SHOW may still be ahead of us.
-        if let Some(r) = self.reshow.as_ref().filter(|_| !archive) {
-            r.advance(Reshow::ARMED, Reshow::CLOSED);
-        }
         self.guard()?;
         #[cfg(all(test, not(feature = "release")))]
         if let Some(fixture) = &self.probe {
@@ -1156,7 +1136,12 @@ impl Candidate {
         } else {
             None
         };
-        let after = self.recheck(&windows, &identity)?;
+        let mut after = self.recheck(&windows, &identity)?;
+        // The automatic SHOW may come as late as this. A repeated request can
+        // look the same and select another file, so read the window once more.
+        if self.reshow.as_ref().is_some_and(|r| !r.stop()) {
+            after = self.recheck(&windows, &identity)?;
+        }
         self.guard()?;
         if !can_close(&stable, &after, true, self.lease.current()) {
             return Err(("recheck_changed", 0));
@@ -1207,14 +1192,7 @@ impl Candidate {
             self.hwnd(),
             browser,
             self.covered.is_some(),
-            |selected| {
-                // Stop accepting new SHOWs as soon as a fresh frame yields
-                // a selection. A SHOW already notified still predates it.
-                if let Some(r) = self.reshow.as_ref().filter(|r| !r.preloaded) {
-                    r.sampled(!selected);
-                }
-                self.guard()
-            },
+            || self.guard(),
             |_path| {
                 #[cfg(all(test, not(feature = "release")))]
                 if let Some(fixture) = &self.probe {
@@ -1229,10 +1207,10 @@ impl Candidate {
         hwnd: HWND,
         browser: &IWebBrowser2,
         covered: bool,
-        current: impl Fn(bool) -> Check<()>,
+        current: impl Fn() -> Check<()>,
         in_scope: impl Fn(&Path) -> bool,
     ) -> Check<Snapshot> {
-        current(false)?;
+        current()?;
         let tab = single_tab(hwnd)?;
         // SAFETY: system Shell interfaces queried on their creating STA. Copy
         // allocated strings and free every task-allocated PIDL on this thread.
@@ -1320,7 +1298,7 @@ impl Candidate {
                     );
                 }
             }
-            current(count > 0)?;
+            current()?;
             let layout = children(hwnd);
             if layout.single_tab()? != tab
                 || !view_visible(hwnd, handle, covered)

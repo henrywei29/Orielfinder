@@ -3,11 +3,11 @@
 use super::{shortcuts_page::conflict_text, *};
 use crate::{
     command::{check_conflict, Conflict, KeyChord},
-    controls::{ButtonStyle, Card, CardRow},
+    controls::{ButtonStyle, Card, CardRow, Combo},
     strings::Strings,
     window::search_window::{
         double_ctrl::{DoubleCtrl, Input},
-        shortcut::Shortcut,
+        shortcut::{Shortcut, Shortcuts, PRESETS},
         trigger,
     },
 };
@@ -17,6 +17,8 @@ use oriel_core::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_ESCAPE};
 
 const SWITCH: &str = "search.windowEnabled";
+const DOUBLE_CTRL: &str = "search.windowDoubleCtrl";
+const PRESET: &str = "search.windowPreset";
 const SHORTCUT: &str = "search.windowShortcut";
 const RESET: &str = "search.windowShortcutReset";
 const WARNING: &str = "search.windowShortcutWarning";
@@ -35,9 +37,6 @@ pub(super) fn build(settings: &Settings) -> Vec<Control> {
     let button =
         |id: &str, name| Control::new(id, strings.t(name), Kind::Button(ButtonStyle::Normal));
 
-    let mut shortcut = button(SHORTCUT, TextKey::Settings_SearchWindowDoubleCtrl);
-    let label = strings.t(TextKey::Settings_SearchWindowShortcut);
-    shortcut.row_label = Some(label.to_owned());
     let warning = Kind::Info {
         warning: true,
         closable: false,
@@ -49,7 +48,17 @@ pub(super) fn build(settings: &Settings) -> Vec<Control> {
             TextKey::Settings_SearchWindow,
             "SearchWindowEnabled",
         ),
-        shortcut,
+        Control::new(
+            DOUBLE_CTRL,
+            strings.t(TextKey::Settings_SearchWindowDoubleCtrl),
+            Kind::Toggle(false),
+        ),
+        Control::new(
+            PRESET,
+            strings.t(TextKey::Settings_SearchWindowShortcut),
+            Kind::Combo(Combo::new(Vec::new(), 0)),
+        ),
+        button(SHORTCUT, TextKey::Settings_KeysRecord),
         button(RESET, TextKey::Settings_AccentReset),
         Control::new(WARNING, "", warning),
         button(RESET_POSITION, TextKey::Settings_SearchWindowResetPosition),
@@ -100,7 +109,9 @@ pub(super) fn card(controls: &[Control]) -> Option<Card> {
         vec![shortcut]
     };
     let mut card = Card::new(index(SWITCH)?)
-        .row(CardRow::new(buttons))
+        .row(CardRow::new(vec![index(DOUBLE_CTRL)?]))
+        .row(CardRow::new(vec![index(PRESET)?]))
+        .row(CardRow::buttons(buttons))
         .row(CardRow::new(vec![index(WARNING)?]))
         .row(CardRow::buttons(vec![index(RESET_POSITION)?]))
         .row(CardRow::new(vec![index(FULL_SCREEN)?]));
@@ -118,6 +129,28 @@ pub(super) fn card(controls: &[Control]) -> Option<Card> {
     Some(card)
 }
 
+fn update_presets(combo: &mut Combo, active: Option<KeyChord>, saved: Option<KeyChord>) {
+    let strings = language::strings();
+    let mut items = vec![strings.t(TextKey::Settings_ShortcutsNone).to_owned()];
+    items.extend(PRESETS.map(String::from));
+    if let Some(chord) = saved {
+        let name = chord.to_string();
+        if !items.contains(&name) {
+            items.push(name);
+        }
+    }
+    let selected = active
+        .map(|keys| keys.to_string())
+        .and_then(|name| items.iter().position(|item| *item == name))
+        .unwrap_or(0);
+    // A status refresh must not close a popup the user is navigating.
+    if combo.items != items || combo.selected != selected {
+        *combo = Combo::new(items, selected);
+        combo.values = combo.items.iter().cloned().map(Value::String).collect();
+        combo.values[0] = Value::Null;
+    }
+}
+
 /// Shows the current shortcut and what is wrong with it.
 pub(super) fn update(
     controls: &mut [Control],
@@ -128,24 +161,38 @@ pub(super) fn update(
 ) {
     let strings = language::strings();
     let is_on = settings.search_window_enabled();
-    let shortcut = Shortcut::from_setting(settings.search_window_shortcut());
+    let shortcuts = Shortcuts::read(settings);
+    let saved = shortcuts.last_keys(settings);
     let warning = match recorder {
         Some(recorder) => recorder.refusal.clone(),
-        None if is_on => problem(shortcut, taken, strings),
+        None if is_on => shortcuts
+            .keys
+            .and_then(|keys| problem(Shortcut::Keys(keys), taken, strings)),
         None => None,
     };
     for control in controls {
         match control.id.as_str() {
+            DOUBLE_CTRL => {
+                control.enabled = is_on;
+                control.kind = Kind::Toggle(shortcuts.double_ctrl);
+            }
+            PRESET => {
+                control.enabled = is_on;
+                if let Kind::Combo(combo) = &mut control.kind {
+                    update_presets(combo, shortcuts.keys, saved);
+                }
+            }
             SHORTCUT => {
                 control.enabled = is_on;
                 control.name = match recorder {
                     Some(_) => strings.t(TextKey::Settings_KeysWaiting).to_owned(),
-                    None => shortcut.shown(strings),
+                    None => strings.t(TextKey::Settings_KeysRecord).to_owned(),
                 };
             }
             RESET => {
                 control.enabled = is_on;
-                control.visible = shortcut != Shortcut::DoubleCtrl;
+                control.visible =
+                    !shortcuts.double_ctrl || shortcuts.keys.is_some() || saved.is_some();
             }
             WARNING => {
                 control.visible = warning.is_some();
@@ -267,18 +314,35 @@ fn answer_to(keys: KeyChord, strings: &Strings) -> Answer {
     }
 }
 
+fn change_shortcut(settings: &mut Settings, id: &str, value: &Value) {
+    let mut shortcuts = Shortcuts::read(settings);
+    match id {
+        DOUBLE_CTRL => shortcuts.double_ctrl = value.as_bool().unwrap_or(false),
+        PRESET => {
+            shortcuts.keys = value.as_str().and_then(|name| name.parse().ok());
+        }
+        RESET => return Shortcuts::reset(settings),
+        _ => return,
+    }
+    shortcuts.save(settings);
+}
+
 impl State {
     /// Returns whether `id` is one of the buttons of this card.
-    pub(super) fn search_window_action(&mut self, id: &str) -> bool {
+    pub(super) fn search_window_action(&mut self, id: &str, value: &Value) -> bool {
         match id {
             SHORTCUT => {
                 self.search_shortcut = Some(Recorder::start());
                 self.decorate_pages();
             }
-            RESET => {
-                self.save_search_shortcut(Shortcut::DoubleCtrl);
-                // The button is gone now.
-                self.focus_control(SHORTCUT);
+            DOUBLE_CTRL | PRESET | RESET => {
+                self.store
+                    .edit_shortcut_preference(|settings| change_shortcut(settings, id, value));
+                self.settings = self.store.snapshot();
+                self.decorate_pages();
+                if id == RESET {
+                    self.focus_control(SHORTCUT);
+                }
             }
             RESET_POSITION => {
                 if self.store.set_search_window_position(None).is_err() {
@@ -336,11 +400,15 @@ impl State {
     }
 
     fn save_search_shortcut(&mut self, shortcut: Shortcut) {
+        self.store.edit_shortcut_preference(|settings| {
+            let mut shortcuts = Shortcuts::read(settings);
+            match shortcut {
+                Shortcut::DoubleCtrl => shortcuts.double_ctrl = true,
+                Shortcut::Keys(keys) => shortcuts.keys = Some(keys),
+            }
+            shortcuts.save(settings);
+        });
         self.search_shortcut = None;
-        let text = shortcut.as_setting();
-        if let Err(e) = self.store.set("SearchWindowShortcut", text.into()) {
-            error(&self.diag, &format!("save search shortcut: {e}"));
-        }
         self.settings = self.store.snapshot();
         self.decorate_pages();
     }
@@ -480,23 +548,102 @@ mod tests {
         for is_on in [true, false] {
             let controls = shown(&settings(is_on, "Ctrl+Alt+K"), None, false);
             assert!(control(&controls, SWITCH).enabled);
-            for id in [SHORTCUT, RESET, FULL_SCREEN] {
+            for id in [DOUBLE_CTRL, PRESET, SHORTCUT, RESET, FULL_SCREEN] {
                 assert_eq!(control(&controls, id).enabled, is_on, "{id}");
             }
         }
     }
 
     #[test]
-    fn the_button_shows_the_shortcut_and_only_another_one_can_be_reset() {
-        let strings = language::strings();
+    fn only_double_ctrl_needs_a_switch_beside_the_combination_picker() {
         let controls = shown(&settings(true, "DoubleCtrl"), None, false);
-        let default = strings.t(TextKey::Settings_SearchWindowDoubleCtrl);
-        assert_eq!(control(&controls, SHORTCUT).name, default);
+        let toggles: Vec<_> = controls
+            .iter()
+            .filter(|control| matches!(control.kind, Kind::Toggle(_)))
+            .map(|control| control.id.as_str())
+            .collect();
+        assert_eq!(toggles, [SWITCH, DOUBLE_CTRL, FULL_SCREEN]);
+        assert_eq!(control(&controls, DOUBLE_CTRL).value(), true);
+        assert_eq!(control(&controls, PRESET).value(), Value::Null);
         assert!(!control(&controls, RESET).visible);
 
         let controls = shown(&settings(true, "Ctrl+Alt+K"), None, false);
-        assert_eq!(control(&controls, SHORTCUT).name, "Ctrl+Alt+K");
+        assert_eq!(control(&controls, PRESET).value(), "Ctrl+Alt+K");
+        assert_eq!(control(&controls, DOUBLE_CTRL).value(), false);
         assert!(control(&controls, RESET).visible);
+    }
+
+    #[test]
+    fn a_custom_combination_stays_available_after_selecting_a_preset_or_none() {
+        let mut settings = settings(true, "Ctrl+Alt+F9");
+        for choice in [Value::from(PRESETS[1]), Value::Null] {
+            change_shortcut(&mut settings, PRESET, &choice);
+            let controls = shown(&settings, None, false);
+            let picker = control(&controls, PRESET);
+            assert_eq!(picker.value(), choice);
+            let Kind::Combo(combo) = &picker.kind else {
+                panic!("expected the combination picker");
+            };
+            assert_eq!(combo.items.last().unwrap(), "Ctrl+Alt+F9");
+        }
+        change_shortcut(&mut settings, RESET, &Value::Null);
+        assert_eq!(Shortcuts::read(&settings).last_keys(&settings), None);
+    }
+
+    #[test]
+    fn disabling_a_legacy_chord_remembers_it_without_activating_ctrl() {
+        let mut settings = settings(true, "Ctrl+Alt+F9");
+        change_shortcut(&mut settings, PRESET, &Value::Null);
+        let off = shown(&settings, None, false);
+        assert_eq!(control(&off, DOUBLE_CTRL).value(), false);
+        assert_eq!(control(&off, PRESET).value(), Value::Null);
+        let Kind::Combo(combo) = &control(&off, PRESET).kind else {
+            panic!("expected the combination picker");
+        };
+        assert_eq!(combo.items.last().unwrap(), "Ctrl+Alt+F9");
+        change_shortcut(&mut settings, PRESET, combo.values.last().unwrap());
+        assert_eq!(settings.search_window_shortcut(), "Ctrl+Alt+F9");
+        assert!(!Shortcuts::read(&settings).double_ctrl);
+    }
+
+    #[test]
+    fn presets_pass_recorder_checks_and_have_no_default_command_conflicts() {
+        for preset in PRESETS {
+            assert_eq!(
+                answer_to(keys(preset), &EN),
+                Answer::Chosen(Shortcut::Keys(keys(preset)))
+            );
+            assert_eq!(
+                check_conflict(preset, "", &Default::default(), &EN),
+                Conflict::None
+            );
+        }
+    }
+
+    #[test]
+    fn toggling_or_recording_one_shortcut_keeps_the_other() {
+        let mut settings = settings(true, "DoubleCtrl");
+        change_shortcut(&mut settings, PRESET, &PRESETS[0].into());
+        assert_eq!(settings.search_window_shortcut(), PRESETS[0]);
+        change_shortcut(&mut settings, PRESET, &"Ctrl+Alt+F9".into());
+        let both = shown(&settings, None, true);
+        assert_eq!(control(&both, DOUBLE_CTRL).value(), true);
+        assert_eq!(control(&both, PRESET).value(), "Ctrl+Alt+F9");
+        assert!(warning(&both).is_some());
+        change_shortcut(&mut settings, DOUBLE_CTRL, &false.into());
+        assert_eq!(settings.search_window_shortcut(), "Ctrl+Alt+F9");
+        change_shortcut(&mut settings, PRESET, &Value::Null);
+        let off = shown(&settings, None, true);
+        assert_eq!(control(&off, DOUBLE_CTRL).value(), false);
+        assert_eq!(control(&off, PRESET).value(), Value::Null);
+        assert!(warning(&off).is_none());
+        change_shortcut(&mut settings, PRESET, &"Ctrl+Alt+F9".into());
+        assert_eq!(settings.search_window_shortcut(), "Ctrl+Alt+F9");
+        change_shortcut(&mut settings, RESET, &Value::Null);
+        assert_eq!(
+            Shortcuts::read(&settings),
+            Shortcuts::read(&Settings::default())
+        );
     }
 
     #[test]

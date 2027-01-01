@@ -43,6 +43,12 @@
 #ifndef OfficeExe
   #error Missing /DOfficeExe
 #endif
+#ifndef BrowserExe
+  #error Missing /DBrowserExe
+#endif
+#if BrowserExe == ""
+  #error Empty BrowserExe
+#endif
 #ifndef ArchivePrefix
   #error Missing /DArchivePrefix
 #endif
@@ -71,6 +77,8 @@
   #if (DataRoot == "") || (TempRoot == "")
     #error Empty Dev cleanup root
   #endif
+  #define BrowserRoot "Software\OrielFolderDevTest\m10-2"
+  #define BrowserHost "com.orielfolder.downloads_dev"
   #define TargetMutex MutexName + ".scope-m10test"
   #define ProxyDll "OrielFolderDev.FileDialogProxy.dll"
   #define ProxyDll32 "OrielFolderDev.FileDialogProxy32.dll"
@@ -80,6 +88,8 @@
   ; 快捷方式仍用日常 Dev 的 Aumid。卸载只清理 m10test 作用域的跳转列表。
   #define JumpListAumid Aumid + ".scope-m10test"
 #elif Identity == "Release"
+  #define BrowserRoot "Software"
+  #define BrowserHost "com.orielfolder.downloads"
   #define TargetMutex MutexName
   #define ProxyDll "OrielFolder.FileDialogProxy.dll"
   #define ProxyDll32 "OrielFolder.FileDialogProxy32.dll"
@@ -111,6 +121,7 @@ SolidCompression=yes
 DiskSpanning=no
 DisableProgramGroupPage=yes
 UsePreviousAppDir=yes
+UsePreviousTasks=yes
 CloseApplications=no
 LanguageDetectionMethod=uilanguage
 ShowLanguageDialog=no
@@ -131,6 +142,7 @@ Name: "ptBR"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 Name: "pl"; MessagesFile: "compiler:Languages\Polish.isl"
 
 [Tasks]
+Name: "browserextension"; Description: "{cm:BrowserTask}"; Flags: unchecked; Check: OfferBrowserSetup
 Name: "desktopicon"; Description: "{cm:DesktopShortcut}"; Flags: unchecked
 
 [Files]
@@ -158,6 +170,16 @@ Filename: "{app}\{#MainExe}"; Description: "{cm:LaunchApp,{#DisplayName}}"; Flag
 Type: dirifempty; Name: "{app}"
 
 [CustomMessages]
+en.BrowserTask=Install the Edge and Chrome download extension
+zhCN.BrowserTask=安装 Edge 和 Chrome 下载插件
+zhTW.BrowserTask=安裝 Edge 和 Chrome 下載擴充功能
+ja.BrowserTask=Edge と Chrome のダウンロード拡張機能をインストール
+ko.BrowserTask=Edge 및 Chrome 다운로드 확장 프로그램 설치
+de.BrowserTask=Downloaderweiterung für Edge und Chrome installieren
+fr.BrowserTask=Installer l’extension de téléchargement pour Edge et Chrome
+es.BrowserTask=Instalar la extensión de descargas para Edge y Chrome
+ptBR.BrowserTask=Instalar a extensão de downloads para Edge e Chrome
+pl.BrowserTask=Zainstaluj rozszerzenie do pobierania dla Edge i Chrome
 en.CloseInstall=OrielFolder or its helper programs are running. Close them and continue installing?
 en.CloseUninstall=OrielFolder or its helper programs are running. Close them and continue uninstalling?
 en.ExitRetry=Please exit OrielFolder manually, then try again.
@@ -425,7 +447,8 @@ begin
   end;
   Main := CompareText(Name, '{#MainExe}') = 0;
   if not Main and (CompareText(Name, '{#ThumbsExe}') <> 0) and
-     (CompareText(Name, '{#PdfExe}') <> 0) and (CompareText(Name, '{#OfficeExe}') <> 0) then Exit;
+     (CompareText(Name, '{#PdfExe}') <> 0) and (CompareText(Name, '{#OfficeExe}') <> 0) and
+     (CompareText(Name, '{#BrowserExe}') <> 0) then Exit;
 
   if not ProcessIdToSessionId(Entry.PID, Session) then begin
     Result := SkipUnavailableProcess(Entry.PID, DLLGetLastError, 'ProcessIdToSessionId', Failure);
@@ -456,7 +479,7 @@ begin
       Exit;
     end;
     Image := Normalize(Copy(Image, 1, N));
-    { Compare against the four installed files on the very handle we may terminate.
+    { Compare against the installed files on the very handle we may terminate.
       A reused PID or an identically named binary elsewhere must not be a target. }
     if (CompareText(Copy(Image, 1, Length(AppDir)), AppDir) <> 0) or
        (CompareText(ExtractFileName(Image), Name) <> 0) then Exit;
@@ -1042,6 +1065,41 @@ begin
     Log('Update restore failed; keeping backup at: ' + UpdateBackupDir);
 end;
 
+function UserData: String;
+begin
+#if Identity == "Dev"
+  Result := '{#DataRoot}\{#DataDirName}';
+#else
+  Result := ExpandConstant('{localappdata}\{#DataDirName}');
+#endif
+end;
+
+function OfferBrowserSetup: Boolean;
+var
+  FileName: String;
+  Links: AnsiString;
+begin
+  Result := False;
+  FileName := UserData + '\browser-link.json';
+  if not SafeInstallDir(FileName) then Exit;
+  { The host writes compact JSON. A prepared folder alone is not a handshake. }
+  Result := not LoadStringFromFile(FileName, Links) or (Pos('"seen":', String(Links)) = 0);
+end;
+
+procedure RecordBrowserSetup;
+var
+  Pending: String;
+begin
+  Pending := UserData + '\browser-setup-pending';
+  if not SafeInstallDir(Pending) then Exit;
+  if WizardSilent or not WizardIsTaskSelected('browserextension') or not OfferBrowserSetup then begin
+    if FileExists(Pending) then DeleteFile(Pending);
+    Exit;
+  end;
+  if not ForceDirectories(UserData) or not SaveStringToFile(Pending, '', False) then
+    Log('Could not record browser setup request.');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then begin
@@ -1058,6 +1116,7 @@ begin
     RetireProxy(UpdateAppDir, '{#ProxyDll32}');
   end else if CurStep = ssPostInstall then begin
     InstallCompleted := True;
+    RecordBrowserSetup;
     FinishRetiredProxies(True);
     CleanupRetiredProxies(UpdateAppDir, False);
     if UpdateMode and UpdateBackupReady then begin
@@ -1161,13 +1220,33 @@ begin
   if not Result then Log('Skipping unsafe cleanup root: ' + Path);
 end;
 
-function UserData: String;
+procedure RemoveBrowserRegistration(Browser, Manifest: String);
+var
+  Key, Value: String;
 begin
-#if Identity == "Dev"
-  Result := '{#DataRoot}\{#DataDirName}';
-#else
-  Result := ExpandConstant('{localappdata}\{#DataDirName}');
-#endif
+  Key := '{#BrowserRoot}\' + Browser + '\NativeMessagingHosts\{#BrowserHost}';
+  if not RegQueryStringValue(HKCU, Key, '', Value) then Exit;
+  if CompareText(Value, Manifest) <> 0 then Exit;
+  if RegDeleteValue(HKCU, Key, '') then RegDeleteKeyIfEmpty(HKCU, Key);
+end;
+
+procedure CleanupBrowser;
+var
+  Root, Manifest: String;
+begin
+  Root := UserData;
+  if not SafeRoot(Root, '{#DataDirName}') or not SafeInstallDir(Root) then Exit;
+  Manifest := Root + '\browser-host.json';
+  RemoveBrowserRegistration('Microsoft\Edge', Manifest);
+  RemoveBrowserRegistration('Google\Chrome', Manifest);
+  RemoveEntry(Root + '\browser-extension', True);
+  RemoveEntry(Root + '\browser-extension.new', True);
+  RemoveEntry(Root + '\browser-extension.old', True);
+  RemoveEntry(Manifest, False);
+  RemoveEntry(Root + '\browser-host.new', False);
+  RemoveEntry(Root + '\browser-link.json', False);
+  RemoveEntry(Root + '\browser-link.lock', False);
+  RemoveEntry(Root + '\browser-setup-pending', False);
 end;
 
 procedure CleanupArchive;
@@ -1533,8 +1612,29 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+#if Identity == "Release"
+var
+  HelperResult: Integer;
+#endif
 begin
   if CurUninstallStep = usUninstall then begin
+#if Identity == "Release"
+    { Only the main program can verify and lock its companion before runas.
+      Dev installer fixtures use an isolated scope and never own a real task. }
+    try
+      if not Exec(ExpandConstant('{app}\{#MainExe}'), '--remove-key-helper',
+          ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, HelperResult) or
+          (HelperResult <> 0) then
+        Log('Keyboard helper cleanup declined or unavailable.');
+    except
+      Log('Keyboard helper cleanup failed. Continuing uninstall.');
+    end;
+#endif
+    try
+      CleanupBrowser;
+    except
+      Log('Browser cleanup failed. Continuing uninstall.');
+    end;
     try
       RemoveStartup;
     except

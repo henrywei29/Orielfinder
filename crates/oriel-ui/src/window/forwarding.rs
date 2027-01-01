@@ -44,6 +44,21 @@ pub(super) fn drain_forwarded(hwnd: HWND) {
             received,
         } = delivery;
         match forward {
+            hub::Forward::DownloadSite(host) => downloads::open_for_site(hwnd, host),
+            hub::Forward::OpenDownloads => {
+                show_main(hwnd, true);
+                downloads::open(hwnd);
+            }
+            hub::Forward::DownloadAction { id, action, folder } => {
+                show_main(hwnd, true);
+                downloads::transfer(hwnd, id, action, folder);
+            }
+            // The program that opens the file comes to the front, not this window.
+            hub::Forward::OpenDownloadedFile(path) => {
+                let name = path.file_name().unwrap_or_default();
+                let name = name.to_string_lossy().into_owned();
+                with_app(|a| a.with_pane(|p, ctx| p.open_file(ctx, name, path)));
+            }
             hub::Forward::Activate | hub::Forward::ActivateAllIfHidden => {
                 if matches!(forward, hub::Forward::Activate) {
                     bring_to_front(hwnd);

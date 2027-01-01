@@ -13,6 +13,14 @@ enum FileDialogAction {
 
 impl State {
     pub(super) fn visit_advanced(&mut self) {
+        self.refresh_key_helper(None);
+        let stalls = stall_watch::recent();
+        let refresh = !stalls.is_empty() || !self.advanced.stalls.is_empty();
+        self.advanced.stalls = stalls;
+        self.advanced.stalls_expanded = false;
+        if refresh {
+            self.refresh_advanced();
+        }
         if self.advanced.git == Git::Unchecked {
             self.advanced.git = Git::Pending;
             let no = self.no;
@@ -48,6 +56,38 @@ impl State {
         }
         self.query_associations();
     }
+    pub(super) fn refresh_key_helper(&mut self, request: Option<bool>) {
+        if !key_helper::control::available() {
+            return;
+        }
+        let Some(revision) = self.advanced.begin_helper(request.is_some()) else {
+            return;
+        };
+        let no = self.no;
+        let worker = std::thread::Builder::new()
+            .name("oriel-settings-helper".into())
+            .spawn(move || {
+                let (active, failure) = key_helper::control::refresh(request);
+                hub::settings_message(Message::Advanced {
+                    no,
+                    update: Update::KeyHelper {
+                        revision,
+                        active,
+                        failure,
+                        requested: request.is_some(),
+                    },
+                });
+            });
+        if worker.is_err() {
+            self.advanced
+                .finish_helper(revision, self.advanced.helper_on);
+            self.advanced.helper_error = Some(TextKey::Settings_KeyHelperFailed);
+        } else if request.is_none() {
+            return;
+        }
+        self.refresh_advanced();
+    }
+
     pub(super) fn query_associations(&mut self) {
         let (fm, archive, dialog) = self.advanced.association_queries(CURRENT);
         if fm {
@@ -89,6 +129,25 @@ impl State {
     }
     pub(super) fn advanced_result(&mut self, update: Update) {
         match update {
+            Update::KeyHelper {
+                revision,
+                active,
+                failure,
+                requested,
+            } => {
+                use key_helper::control::Failure;
+                if !self.advanced.finish_helper(revision, active) {
+                    return;
+                }
+                if requested {
+                    self.advanced.helper_error = failure.map(|e| match e {
+                        Failure::Cancelled => TextKey::Settings_KeyHelperCancelled,
+                        Failure::Verification => TextKey::Settings_KeyHelperMismatch,
+                        Failure::Maintenance => TextKey::Settings_KeyHelperFailed,
+                    });
+                }
+                uia::auxiliary::invalidate();
+            }
             Update::Git { state, ms } => {
                 let mut fields = vec![("state", state.state()), ("ms", "")];
                 let elapsed = format!("{ms:.3}");
@@ -174,6 +233,16 @@ impl State {
         self.refresh_advanced();
     }
     pub(super) fn advanced_action(&mut self, id: &str) -> bool {
+        if id == "advanced.keyHelper" {
+            self.refresh_key_helper(Some(!self.advanced.helper_on));
+            return true;
+        }
+        if id == "advanced.stalls.toggle" {
+            self.advanced.stalls_expanded = !self.advanced.stalls_expanded;
+            uia::auxiliary::invalidate();
+            self.refresh_advanced();
+            return true;
+        }
         let target = match id {
             "advanced.logs.open" | "advanced.logs.copy" => {
                 Some(("logs", self.advanced.paths.logs()))
@@ -438,8 +507,7 @@ fn save_reg(owner: isize, action: SettingsAction, text: &str) -> windows::core::
     // SAFETY: dialog lives on this STA, all strings outlive synchronous calls;
     // the owner is used only by the modal native dialog (no App state access).
     unsafe {
-        let dialog: IFileSaveDialog =
-            CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+        let dialog: IFileSaveDialog = oriel_shell::file_dialog_reg::create_dialog()?;
         dialog.SetOptions(
             FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_OVERWRITEPROMPT | FOS_NOCHANGEDIR,
         )?;

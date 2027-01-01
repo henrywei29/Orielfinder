@@ -172,6 +172,14 @@ impl NamedWorkspaceStore {
     /// Worker-only, strict snapshot for export/safety copies. Unlike list(), this
     /// propagates read/parse failures without recovery, renames or cache changes.
     pub fn snapshot_for_backup(&self) -> io::Result<Vec<NamedWorkspace>> {
+        let mut entries = self.snapshot_for_import()?;
+        entries.retain(|entry| entry.id != "_autosave");
+        entries.sort_by(|a, b| b.last_used_at.cmp(&a.last_used_at));
+        Ok(entries)
+    }
+
+    // Reserved entries are not exported, but their names still participate in merging.
+    pub(crate) fn snapshot_for_import(&self) -> io::Result<Vec<NamedWorkspace>> {
         let current = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         if self.closed.load(Ordering::Acquire) {
             return Err(io::Error::new(
@@ -180,10 +188,7 @@ impl NamedWorkspaceStore {
             ));
         }
         let disk = self.read_backup_file()?;
-        let mut entries = current.as_ref().cloned().unwrap_or(disk);
-        entries.retain(|entry| entry.id != "_autosave");
-        entries.sort_by(|a, b| b.last_used_at.cmp(&a.last_used_at));
-        Ok(entries)
+        Ok(current.as_ref().cloned().unwrap_or(disk))
     }
 
     /// Worker-only, strict atomic merge. Never recover/rename a corrupt file during import.

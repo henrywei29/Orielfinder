@@ -24,6 +24,67 @@ fn listing(rows: &[(&str, bool)]) -> Arc<FolderListing> {
 fn p(s: &str) -> PathBuf {
     PathBuf::from(s)
 }
+
+#[test]
+fn details_groups_hide_nested_selection_from_delete_and_drag() {
+    use crate::views::checkbox::{header_state, Header};
+    let mut owned = current_folder_tests::pane(ViewMode::Details, false);
+    let mut pane = owned.as_pane();
+    pane.s.views.details.prefs().borrow_mut().prefs.group_by = group::GroupBy::Size;
+    pane.apply_grouping();
+    let m = &mut pane.s.model;
+    m.set_listing(listing(&[
+        ("dir", true),
+        ("a.txt", false),
+        ("b.txt", false),
+    ]));
+    let path = m.toggle_expanded(0).unwrap();
+    assert!(m.tree_loaded(&path, Ok(listing(&[("child.txt", false)]))));
+    assert_eq!(m.indices.len(), 4);
+    let child = m.indices[1];
+    assert_eq!(m.depth(1), 1);
+    m.selection.click(&m.indices, 1, false, false);
+    m.selection.click(&m.indices, child, true, false);
+    assert!(m.toggle_group(0));
+    assert_eq!(m.indices, [1, 2]);
+    assert_eq!(m.selection.focus, Some(1));
+    assert_ne!(m.selection.anchor, Some(child));
+    assert_eq!(m.selection.selected.len(), 1);
+    assert_eq!(header_state(&m.selection, &m.indices), Header::Some);
+    let delete = pane.toolbar_target().unwrap();
+    assert_eq!(delete.items.len(), 1);
+    assert_eq!(delete.items[0].id, 1);
+    assert_eq!(pane.drag_capture().unwrap(), delete);
+
+    let m = &mut pane.s.model;
+    let v = &mut pane.s.views.details;
+    v.layout(m, [0., 0., 600., 300.], 96, Metrics::default());
+    v.select_all(m);
+    assert_eq!(header_state(&m.selection, &m.indices), Header::All);
+    assert_eq!(m.selection.selected.len(), 2);
+    m.selection.selected.clear();
+    let mut marquee = crate::views::marquee::Marquee::default();
+    assert!(marquee.press_in_view(v, m, [500., 240.], false, false));
+    assert!(marquee.update_view(v, m, [5., v.body()[1]], 1.));
+    marquee.release_in_view(m);
+    assert_eq!(m.selection.selected, [1, 2].into());
+    v.key_move(m, selection::Move::End, false, false);
+    assert_eq!(m.selection.focus, Some(2));
+    v.key_move(m, selection::Move::Home, false, true);
+    assert_eq!(m.selection.selected.len(), 2);
+    assert!(m.toggle_group(1));
+    assert_eq!(header_state(&m.selection, &m.indices), Header::None);
+    assert!(m.selection.selected.is_empty());
+    assert!(m.selection.focus.is_none());
+    assert!(pane.toolbar_target().unwrap().items.is_empty());
+    assert!(pane.drag_capture().unwrap().items.is_empty());
+    let m = &mut pane.s.model;
+    assert!(m.toggle_group(0));
+    assert_eq!(m.indices, [0, child]);
+    assert_eq!(m.depth(1), 1);
+    assert!(m.selection.selected.is_empty());
+}
+
 /// Client centre of the item at `position` of a laid-out view.
 fn centre(v: &dyn View, m: &FolderModel, position: usize) -> [f32; 2] {
     let c = v.cell_rect(m, position).unwrap();

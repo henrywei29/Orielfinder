@@ -11,6 +11,99 @@ use windows::Win32::UI::Controls::{
 /// The primary (destructive) button's id.
 const PRIMARY: i32 = 100;
 
+pub(super) const WM_BIN_CHANGED: u32 = WM_APP + 121;
+const STARTED: usize = 0;
+const EMPTIED: usize = 1;
+const FAILED: usize = 2;
+
+pub(crate) fn defer_close(
+    job: Option<&mut crate::pane::recycle_view::Emptying>,
+    reason: usize,
+) -> bool {
+    let Some(job) = job else { return false };
+    if job.close != Some(CLOSE_FORCED) {
+        job.close = Some(reason);
+    }
+    true
+}
+
+impl App {
+    pub(super) fn poll_recycle(&mut self, wp: WPARAM) {
+        let result = match self.with_wake(wp, |p, ctx| p.poll_recycle(ctx)) {
+            Some(result) => result,
+            None => {
+                let services = &mut self.win.services;
+                if let Some(check) = services
+                    .empty_check
+                    .as_ref()
+                    .filter(|c| c.pane.wparam() == wp.0)
+                {
+                    if let Some(complete) = check.poll_closed_pane() {
+                        services.empty_check = None;
+                        self.with_pane(|p, ctx| p.empty_notice(ctx, (!complete).then_some(-1)));
+                    }
+                    return;
+                }
+                services
+                    .emptying
+                    .as_ref()
+                    .filter(|job| job.pane.wparam() == wp.0)
+                    .and_then(|job| job.poll_closed_pane())
+            }
+        };
+        let Some(result) = result else { return };
+        let Some(mut job) = self.win.services.emptying.take() else {
+            return;
+        };
+        let close = job.close;
+        record(
+            &self.diag,
+            "recycle_empty",
+            &[
+                ("items_before", &job.before.len().to_string()),
+                ("ms", &format!("{:.3}", job.elapsed().as_secs_f64() * 1000.)),
+            ],
+        );
+        let verify = result.is_ok() && close.is_none();
+        self.win.services.empty_check = verify.then(|| job.verify());
+        drop(job);
+
+        let error = match result {
+            Ok(()) => None,
+            Err(oriel_shell::BinError::Failed(code) | oriel_shell::BinError::Unavailable(code)) => {
+                Some(code)
+            }
+            Err(_) => Some(-1),
+        };
+        self.each_pane(|p, ctx| p.refresh_after_empty(ctx, error.is_none()));
+        self.with_pane(|p, ctx| {
+            p.sync_panel();
+            if verify {
+                p.schedule_feedback(ctx);
+                ctx.changed(true);
+            } else {
+                p.empty_notice(ctx, error);
+            }
+        });
+        hub::bin_changed(self.hwnd, if error.is_none() { EMPTIED } else { FAILED });
+        if let Some(reason) = close {
+            let _ = platform::post_with(self.hwnd, WM_CLOSE, reason);
+        } else {
+            self.request_sidebar_totals();
+        }
+    }
+
+    pub(super) fn other_window_bin_changed(&mut self, change: usize) {
+        if change == STARTED {
+            self.sync_toolbar_state();
+            return;
+        }
+        self.win.services.empty_check = None;
+        self.each_pane(|p, ctx| p.refresh_after_empty(ctx, change == EMPTIED));
+        self.request_sidebar_totals();
+    }
+}
+
 pub(super) fn confirm(hwnd: HWND, wp: WPARAM) -> LRESULT {
     let serial = wp.0 as u64;
     let pending = with_app(|a| {
@@ -34,7 +127,13 @@ pub(super) fn confirm(hwnd: HWND, wp: WPARAM) -> LRESULT {
         return LRESULT(0);
     };
     let ok = confirm_dialog(hwnd, &texts);
-    with_app(|a| a.with_pane(|p, ctx| p.bin_confirmed(ctx, serial, ok)));
+    with_app(|a| {
+        let was_emptying = a.win.services.emptying.is_some();
+        a.with_pane(|p, ctx| p.bin_confirmed(ctx, serial, ok));
+        if !was_emptying && a.win.services.emptying.is_some() {
+            hub::bin_changed(hwnd, STARTED);
+        }
+    });
     LRESULT(0)
 }
 

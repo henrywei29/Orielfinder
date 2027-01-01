@@ -63,6 +63,16 @@ impl State {
         let width = (self.width - self.nav_width() - 44.).max(1.);
         if let Some(v) = &mut self.shortcuts {
             v.layout(width, self.level);
+            if let Focus::Shortcut(i) = self.focus {
+                if let Some(b) = v.buttons.get(i).filter(|b| !b.visible) {
+                    if let Some(cat) = b.category {
+                        self.focus = Focus::Shortcut(3 + cat);
+                    }
+                }
+            }
+            if uia::active() {
+                uia::auxiliary::invalidate();
+            }
         }
         let height = self.shortcuts.as_ref().map_or(0., |v| v.height);
         let view = (self.height - CAPTION_HEIGHT.get() - 80.).max(0.);
@@ -214,7 +224,13 @@ impl State {
                 self.dirty = true;
                 return;
             }
-            Action::Record(id) => v.editor.start(id),
+            Action::Record(id) => {
+                // A still-visible row can start recording during collapse.
+                if let Some(cat) = button.category {
+                    v.categories[cat].collapse = Collapse::default();
+                }
+                v.editor.start(id);
+            }
             Action::Reset(id) => v.editor.reset(id),
             Action::Remove(id, n) => v.editor.remove(id, n),
             Action::Replace => {
@@ -364,7 +380,7 @@ impl State {
         }
         if let (Some(v), Focus::Shortcut(i)) = (&self.shortcuts, self.focus) {
             if let Some(b) = v.buttons.get(i) {
-                let r = b.rect;
+                let r = v.button_rect(b);
                 if v.editor.prompt.is_none() {
                     self.page_mut().scroll.reveal(r[1], r[3]);
                 }

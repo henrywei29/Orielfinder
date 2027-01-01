@@ -55,6 +55,13 @@ impl Pane<'_> {
         self.sync_navigation_buttons(ctx);
         self.post_path_display(ctx);
         self.search_again_if_outdated(ctx);
+        // The other pane can have taken the window's search worker.
+        if self.s.search.is_whole_computer()
+            && !self.s.search.done
+            && self.s.search.token.is_cancelled()
+        {
+            self.restart_search(ctx);
+        }
         match focus {
             PaneFocus::Keep => {}
             PaneFocus::Content => {

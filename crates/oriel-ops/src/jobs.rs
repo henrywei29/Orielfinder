@@ -151,12 +151,14 @@ pub struct Texts {
 #[derive(Clone, Debug)]
 pub struct Options {
     pub skip_office_temporary: bool,
+    pub verify_after_copy: bool,
     pub force_cross_volume: bool,
 }
 impl Default for Options {
     fn default() -> Self {
         Self {
             skip_office_temporary: true,
+            verify_after_copy: false,
             force_cross_volume: false,
         }
     }
@@ -172,6 +174,9 @@ pub enum ErrorKind {
     Cancelled,
     Invalid,
     Modified,
+    ContentMismatch,
+    VerificationRead,
+    VerificationFlush,
     Other,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]

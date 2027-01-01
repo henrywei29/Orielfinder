@@ -1,0 +1,53 @@
+{
+  "title": {
+    "message": "OrielFolder · 다운로드"
+  },
+  "choose": {
+    "message": "이 사이트의 폴더 선택"
+  },
+  "downloadWithOriel": {
+    "message": "OrielFolder로 다운로드"
+  },
+  "allowTakeover": {
+    "message": "다운로드 인계 허용"
+  },
+  "offline": {
+    "message": "OrielFolder에 연결되지 않음"
+  },
+  "change": {
+    "message": "변경"
+  },
+  "empty": {
+    "message": "다운로드 기록 없음"
+  },
+  "downloadsFolder": {
+    "message": "‘다운로드’ 폴더"
+  },
+  "allowAllQuestion": {
+    "message": "모든 사이트의 다운로드를 OrielFolder가 가져오게 할까요?"
+  },
+  "allowAll": {
+    "message": "모두 허용"
+  },
+  "later": {
+    "message": "나중에"
+  },
+  "stopTakeover": {
+    "message": "이 사이트 가져오기 중지"
+  },
+  "pauseOnce": {
+    "message": "이번만 중지"
+  },
+  "pauseAlways": {
+    "message": "계속 중지"
+  },
+  "notTakenOver": {
+    "message": "가져오지 않음"
+  },
+  "resumeTakeover": {
+    "message": "다시 가져오기"
+  },
+  "clickAgain": {
+    "message": "다운로드 중인 파일을 브라우저로 옮기려면 페이지에서 다시 클릭하세요."
+  }
+}

@@ -115,7 +115,7 @@ pub(super) struct Scene {
     pub height: f32,
     pub origin: f32,
     group: Group,
-    bounds: [Option<[f32; 4]>; 18],
+    bounds: [Option<[f32; 4]>; Group::COUNT],
 }
 /// Shared, stack-only drawing state for all pages in one Present.
 pub(super) struct Paint<'a> {
@@ -133,7 +133,7 @@ impl Default for Scene {
             height: 0.,
             origin: 0.,
             group: Group::Still,
-            bounds: [None; 18],
+            bounds: [None; Group::COUNT],
         }
     }
 }
@@ -270,7 +270,7 @@ impl Scene {
     }
     pub fn finish_layout(&mut self, viewport: f32) {
         self.origin = ((viewport - self.height) * 0.5).max(16.);
-        self.bounds = [None; 18];
+        self.bounds = [None; Group::COUNT];
         for (group, r) in self
             .items
             .iter()
@@ -315,27 +315,9 @@ impl Scene {
             })
             .map(|w| w.target)
     }
-    pub fn draw(
-        &self,
-        frame: &Frame<'_>,
-        paint: &Paint<'_>,
-        pose: model::Pose,
-        scroll: f32,
-        demo: &Demo,
-    ) {
-        let &Paint {
-            palette: p,
-            hover,
-            pressed,
-            focus,
-            image,
-        } = paint;
-        if pose.opacity <= 0. {
-            return;
-        }
-        let y = self.origin - scroll;
+    fn motions(&self, demo: &Demo) -> [Motion; Group::COUNT] {
         // One stack table per scene/frame, not one easing calculation per item.
-        let mut motions = [Motion::default(); 18];
+        let mut motions = [Motion::default(); Group::COUNT];
         for group in [
             Group::Icon,
             Group::Title,
@@ -361,6 +343,36 @@ impl Scene {
             }
             motions[group.index()] = m;
         }
+        if let (Some(vacated), Some(following)) = (
+            self.bounds[Group::DraggedTab.index()],
+            self.bounds[Group::FollowingTab.index()],
+        ) {
+            // Reuse the new window's eased progress, including the instant end frame.
+            let progress = motions[Group::Detached.index()].opacity;
+            motions[Group::FollowingTab.index()].offset[0] = (vacated[0] - following[0]) * progress;
+        }
+        motions
+    }
+    pub fn draw(
+        &self,
+        frame: &Frame<'_>,
+        paint: &Paint<'_>,
+        pose: model::Pose,
+        scroll: f32,
+        demo: &Demo,
+    ) {
+        let &Paint {
+            palette: p,
+            hover,
+            pressed,
+            focus,
+            image,
+        } = paint;
+        if pose.opacity <= 0. {
+            return;
+        }
+        let y = self.origin - scroll;
+        let motions = self.motions(demo);
         let alpha_for = |m: Motion| {
             let opacity = pose.opacity * m.opacity;
             if p.is_high_contrast && opacity > 0. {
@@ -1042,10 +1054,10 @@ fn tabs(
     .into_iter()
     .enumerate()
     {
-        scene.group = if i == 1 {
-            Group::DraggedTab
-        } else {
-            Group::Still
+        scene.group = match i {
+            0 => Group::Still,
+            1 => Group::DraggedTab,
+            _ => Group::FollowingTab,
         };
         let x = a[0] + 8. + i as f32 * (tab_width + 4.);
         let (fill, border) = if i == 0 {
@@ -1305,6 +1317,54 @@ pub(super) fn assert_fits(scene: &Scene, viewport: [f32; 2], scale: f32, context
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn remaining_tab_closes_the_gap_and_resets_on_reentry() {
+        let engine = TextEngine::new().unwrap();
+        let p = Palette::high_contrast(crate::theme::SysColors::DARK_HIGH_CONTRAST);
+        for (width, level) in [(480., 0.), (980., 2.)] {
+            let mut scene = Scene::default();
+            tabs(&mut scene, &engine, [0., 0., width, 0.], level, p).unwrap();
+            scene.finish_layout(300.);
+            // Each caption immediately follows its panel in the source window.
+            let mut chips = scene.items.windows(2).filter(|pair| {
+                matches!(pair[1].kind, ItemKind::Text { .. }) && pair[1].group != Group::Detached
+            });
+            let first = chips.next().unwrap();
+            let middle = chips.next().unwrap();
+            let last = chips.next().unwrap();
+            let start = last[0].rect[0];
+            let target = middle[0].rect[0];
+            let inset = last[1].rect[0] - start;
+            let check = |demo: &Demo, progress: f32| {
+                let motions = scene.motions(demo);
+                let x = |item: &Item| item.rect[0] + motions[item.group.index()].offset[0];
+                assert_eq!(x(&first[0]), first[0].rect[0]);
+                let expected = start + (target - start) * progress;
+                let actual = x(&last[0]);
+                assert!((actual - expected).abs() < 0.01, "{actual} != {expected}");
+                assert!((x(&last[1]) - actual - inset).abs() < 0.01);
+                assert_eq!(motions[last[0].group.index()].opacity, 1.);
+            };
+            let mut demo = Demo::enter(2, 100, true);
+            check(&demo, 0.);
+            demo.tick(1000, true);
+            check(&demo, 0.);
+            demo.tick(1350, true);
+            check(&demo, 0.68464);
+            demo.reenter(2, 1350, true, true);
+            check(&demo, 0.68464);
+            demo.tick(1700, true);
+            check(&demo, 1.);
+            demo.reenter(2, 2200, true, false);
+            check(&demo, 0.);
+            check(&Demo::enter(2, 2000, false), 1.);
+            let mut interrupted = Demo::enter(2, 2000, true);
+            interrupted.tick(3100, true);
+            interrupted.tick(3101, false);
+            check(&interrupted, 1.);
+        }
+    }
+
     #[test]
     fn l10n_tab_captions_stay_on_one_line() {
         let layout = tab_caption(

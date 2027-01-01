@@ -4,7 +4,18 @@
 use super::menu::{MenuAction, MenuState};
 use super::*;
 use oriel_core::view_mode::{Density, Metrics, ViewMode, KEY_DENSITY, KEY_ZOOM, MAX_ZOOM};
-use oriel_fs::SortColumn;
+use oriel_fs::{SortColumn, SortOrder};
+
+/// A user sort request from a column header, a menu or command with an explicit
+/// order, or the Location header in search results.
+pub(super) enum UserSort {
+    Header(SortColumn),
+    Order(SortOrder),
+    SearchLocation,
+}
+
+#[cfg(test)]
+mod sort_tests;
 
 impl Pane<'_> {
     fn menu_state(&self) -> MenuState {
@@ -121,28 +132,83 @@ impl Pane<'_> {
                 self.s.views.mode,
                 crate::views::ViewMode::Details | crate::views::ViewMode::List
             );
-        let collapsible = self.s.views.mode == ViewMode::List || self.s.views.mode.is_icon();
+        let collapsible = matches!(self.s.views.mode, ViewMode::Details | ViewMode::List)
+            || self.s.views.mode.is_icon();
         if self.s.model.configure_groups(group, collapsible) | self.s.model.set_tree_enabled(tree) {
             self.ensure_focus_visible();
         }
     }
-    /// Header click: the active view's sort slot only (fix of 91 #4).
-    pub(crate) fn sort_by(&mut self, ctx: &mut PaneContext<'_>, column: SortColumn) {
-        if self.s.model.in_downloads() {
-            let mut order = self.s.model.effective_order();
-            crate::pane::model::toggle_sort(&mut order, column);
-            if self.s.model.set_downloads_order(order) {
-                self.ensure_focus_visible();
-            }
-            ctx.changed(true);
-            return;
-        }
-        let order = self.s.sort.toggle(self.s.views.sort_slot(), column);
-        if self.s.model.set_order(order) {
-            self.sync_miller_options();
-            self.ensure_focus_visible();
+    /// Explicit user sorting resets the viewport only when the displayed rows move.
+    pub(super) fn apply_user_sort(&mut self, ctx: &mut PaneContext<'_>, sort: UserSort) {
+        let previous = self.s.model.indices.clone();
+        self.sort_rows_from_user(sort);
+        if previous != self.s.model.indices {
+            self.return_to_top_after_sort(ctx);
         }
         ctx.changed(true);
+    }
+
+    fn sort_rows_from_user(&mut self, sort: UserSort) {
+        let slot = self.s.views.sort_slot();
+        let model = &mut self.s.model;
+        match sort {
+            UserSort::SearchLocation => self.toggle_search_location_sort(),
+            UserSort::Header(column) if model.in_downloads() => {
+                let mut order = model.effective_order();
+                super::model::toggle_sort(&mut order, column);
+                model.set_downloads_order(order);
+            }
+            UserSort::Order(order) if model.in_downloads() => {
+                model.set_downloads_order(order);
+            }
+            UserSort::Header(column) => {
+                let order = self.s.sort.toggle(slot, column);
+                self.apply_view_order(order);
+            }
+            UserSort::Order(order) => {
+                self.s.sort.set(slot, order);
+                self.apply_view_order(order);
+            }
+        }
+    }
+
+    fn toggle_search_location_sort(&mut self) {
+        let model = &mut self.s.model;
+        let downloads = model.in_downloads();
+        model.search_location_desc = Some(!model.search_location_desc.unwrap_or(true));
+        model.search_relevance = false;
+        model.resort_order();
+        if !downloads {
+            self.sync_miller_options();
+        }
+    }
+
+    fn apply_view_order(&mut self, order: SortOrder) {
+        let model = &mut self.s.model;
+        let was_search_sort = model.search_paths.is_some()
+            && (model.search_relevance || model.search_location_desc.is_some());
+        let order_changed = model.set_order(order);
+        // The saved column order can match even while results are sorted by relevance or location.
+        if was_search_sort && !order_changed {
+            model.resort_order();
+        }
+        if order_changed || was_search_sort {
+            self.sync_miller_options();
+        }
+    }
+
+    fn return_to_top_after_sort(&mut self, ctx: &PaneContext<'_>) {
+        let model = &mut self.s.model;
+        let view = self.s.views.active_mut();
+        if model.selection.selected.is_empty() {
+            model.selection.focus = model.indices.first().copied();
+            view.selection_changed();
+        }
+        view.reset_scroll_after_sort(model);
+        self.s.user_sort_revision += 1;
+        if ctx.active {
+            platform::kill_timer(ctx.hwnd, browse::TIMER_SCROLL);
+        }
     }
     #[cfg(not(feature = "release"))]
     pub(crate) fn toggle_menu(&mut self, ctx: &mut PaneContext<'_>) {

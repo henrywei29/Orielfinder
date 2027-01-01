@@ -5,7 +5,7 @@
 //! for drops on our own window, calls our drop target).
 use super::sidebar::DropTarget;
 use super::*;
-use crate::pane::drag::{TIMER_DRAG_SCROLL, TIMER_SPRING, WM_DROP_RUN};
+use crate::pane::drag::{DragStart, TIMER_DRAG_SCROLL, TIMER_SPRING, WM_DROP_RUN};
 use oriel_core::catalogue::Key;
 use oriel_shell::clipboard::{DROPEFFECT_LINK, DROPEFFECT_MOVE};
 use oriel_shell::dragdrop::{self as dnd, DropHandler, Feedback, Keys, Registration};
@@ -19,9 +19,44 @@ struct Handler {
     hwnd: HWND,
     shelf_source: Cell<bool>,
     text_only: Cell<bool>,
+    link: RefCell<Option<String>>,
     folders: RefCell<Arc<std::sync::OnceLock<Vec<PathBuf>>>>,
 }
 impl Handler {
+    fn link_feedback(&self, point: [i32; 2], allowed: u32, dropped: bool) -> Option<Feedback> {
+        self.link.borrow().as_ref()?;
+        let p = self.client(point);
+        let copy = oriel_shell::clipboard::DROPEFFECT_COPY;
+        let feedback = with_app(|a| {
+            if allowed & copy == 0 || a.strip_blocked() || a.help.is_some() || a.over_shelf(p) {
+                return Feedback::refused();
+            }
+            let target = drop_target(a, p);
+            state::routed(target, || {
+                a.with_pane(|pane, ctx| {
+                    let Some(to) = crate::pane::drag::resolve_target(&pane.drop_spot(ctx, p))
+                    else {
+                        return Feedback::refused();
+                    };
+                    if dropped {
+                        if let Some(text) = self.link.take() {
+                            downloads::open_link(ctx.hwnd, text, to.folder);
+                        }
+                    }
+                    Feedback {
+                        effect: copy,
+                        description: dnd::Description {
+                            image: dnd::Image::Copy,
+                            message: language::strings().t(Key::Downloader_Link).into(),
+                            insert: String::new(),
+                        },
+                    }
+                })
+            })
+        })
+        .unwrap_or_else(Feedback::refused);
+        Some(feedback)
+    }
     fn shelf_feedback(&self, a: &mut App, p: [f32; 2], allowed: u32) -> Option<Feedback> {
         let panel = a.over_shelf(p);
         let (x, y) = (p[0] as i32, p[1] as i32);
@@ -113,12 +148,22 @@ impl Handler {
     }
 }
 impl DropHandler for Handler {
+    fn source_link(&self, text: String) -> bool {
+        self.link.replace(Some(text));
+        true
+    }
     fn source_formats(&self, shelf: bool, text_only: bool) -> bool {
         self.shelf_source.set(shelf);
         self.text_only.set(text_only);
         true
     }
     fn enter(&self, paths: &[PathBuf], point: [i32; 2], keys: Keys, allowed: u32) -> Feedback {
+        if paths.is_empty() {
+            return self
+                .link_feedback(point, allowed, false)
+                .unwrap_or_else(Feedback::refused);
+        }
+        self.link.take();
         let folders = Arc::new(std::sync::OnceLock::new());
         self.folders.replace(folders.clone());
         let sources = paths.to_vec();
@@ -162,6 +207,9 @@ impl DropHandler for Handler {
         .unwrap_or_else(Feedback::refused)
     }
     fn over(&self, point: [i32; 2], keys: Keys, allowed: u32) -> Feedback {
+        if let Some(feedback) = self.link_feedback(point, allowed, false) {
+            return feedback;
+        }
         let p = self.client(point);
         with_app(|a| {
             a.sidebar_files_dragged(p);
@@ -192,6 +240,7 @@ impl DropHandler for Handler {
         .unwrap_or_else(Feedback::refused)
     }
     fn leave(&self) {
+        self.link.take();
         let released = platform::buttons_released();
         with_app(|a| {
             a.recheck_sidebar_cursor();
@@ -207,6 +256,13 @@ impl DropHandler for Handler {
         });
     }
     fn drop_files(&self, paths: &[PathBuf], point: [i32; 2], keys: Keys, allowed: u32) -> u32 {
+        if paths.is_empty() {
+            let result = self.link_feedback(point, allowed, true);
+            self.link.take();
+            with_app(clear_drop_pane);
+            return result.map_or(0, |feedback| feedback.effect);
+        }
+        self.link.take();
         let p = self.client(point);
         with_app(|a| {
             a.sidebar_files_dropped(p);
@@ -352,6 +408,7 @@ pub(super) fn register(hwnd: HWND) {
             hwnd,
             shelf_source: Cell::new(false),
             text_only: Cell::new(false),
+            link: RefCell::default(),
             folders: Default::default(),
         }),
     ) {
@@ -385,13 +442,13 @@ pub(super) fn revoke() {
 
 /// After a pointer move: starts the drag the pane armed, outside the App borrow.
 pub(super) fn start_if_requested(hwnd: HWND) {
-    let Some((paths, cancel)) = with_app(|a| {
-        let paths = a.win.services.drag.start.take()?;
+    let Some((start, cancel)) = with_app(|a| {
+        let start = a.win.services.drag.start.take()?;
         a.win.services.drag.source = true;
-        let cancel = oriel_fs::archive::staging::contains_archive(&paths)
+        let cancel = matches!(&start, DragStart::Selection(paths) if oriel_fs::archive::staging::contains_archive(paths))
             .then(|| Arc::new(std::sync::atomic::AtomicBool::new(false)));
         a.win.services.drag.archive_cancel = cancel.clone();
-        Some((paths, cancel))
+        Some((start, cancel))
     })
     .flatten() else {
         return;
@@ -407,24 +464,44 @@ pub(super) fn start_if_requested(hwnd: HWND) {
         record(
             &a.diag,
             "drag_source_start",
-            &[("items", &paths.len().to_string())],
+            &[(
+                "items",
+                &match &start {
+                    DragStart::Selection(paths) => paths.len(),
+                    DragStart::Download(_) => 1,
+                }
+                .to_string(),
+            )],
         )
     });
     let started = std::time::Instant::now();
-    let result = if let Some(cancel) = cancel {
-        dnd::do_archive_drag(hwnd.0 as isize, paths.clone(), move || {
-            oriel_fs::archive::staging::materialize_entries(&paths, || {
-                cancel.load(Ordering::Acquire)
-            })
-            .map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
-        })
-    } else {
-        dnd::do_drag(hwnd.0 as isize, &paths)
+    let from_download = matches!(&start, DragStart::Download(_));
+    let result = match start {
+        DragStart::Download(path) => dnd::do_download_drag(hwnd.0 as isize, &path),
+        DragStart::Selection(paths) => {
+            if let Some(cancel) = cancel {
+                dnd::do_archive_drag(hwnd.0 as isize, paths.clone(), move || {
+                    oriel_fs::archive::staging::materialize_entries(&paths, || {
+                        cancel.load(Ordering::Acquire)
+                    })
+                    .map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
+                })
+            } else {
+                dnd::do_drag(hwnd.0 as isize, &paths)
+            }
+        }
     };
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     with_app(|a| {
         if let Err(e) = &result {
-            error(&a.diag, &format!("SHDoDragDrop: {e}"));
+            if from_download {
+                error(
+                    &a.diag,
+                    &format!("download drag failed: 0x{:08x}", e.code().0 as u32),
+                );
+            } else {
+                error(&a.diag, &format!("SHDoDragDrop: {e}"));
+            }
         }
         a.win.services.drag.archive_cancel = None;
         let effect = result.as_ref().copied().unwrap_or(0);

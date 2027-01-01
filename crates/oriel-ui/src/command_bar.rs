@@ -565,6 +565,16 @@ pub fn view_dropdown_nodes(strings: &Strings, checked: Option<ViewMode>) -> Vec<
         },
         Node::Separator,
         Node::Item {
+            cmd: Cmd::DownloadHistory,
+            label: strings.t(Key::Downloads_History).into(),
+            key: None,
+            shortcut: None,
+            glyph: Some(0xE896),
+            icon: None,
+            enabled: true,
+            check: Check::None,
+        },
+        Node::Item {
             cmd: Cmd::OpenActionLog,
             label: strings.log_title().into(),
             key: Some('A'),

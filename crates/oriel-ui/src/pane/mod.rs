@@ -164,7 +164,9 @@ impl Pane<'_> {
                 // The filter bar strip belongs to the bin while it is shown.
                 let rect = self.filter_layout(ctx.hwnd, rect, scale);
                 let metrics = self.s.metrics;
-                self.s.recycle.layout(rect.map(|v| v / scale), metrics);
+                self.s
+                    .recycle
+                    .layout_scaled(rect.map(|v| v / scale), metrics, scale);
             } else if let Some(disk) = &mut self.s.disk {
                 disk.layout(rect.map(|v| v / scale), self.s.metrics.row);
             } else {

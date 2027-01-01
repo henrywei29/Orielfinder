@@ -179,6 +179,35 @@ mod tests {
     }
 
     #[test]
+    fn empty_mouse_input_neither_starts_nor_breaks_double_ctrl() {
+        use super::super::double_ctrl::DoubleCtrl;
+        let mut gesture = DoubleCtrl::default();
+        let empty = mouse_input(&RAWMOUSE::default());
+        let mut count = 0;
+        for (at, event) in [
+            empty,
+            Some(Input::CtrlDown),
+            empty,
+            Some(Input::CtrlUp),
+            empty,
+            Some(Input::CtrlDown),
+            empty,
+            Some(Input::CtrlUp),
+            empty,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if event.is_some_and(|input| gesture.input(input, at as u32, 500)) {
+                count += 1;
+                assert_eq!(at, 7);
+            }
+        }
+        assert_eq!(count, 1);
+        assert!(!gesture.is_waiting());
+    }
+
+    #[test]
     fn both_ctrl_keys_are_the_same() {
         // The right one is marked by E0.
         for flags in [0, RI_KEY_E0] {
@@ -203,6 +232,12 @@ mod tests {
 
     #[test]
     fn only_pressing_a_mouse_button_counts() {
+        let motion = RAWMOUSE {
+            lLastX: 20,
+            lLastY: -5,
+            ..Default::default()
+        };
+        assert_eq!(mouse_input(&motion), None);
         assert_eq!(mouse(RI_MOUSE_LEFT_BUTTON_DOWN), Some(Input::Other));
         assert_eq!(mouse(RI_MOUSE_BUTTON_5_DOWN), Some(Input::Other));
         for nothing in [0, RI_MOUSE_LEFT_BUTTON_UP, RI_MOUSE_WHEEL] {

@@ -1,0 +1,16 @@
+[package]
+name = "oriel-downloader"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+oriel-core.workspace = true
+oriel-shell = { path = "../oriel-shell" }
+oriel-downloads = { path = "../oriel-downloads" }
+serde_json.workspace = true
+
+[dev-dependencies]
+windows = { workspace = true, features = ["Win32_System_LibraryLoader"] }
+
+[lints]
+workspace = true

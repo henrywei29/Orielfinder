@@ -1,17 +1,107 @@
 //! M9.9 native control id 319 = read-only multiline licence text.
 //! No new WM_APP or timer. All child calls occur outside settings TLS borrows.
 use super::*;
+mod wrap;
 use crate::geometry::Rect;
-use windows::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETSEL};
+use windows::Win32::UI::Controls::{
+    EM_GETFIRSTVISIBLELINE, EM_GETRECT, EM_GETSEL, EM_LINEFROMCHAR, EM_LINEINDEX, EM_LINESCROLL,
+    EM_SETLIMITTEXT, EM_SETSEL,
+};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
 pub(in super::super) struct Editor {
     host: edit::EditHost,
     rect: Rect,
     revision: u64,
+    width: i32,
+    breaks: wrap::Breaks,
+    original: Arc<[u16]>,
 }
 impl Editor {
     pub(in super::super) fn hwnd(&self) -> HWND {
         self.host.hwnd
+    }
+
+    fn update_text(&mut self, source: &Arc<[u16]>, revision: u64, font_changed: bool) {
+        let hwnd = self.hwnd();
+        let mut bounds = RECT::default();
+        // SAFETY: synchronous messages on the owned EDIT, with live stack storage.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                EM_GETRECT,
+                WPARAM(0),
+                LPARAM(&raw mut bounds as isize),
+            );
+        }
+        let width = bounds.right - bounds.left;
+        let resize = revision == self.revision;
+        if resize && self.width == width && !font_changed {
+            return;
+        }
+        let mut display = Vec::with_capacity(source.len());
+        let body = source.strip_suffix(&[0]).unwrap_or(source);
+        let breaks = wrap::for_edit(hwnd, width, body, &mut display);
+        display.push(0);
+        // Preserve the first visible source line and the selection across reflow.
+        // SAFETY: this thread owns the EDIT and display remains NUL-terminated.
+        unsafe {
+            let (selection, top) = if resize {
+                let line = SendMessageW(hwnd, EM_GETFIRSTVISIBLELINE, WPARAM(0), LPARAM(0));
+                let index = SendMessageW(hwnd, EM_LINEINDEX, WPARAM(line.0 as usize), LPARAM(0));
+                let translate = |pos| breaks.display(self.breaks.original(pos));
+                (
+                    selection(hwnd).map(translate),
+                    translate(index.0.max(0) as usize),
+                )
+            } else {
+                ([0, 0], 0)
+            };
+            if SetWindowTextW(hwnd, PCWSTR(display.as_ptr())).is_err() {
+                return;
+            }
+            SendMessageW(
+                hwnd,
+                EM_SETSEL,
+                WPARAM(selection[0]),
+                LPARAM(selection[1] as isize),
+            );
+            if top > 0 {
+                let line = SendMessageW(hwnd, EM_LINEFROMCHAR, WPARAM(top), LPARAM(0));
+                let first = SendMessageW(hwnd, EM_GETFIRSTVISIBLELINE, WPARAM(0), LPARAM(0));
+                SendMessageW(hwnd, EM_LINESCROLL, WPARAM(0), LPARAM(line.0 - first.0));
+            }
+        }
+        self.revision = revision;
+        self.width = width;
+        self.breaks = breaks;
+        self.original = source.clone();
+    }
+}
+
+fn selection(hwnd: HWND) -> [usize; 2] {
+    let (mut start, mut end) = (0u32, 0u32);
+    // SAFETY: EDIT writes both UTF-16 indices before returning.
+    unsafe {
+        SendMessageW(
+            hwnd,
+            EM_GETSEL,
+            WPARAM(&raw mut start as usize),
+            LPARAM(&raw mut end as isize),
+        );
+    }
+    [start as usize, end as usize]
+}
+
+fn copy_original(hwnd: HWND) {
+    let selected = selection(hwnd);
+    let text = with(|s| {
+        let editor = s.opensource.native.as_ref()?;
+        let [start, end] = selected.map(|i| editor.breaks.original(i));
+        let value = editor.original.get(start..end)?;
+        (!value.is_empty()).then(|| String::from_utf16_lossy(value))
+    });
+    if let Some(Some(text)) = text {
+        let _ = oriel_shell::clipboard::set_text(hwnd.0 as isize, &text);
     }
 }
 fn style() -> WINDOW_STYLE {
@@ -98,6 +188,9 @@ pub(in super::super) fn sync() {
                     host,
                     rect,
                     revision: u64::MAX,
+                    width: 0,
+                    breaks: wrap::Breaks::default(),
+                    original: Arc::default(),
                 });
             }
             Err(e) => {
@@ -133,13 +226,11 @@ pub(in super::super) fn sync() {
                 license_resolve,
                 edit_faces::resolve(parent, "Cascadia Mono", "en")
             );
-            if measure!(
+            let font_changed = measure!(
                 license_font,
                 editor.host.configure_font(dpi, 13. + level, &family)
-            )
-            .is_ok()
-                && editor.rect != rect
-            {
+            );
+            if font_changed.is_ok() && editor.rect != rect {
                 if measure!(license_move, editor.host.update_position(rect, dpi)).is_ok() {
                     editor.rect = rect;
                 }
@@ -148,18 +239,13 @@ pub(in super::super) fn sync() {
                     timing.license_moves = 1;
                 }
             }
+            measure!(
+                license_text,
+                editor.update_text(&text, revision, font_changed.unwrap_or(false))
+            );
         }
         // SAFETY: owned child, synchronous copies; no RefCell borrow is held.
         unsafe {
-            if editor.revision != revision {
-                let value = if text.is_empty() { &[0][..] } else { &text };
-                let _ = measure!(
-                    license_text,
-                    SetWindowTextW(editor.host.hwnd, PCWSTR(value.as_ptr()))
-                );
-                SendMessageW(editor.host.hwnd, EM_SETSEL, WPARAM(0), LPARAM(0));
-                editor.revision = revision;
-            }
             // General's native batch may already have hidden this child.
             let shown = GetWindowLongW(editor.host.hwnd, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0;
             if visible != shown {
@@ -204,7 +290,7 @@ pub(in super::super) fn sync() {
         }
     });
 }
-// SAFETY: native EDIT subclass contract; only Tab is routed back to our owner.
+// SAFETY: native EDIT subclass contract. Copy excludes display-only line breaks.
 unsafe extern "system" fn subclass(
     hwnd: HWND,
     msg: u32,
@@ -217,6 +303,19 @@ unsafe extern "system" fn subclass(
         uia::annotation::clear(hwnd);
     }
     match msg {
+        WM_COPY => {
+            copy_original(hwnd);
+            return LRESULT(0);
+        }
+        WM_CHAR if wp.0 == 3 => {
+            copy_original(hwnd);
+            return LRESULT(0);
+        }
+        // SAFETY: query-only Ctrl+Insert state.
+        WM_KEYDOWN if wp.0 == 0x2d && unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 => {
+            copy_original(hwnd);
+            return LRESULT(0);
+        }
         WM_KEYDOWN if wp.0 == 9 => {
             // SAFETY: query-only modifier state.
             let reverse = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
@@ -239,6 +338,69 @@ unsafe extern "system" fn subclass(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wrapping_preserves_blocks_and_maps_selections_to_the_original() {
+        let original = "  * first second third\r\n\r\nA   B   C   D\r\n    fn demo() { return; }\r\n```\r\nsome long code here\r\n```\r\nNext line";
+        let source: Vec<_> = original.encode_utf16().collect();
+        let mut display = Vec::new();
+        let breaks = wrap::reflow(&source, &mut display, |line, pad| line.len().min(11 - pad));
+        let text = String::from_utf16(&display).unwrap();
+        assert_eq!(
+            text,
+            original.replace("first second third", "first \r\n    second \r\n    third")
+        );
+        assert_eq!(breaks.original(display.len()), source.len());
+        let start = text.find("first").unwrap();
+        let end = text.find("third").unwrap() + 5;
+        assert_eq!(
+            &original[breaks.original(start)..breaks.original(end)],
+            "first second third"
+        );
+        for i in 0..=source.len() {
+            assert_eq!(breaks.original(breaks.display(i)), i);
+        }
+    }
+
+    #[test]
+    fn indented_licence_prose_wraps_but_code_keeps_its_columns() {
+        let source: Vec<_> =
+            "     claim that you wrote the original software.\r\n    let value = read_text();"
+                .encode_utf16()
+                .collect();
+        let mut display = Vec::new();
+        wrap::reflow(&source, &mut display, |line, pad| line.len().min(21 - pad));
+        assert_eq!(
+            String::from_utf16(&display).unwrap(),
+            "     claim that you \r\n     wrote the \r\n     original \r\n     software.\r\n    let value = read_text();"
+        );
+    }
+
+    #[test]
+    fn aligned_columns_stay_wide_but_sentence_spacing_wraps() {
+        let source: Vec<_> = "First.  Second line\r\nName   ID   Version"
+            .encode_utf16()
+            .collect();
+        let mut display = Vec::new();
+        wrap::reflow(&source, &mut display, |line, _| line.len().min(9));
+        assert_eq!(
+            String::from_utf16(&display).unwrap(),
+            "First.  \r\nSecond \r\nline\r\nName   ID   Version"
+        );
+    }
+
+    #[test]
+    fn wrapping_keeps_hard_breaks_and_unicode_scalars() {
+        let source: Vec<_> = "中文段落😀继续\r\n\r\nA\tB\tC\r\nEnd"
+            .encode_utf16()
+            .collect();
+        let mut display = Vec::new();
+        wrap::reflow(&source, &mut display, |line, _| line.len().min(5));
+        assert_eq!(
+            String::from_utf16(&display).unwrap(),
+            "中文段落\r\n😀继续\r\n\r\nA\tB\tC\r\nEnd"
+        );
+    }
+
     #[test]
     fn first_frame_keeps_tab_until_show_and_navigation_cancels_it() {
         let mut view = View {

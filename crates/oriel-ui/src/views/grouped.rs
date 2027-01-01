@@ -311,12 +311,7 @@ impl Headers {
             if self.labels.contains_key(&i) {
                 continue;
             }
-            let g = &m.groups[i];
-            let text = format!(
-                "{} {}",
-                if m.group_collapsed(i) { "›" } else { "⌄" },
-                g.header()
-            );
+            let text = m.group_heading(i);
             let h = l.blocks[i].header;
             self.labels.insert(
                 i,

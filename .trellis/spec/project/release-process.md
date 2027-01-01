@@ -162,6 +162,7 @@ powershell -ExecutionPolicy Bypass -File D:\project\Orielfolder\oriel-v2\tools\m
 ## 7. 发布到 GitHub Releases（需要用户批准，属于公开发布）
 
 - **撰写版本介绍**。对照上一正式版到本次发布提交的实际改动和[共享登记表](../../bugs.md#修复记忆)，将本版包含、已验收且尚未在正式版发布的修复逐条写入 GitHub Release 正文的「问题修复」。用草稿说明用户遇到的现象、原因和解决方法，合并重复描述。待验收、已回退或未包含的改动不列为已修复。
+- **不放全部代码变更链接**（用户规则，2026-12-31）。更新说明不放「查看全部代码变更 / Full changelog」这一行。所有版本都一样。
 - **发布后回填**。核对线上正文后，在对应 BUG 明细的「已发布」字段记录版本号和 Release 链接，在变更记录中注明本版涉及的编号。
 - 仓库：`henrywei29/Orielfinder`。tag 用 `vX.Y.Z`，打在发布用的那个提交上，不推 `main`。
 - release 要附三个文件，文件名必须与第 6 步 URL 里的完全一致：

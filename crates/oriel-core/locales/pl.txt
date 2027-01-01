@@ -100,7 +100,7 @@ Disk_Failed	Skanowanie nie powiodło się (błąd {0})
 Disk_Files	Pliki: {0}
 Disk_Link	Łącze
 Disk_Map	Mapa użycia dysku
-HomeSearch	Przeszukaj stronę główną
+HomeSearch	Przeszukaj ten komputer
 Host	Host
 Icons	Ikony
 InvertSelection	Odwróć zaznaczenie
@@ -173,6 +173,7 @@ QuickLook_Title	Szybki podgląd
 RecycleBin_Emptied	Opróżniono Kosz
 RecycleBin_Empty	Opróżnij Kosz
 RecycleBin_EmptyState	Kosz jest pusty
+RecycleBin_Emptying	Opróżnianie Kosza
 Refresh	Odśwież
 Register	Zarejestruj
 RemotePath	Ścieżka zdalna
@@ -335,13 +336,29 @@ Ui_menu_cmd_9	Malejąco
 Ui_menu_color_labels_1	Etykiety kolorów
 Ui_menu_plain_path_copied_1	Skopiowano ścieżkę
 Ui_menu_shell_action_failed_1	Operacja nie powiodła się: {0}
-Ui_menu_shell_menu_busy_1	Nie można otworzyć menu systemu Windows
+Ui_menu_shell_menu_busy_1	Menu systemu Windows jest nadal ładowane. Spróbuj ponownie za chwilę
 Ui_menu_shell_menu_failed_1	Błąd menu systemu Windows
+Ui_menu_shell_menu_loading_1	Ładowanie menu systemu Windows…
 Ui_menu_sub_1	Sortuj według
 Ui_menu_sub_2	Etykiety kolorów
 Ui_menu_terminal_failed_1	Nie można otworzyć terminalu ({0})
 Ui_mod_flyout_1	Repozytorium
 Ui_mod_flyout_2	Pozostałe pliki ({0})
+GitJustNow	przed chwilą
+GitMinuteOne	{0} minutę temu
+GitMinuteFew	{0} minuty temu
+GitMinuteOther	{0} minut temu
+GitHourOne	{0} godzinę temu
+GitHourFew	{0} godziny temu
+GitHourOther	{0} godzin temu
+GitDayOne	{0} dzień temu
+GitDayOther	{0} dni temu
+GitMonthOne	{0} miesiąc temu
+GitMonthFew	{0} miesiące temu
+GitMonthOther	{0} miesięcy temu
+GitYearOne	{0} rok temu
+GitYearFew	{0} lata temu
+GitYearOther	{0} lat temu
 Ui_mod_flyout_4	\n… +{0} więcej
 Ui_mod_text_1	Bez zmian
 Ui_mod_text_2	{0} zmian
@@ -782,6 +799,10 @@ Settings_ThemeLight	Jasny
 Settings_ThemeDark	Ciemny
 Settings_KeysShelf	Półka
 Settings_ExplorerTakeover	Przejmuj nowe okna Eksploratora plików
+Settings_KeyHelper	Używaj skrótów w oknach administratora
+Settings_KeyHelperCancelled	Anulowano zgodę administratora.
+Settings_KeyHelperMismatch	Brak pomocnika skrótów lub nie udało się go zweryfikować.
+Settings_KeyHelperFailed	Nie udało się zmienić pomocnika. Zatwierdź zmianę z bieżącego konta administratora.
 Settings_ExplorerTakeoverNote	Ustaw OrielFolder jako domyślny menedżer plików i zarejestruj go do otwierania archiwów. Przejmie systemowe okna otwierania i zapisywania plików oraz okna Eksploratora otwierane przez inne aplikacje, zachowując zaznaczenie. Po włączeniu w otwartych ustawieniach aplikacji domyślnych systemu Windows wybierz OrielFolder dla .zip, .rar i .7z. Po zamknięciu głównego okna program działa w obszarze powiadomień. Zakończenie programu zatrzymuje przejmowanie okien.
 Settings_ExplorerTakeoverPartial	Włączono tylko część funkcji. Wybierz „Napraw” w ustawieniach zaawansowanych, aby włączyć pozostałe.
 Settings_DefaultFMDevDisabled	Wersja Dev nie może zmieniać domyślnych skojarzeń plików.
@@ -1021,6 +1042,12 @@ Settings_ModifierShift	Shift
 Settings_ShelfSave	Zapisuj elementy półki
 Settings_NextExit	Zapisuje elementy przy następnym zamknięciu i przywraca przy następnym uruchomieniu.
 Settings_SkipOfficeTemporary	Pomijaj pliki tymczasowe Office podczas kopiowania
+Settings_VerifyAfterCopy	Sprawdź po skopiowaniu
+Op_Verifying	Sprawdzanie
+Op_ContentMismatch	Zawartość się różni
+Op_VerifyReadFailed	Nie można odczytać pliku do sprawdzenia
+Op_CopySourceChanged	Plik źródłowy zmieniono podczas kopiowania
+Op_CopyFlushFailed	Nie można zapisać kopii na dysku
 Settings_NextCopy	Obowiązuje przy następnym kopiowaniu.
 Settings_AutostartDescription	Uruchamiaj {0} przy logowaniu do systemu Windows.
 Settings_AutostartReading	Odczytywanie stanu autostartu…
@@ -1050,7 +1077,7 @@ Settings_BackupImport	Importuj konfigurację…
 Backup_Ready	Gotowe do eksportu lub importu pliku konfiguracji.
 Backup_Working	Przetwarzanie…
 Backup_Exported	Wyeksportowano do {0}
-Backup_Imported	Zaimportowano {0} preferencji. Kopia bezpieczeństwa: {1}
+Backup_Imported	Zmienione ustawienia: {0}. Obszary robocze dodane: {1}, zaktualizowane: {2}. Kopia bezpieczeństwa: {3}
 Backup_Failed	Niepowodzenie: {0}
 Backup_TooLarge	Plik konfiguracji przekracza 8 MiB.
 Backup_NotJson	Plik nie jest prawidłowym dokumentem JSON UTF-8.
@@ -1064,7 +1091,8 @@ Backup_DialogFailed	Nie można otworzyć okna wyboru pliku lub potwierdzenia.
 Backup_JsonFilter	Pliki konfiguracji JSON (*.json)
 Backup_ConfirmTitle	Importuj konfigurację
 Backup_ConfirmHeading	Sprawdź import konfiguracji
-Backup_ConfirmBody	Importuj {0} preferencji i {1} obszarów roboczych. Uwzględnione preferencje zostaną nadpisane; obszary zostaną tylko scalone.
+Backup_ConfirmBody	Ustawienia do zmiany: {0}. Obszary robocze do dodania: {1}, do aktualizacji: {2}.
+Backup_NoChanges	Ustawienia i obszary robocze pozostaną bez zmian.
 Backup_ConfirmImport	Importuj
 Backup_Ignored	Pominięto (już nieobsługiwane): {0}
 Backup_Adjusted	Dostosowano: {0}
@@ -1100,9 +1128,9 @@ Settings_IndexRebuild	Odbuduj teraz
 Settings_IndexRebuildNote	Ponownie przeskanuj wszystkie foldery główne.
 Settings_IndexIdle	Indeks: bezczynny
 Settings_SearchWindow	Otwieraj okno wyszukiwania skrótem
-Settings_SearchWindowShortcut	Skrót
+Settings_SearchWindowShortcut	Kombinacja klawiszy
 Settings_SearchWindowDoubleCtrl	Naciśnij dwukrotnie Ctrl
-Settings_SearchWindowFullScreen	Nie reaguj, gdy aplikacja jest na pełnym ekranie
+Settings_SearchWindowFullScreen	Ignoruj skróty w grach pełnoekranowych
 Settings_SearchWindowResetPosition	Przywróć domyślne położenie
 Settings_SearchWindowIgnoredPrograms	Ignorowane programy
 Settings_SearchWindowAddProgram	Dodaj program…
@@ -1189,6 +1217,8 @@ Settings_NextPreview	Obowiązuje przy następnym otwarciu podglądu.
 Settings_IsolatedThumbs	Izolowane miniatury (zalecane)
 Settings_IsolatedThumbsHybrid	Izolacją miniatur system zarządza automatycznie.
 Settings_AdvancedLogs	Dzienniki
+Settings_RecentStalls	Ostatnie zawieszenia interfejsu
+Settings_StallDuration	ok. {0} ms
 Settings_AdvancedDumps	Zrzuty awarii
 Settings_OpenLogs	Otwórz folder dzienników
 Settings_OpenDumps	Otwórz folder zrzutów awarii
@@ -1415,3 +1445,108 @@ IconName_Sun	Słońce
 IconName_Moon	Księżyc
 IconName_Fire	Płomień
 IconName_Earth	Ziemia
+Downloads_History	Historia pobierania
+Downloads_Organize	Sortuj pobrane pliki według witryny
+Downloads_Takeover	Przejmuj pobieranie z przeglądarki
+Downloads_LeftToBrowser	Witryny pozostawione przeglądarce
+Downloads_Sites	Reguły witryn
+Downloads_Retention	Przechowuj historię
+Downloads_Attention	Niektóre pliki wymagają uwagi
+Downloads_Count	Uporządkowane pliki: {0}
+Downloads_Full	Historia pobierania jest pełna
+Downloads_Storage	Nie można zapisać historii
+Downloads_Missing	Nie znaleziono folderu pobierania
+Downloads_Offline	Oczekiwanie na dysk
+Downloads_Copy	Kopiowanie
+Downloads_Waiting	Oczekiwanie
+Downloads_Paused	Wstrzymano
+Downloads_Done	Gotowe
+Downloads_Failed	Błąd
+Downloads_Cancelled	Anulowano
+Downloads_Recycling	Przenoszenie do kosza
+Downloads_Recycled	W koszu
+Downloads_Returned	Przeniesiono z powrotem
+Downloads_Kept	Zachowano
+Downloads_Unmarked	Brak oznaczenia zabezpieczeń Windows. Plik może się otworzyć bez ostrzeżenia.
+Downloads_Busy	Plik zajęty. Spróbuj później.
+Downloads_Space	Za mało miejsca
+Downloads_Source	Oryginał zmieniony lub brak
+Downloads_Changed	Kopia zmieniona
+Downloads_Drive	Nie rozpoznano dysku
+Downloads_Folder	Folder niedostępny
+Downloads_Verify	Nie można sprawdzić kopii
+Downloads_Restore	Nie można przenieść z powrotem
+Downloads_Recycle	Nie można przenieść do kosza
+Downloads_Write	Nie można zapisać pliku
+Downloads_Empty	Brak historii
+Downloads_Add	Dodaj witrynę
+Downloads_Site	Witryna
+Downloads_Invalid	Podaj pełną nazwę, np. portal.test
+Downloads_Network	Wybierz folder na dysku lokalnym lub zewnętrznym
+Downloads_Absent	Nie znaleziono folderu
+Downloads_UseDrive	Użyj tego dysku
+Downloads_Older	Sortuj wcześniej pobrane pliki
+Downloads_Select	Wybierz pliki
+Downloads_Apply	Sortuj zaznaczone
+Downloads_NoMatch	Brak pasujących plików
+Downloads_Rejected	Nie posortowano
+Downloads_Days	{0} dni
+Downloads_Folders	Foldery: {0}
+Downloads_Up	W górę
+Downloads_Down	W dół
+Downloads_Expand	Rozwiń
+Downloads_Collapse	Zwiń
+Downloads_Monitor	Nie można obserwować folderu pobierania
+Downloads_Original	Zachowano oryginał
+
+Browser_Title	Rozszerzenia przeglądarki
+Browser_Connected	Połączono
+Browser_CopyUrl	Kopiuj URL
+Browser_Copied	Skopiowano
+Browser_Copy	Kopiuj ścieżkę
+Browser_EdgeMode	Wklej URL w pasku adresu Edge i włącz „Tryb programisty”
+Browser_ChromeMode	Wklej URL w pasku adresu Chrome i włącz „Tryb dewelopera”
+Browser_EdgeLoad	Kliknij „Załaduj nierozpakowane” i wklej tę ścieżkę
+Browser_ChromeLoad	Kliknij „Załaduj rozpakowane” i wklej tę ścieżkę
+Browser_SiteDataAccess	Dostęp do danych witryn służy wyłącznie do pobierania plików wymagających zalogowania.
+Browser_Removed	Wklej URL w pasku adresu i usuń rozszerzenie
+Browser_PrepareFailed	Nie udało się przygotować plików lub zarejestrować łącznika
+Browser_RemoveFailed	Nie udało się usunąć wpisu przeglądarki
+Downloader_Link	Pobierz z linku
+Downloader_Concurrent	Jednoczesne pobieranie
+Downloader_Program	Menedżer pobierania
+Downloader_AddProgram	Dodaj…
+Downloader_Executable	Program
+Downloader_Arguments	Argumenty
+Downloader_ChooseExe	Wybierz lokalny plik .exe.
+Downloader_ArgumentError	Wpisz jeden argument w każdym wierszu i uwzględnij {url}.
+Downloader_ProgramMissing	Nie znaleziono programu
+Downloader_Secret	Klucz tajny
+Downloader_SecretRequired	Wpisz klucz
+Downloader_NoProgress	Pobieranie działa bez klucza, ale postęp jest niedostępny.
+Downloader_NotRunning	{0} nie jest uruchomiony
+Downloader_WrongSecret	Nieprawidłowy klucz
+Downloader_Uncertain	Nie wiadomo, czy {0} przyjął pobieranie
+Downloader_HandedOff	Przekazano do {0}
+Downloader_LikelyComplete	Prawdopodobnie ukończono
+Downloader_MarkDone	Ukończono
+Downloader_FileNotFound	Nie znaleziono jeszcze pliku
+Downloader_UseBuiltIn	Użyj wbudowanego
+Downloader_SwitchWarning	{0} może już pobierać plik. Wbudowany menedżer może utworzyć dodatkową kopię.
+Downloader_Limit	Limit szybkości
+Downloader_Unlimited	Bez limitu
+Downloader_Invalid	Wprowadź prawidłowy link HTTP lub HTTPS
+Downloader_Replace	Zmień link
+Downloader_Expired	Link wygasł
+Downloader_Queued	W kolejce: {0}
+Downloader_Browser	Pobierz w przeglądarce
+Downloader_BrowserWait	Oczekiwanie na logowanie z przeglądarki
+Downloader_ClickAgain	Kliknij pobieranie ponownie w przeglądarce
+Downloader_AttachmentBlocked	System Windows zablokował ten plik
+Downloader_Changed	Plik się zmienił. Pobrać od początku?
+Downloader_Response	Nieprawidłowa odpowiedź serwera
+Downloader_Active	Pobieranie
+Downloader_Single	Zmieniaj po jednym linku
+Downloader_Downloaded	Pobrano
+Downloader_FileMissing	Nie znaleziono pliku
+Downloader_AlreadyThere	Już w folderze „{0}”

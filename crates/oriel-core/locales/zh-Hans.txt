@@ -100,7 +100,7 @@ Disk_Failed	扫描失败（错误 {0}）
 Disk_Files	文件数 {0}
 Disk_Link	链接
 Disk_Map	磁盘使用情况方块图
-HomeSearch	搜索主页
+HomeSearch	搜索此电脑
 Host	主机
 Icons	图标
 InvertSelection	反向选择
@@ -173,6 +173,7 @@ QuickLook_Title	快速预览
 RecycleBin_Emptied	回收站已清空
 RecycleBin_Empty	清空回收站
 RecycleBin_EmptyState	回收站为空
+RecycleBin_Emptying	正在清空回收站
 Refresh	刷新
 Register	注册
 RemotePath	远程路径
@@ -335,13 +336,29 @@ Ui_menu_cmd_9	递减
 Ui_menu_color_labels_1	颜色分类
 Ui_menu_plain_path_copied_1	已复制路径
 Ui_menu_shell_action_failed_1	操作失败：{0}
-Ui_menu_shell_menu_busy_1	无法打开 Windows 菜单
+Ui_menu_shell_menu_busy_1	Windows 菜单还没加载好，请稍后再试
 Ui_menu_shell_menu_failed_1	Windows 菜单出错
+Ui_menu_shell_menu_loading_1	正在加载 Windows 菜单…
 Ui_menu_sub_1	排序方式
 Ui_menu_sub_2	颜色标签
 Ui_menu_terminal_failed_1	无法打开终端（{0}）
 Ui_mod_flyout_1	全仓库
 Ui_mod_flyout_2	还有 {0} 个
+GitJustNow	刚刚
+GitMinuteOne	{0} 分钟前
+GitMinuteFew	{0} 分钟前
+GitMinuteOther	{0} 分钟前
+GitHourOne	{0} 小时前
+GitHourFew	{0} 小时前
+GitHourOther	{0} 小时前
+GitDayOne	{0} 天前
+GitDayOther	{0} 天前
+GitMonthOne	{0} 个月前
+GitMonthFew	{0} 个月前
+GitMonthOther	{0} 个月前
+GitYearOne	{0} 年前
+GitYearFew	{0} 年前
+GitYearOther	{0} 年前
 Ui_mod_flyout_4	\n… +{0}个
 Ui_mod_text_1	干净
 Ui_mod_text_2	{0} 个更改
@@ -904,6 +921,12 @@ Settings_ModifierShift	Shift
 Settings_ShelfSave	Shelf 项目保存
 Settings_NextExit	下次退出时保存项目，并在启动时恢复。
 Settings_SkipOfficeTemporary	复制时跳过 Office 临时文件
+Settings_VerifyAfterCopy	复制后校验
+Op_Verifying	正在校验
+Op_ContentMismatch	内容不一致
+Op_VerifyReadFailed	校验时无法读取文件
+Op_CopySourceChanged	复制期间原件被改过
+Op_CopyFlushFailed	无法将副本写入磁盘
 Settings_NextCopy	下次复制时生效。
 Settings_Autostart	开机启动
 Settings_AutostartDescription	登录 Windows 时启动 {0}。
@@ -934,7 +957,7 @@ Settings_BackupImport	导入配置…
 Backup_Ready	可以导出或导入配置文件。
 Backup_Working	正在处理…
 Backup_Exported	已导出至 {0}
-Backup_Imported	已导入 {0} 项设置。安全副本：{1}
+Backup_Imported	已更改 {0} 项设置。工作区新增 {1} 个，更新 {2} 个。安全副本：{3}
 Backup_Failed	失败：{0}
 Backup_TooLarge	配置文件超过 8 MiB。
 Backup_NotJson	文件不是有效的 UTF-8 JSON。
@@ -948,7 +971,8 @@ Backup_DialogFailed	无法打开文件选择或导入确认对话框。
 Backup_JsonFilter	JSON 配置文件 (*.json)
 Backup_ConfirmTitle	导入配置
 Backup_ConfirmHeading	确认导入配置
-Backup_ConfirmBody	将导入 {0} 项设置和 {1} 个工作区；设置会被覆盖，工作区只合并。
+Backup_ConfirmBody	将更改 {0} 项设置。工作区新增 {1} 个，更新 {2} 个。
+Backup_NoChanges	设置和工作区均无变化。
 Backup_ConfirmImport	导入
 Backup_ConfirmCancel	取消
 Backup_Ignored	已忽略（旧版不再支持）：{0}
@@ -993,9 +1017,9 @@ Settings_IndexRebuild	立即重建
 Settings_IndexRebuildNote	重新扫描所有根目录。
 Settings_IndexIdle	索引：空闲
 Settings_SearchWindow	用快捷键打开搜索窗
-Settings_SearchWindowShortcut	快捷键
+Settings_SearchWindowShortcut	组合键
 Settings_SearchWindowDoubleCtrl	双击 Ctrl
-Settings_SearchWindowFullScreen	全屏时不响应
+Settings_SearchWindowFullScreen	全屏游戏时不响应
 Settings_SearchWindowResetPosition	恢复默认位置
 Settings_SearchWindowIgnoredPrograms	不响应的程序
 Settings_SearchWindowAddProgram	添加程序…
@@ -1134,11 +1158,17 @@ Settings_NextPreview	下次预览时生效。
 Settings_IsolatedThumbs	缩略图隔离（推荐）
 Settings_IsolatedThumbsHybrid	缩略图隔离由应用自动管理。
 Settings_AdvancedLogs	日志
+Settings_RecentStalls	最近的界面卡顿
+Settings_StallDuration	约 {0} 毫秒
 Settings_AdvancedDumps	崩溃转储
 Settings_OpenLogs	打开日志文件夹
 Settings_OpenDumps	打开转储文件夹
 Settings_AdvancedCopyPath	复制路径
 Settings_ExplorerTakeover	增强型资源管理器接管
+Settings_KeyHelper	在管理员窗口中使用快捷键
+Settings_KeyHelperCancelled	已取消管理员授权。
+Settings_KeyHelperMismatch	快捷键助手缺失或文件校验失败。
+Settings_KeyHelperFailed	无法更改快捷键助手，请用当前登录的管理员账户授权。
 Settings_ExplorerTakeoverNote	文件夹、压缩包和打开 / 保存对话框都用 OrielFolder：设为默认文件管理器，登记为压缩包的打开程序，接管系统的打开和保存对话框，并接管其他程序新开的资源管理器窗口，保留选中项。打开后会弹出 Windows「默认应用」，请在那里为 .zip、.rar 和 .7z 选择 OrielFolder。关闭主窗口后仍在托盘运行，退出后停止接管窗口。
 Settings_ExplorerTakeoverPartial	现在只开了一部分，点高级设置里的「修复」可以补全。
 Settings_DefaultFMDevDisabled	Dev 身份不能更改默认文件关联。
@@ -1416,3 +1446,108 @@ IconName_Sun	太阳
 IconName_Moon	月亮
 IconName_Fire	火焰
 IconName_Earth	地球
+Downloads_History	下载记录
+Downloads_Organize	按网站整理下载
+Downloads_Takeover	接管浏览器下载
+Downloads_LeftToBrowser	不接管的网站
+Downloads_Sites	网站规则
+Downloads_Retention	记录保留
+Downloads_Attention	有下载需要处理
+Downloads_Count	已整理 {0} 个下载
+Downloads_Full	下载记录已满
+Downloads_Storage	无法保存下载记录
+Downloads_Missing	找不到「下载」文件夹
+Downloads_Offline	等待接入
+Downloads_Copy	复制中
+Downloads_Waiting	等待中
+Downloads_Paused	已暂停
+Downloads_Done	已完成
+Downloads_Failed	失败
+Downloads_Cancelled	已取消
+Downloads_Recycling	正在移到回收站
+Downloads_Recycled	已移到回收站
+Downloads_Returned	已移回原处
+Downloads_Kept	已保留
+Downloads_Unmarked	未保存 Windows 安全标记，打开文件时可能没有提醒
+Downloads_Busy	文件正被占用，稍后再试
+Downloads_Space	空间不够
+Downloads_Source	原文件改过或找不到了
+Downloads_Changed	副本改过了
+Downloads_Drive	无法确认是原来的硬盘
+Downloads_Folder	无法使用这个文件夹
+Downloads_Verify	无法核对副本
+Downloads_Restore	无法移回原处
+Downloads_Recycle	无法移到回收站
+Downloads_Write	无法写入文件
+Downloads_Empty	没有下载记录
+Downloads_Add	添加网站
+Downloads_Site	网站
+Downloads_Invalid	请输入完整的网站名，例如 portal.test
+Downloads_Network	请选择本机或移动硬盘上的文件夹
+Downloads_Absent	找不到这个文件夹
+Downloads_UseDrive	就用现在这块盘
+Downloads_Older	整理以前下载的文件
+Downloads_Select	选择文件
+Downloads_Apply	整理所选文件
+Downloads_NoMatch	没有匹配的文件
+Downloads_Rejected	未能整理
+Downloads_Days	{0} 天
+Downloads_Folders	共 {0} 个文件夹
+Downloads_Up	上移
+Downloads_Down	下移
+Downloads_Expand	展开
+Downloads_Collapse	收起
+Downloads_Monitor	暂时无法监视「下载」文件夹
+Downloads_Original	已保留原件
+
+Browser_Title	浏览器插件
+Browser_Connected	已连接
+Browser_CopyUrl	复制网址
+Browser_Copied	已复制
+Browser_Copy	复制位置
+Browser_EdgeMode	在 Edge 地址栏粘贴网址，\n开启「开发人员模式」
+Browser_ChromeMode	在 Chrome 地址栏粘贴网址，\n开启「开发者模式」
+Browser_EdgeLoad	点「加载解压缩的扩展」，粘贴这个位置
+Browser_ChromeLoad	点「加载未打包的扩展程序」，\n粘贴这个位置
+Browser_SiteDataAccess	读取网站数据的权限只用来下载需要登录的文件。
+Browser_Removed	在地址栏粘贴网址，移除插件
+Browser_PrepareFailed	无法准备插件文件或登记通信程序
+Browser_RemoveFailed	无法移除插件登记
+Downloader_Link	下载链接
+Downloader_Concurrent	同时下载
+Downloader_Program	下载器
+Downloader_AddProgram	添加…
+Downloader_Executable	程序
+Downloader_Arguments	参数
+Downloader_ChooseExe	请选择本机的 .exe 文件。
+Downloader_ArgumentError	每行输入一个参数，且须包含 {url}。
+Downloader_ProgramMissing	没有找到这个程序
+Downloader_Secret	密钥
+Downloader_SecretRequired	请输入密钥
+Downloader_NoProgress	不填密钥也能下载，但看不到进度。
+Downloader_NotRunning	{0} 没有打开
+Downloader_WrongSecret	密钥不对
+Downloader_Uncertain	不知道 {0} 有没有收下
+Downloader_HandedOff	已交给 {0}
+Downloader_LikelyComplete	可能下完了
+Downloader_MarkDone	已下完
+Downloader_FileNotFound	还没找到文件
+Downloader_UseBuiltIn	改用自带
+Downloader_SwitchWarning	{0} 可能已经在下，改用自带可能会多一份。
+Downloader_Limit	限速
+Downloader_Unlimited	不限
+Downloader_Invalid	请输入有效的 HTTP 或 HTTPS 链接
+Downloader_Replace	换链接
+Downloader_Expired	链接已失效
+Downloader_Queued	{0} 个排队中
+Downloader_Browser	请用浏览器下载
+Downloader_BrowserWait	等待浏览器登录信息
+Downloader_ClickAgain	请在网页里重新点一次下载
+Downloader_AttachmentBlocked	Windows 拦下了这个文件
+Downloader_Changed	文件已变化，要从头下载吗？
+Downloader_Response	服务器响应无效
+Downloader_Active	正在下载
+Downloader_Single	每次只能更换一个链接
+Downloader_Downloaded	已下载
+Downloader_FileMissing	找不到这个文件
+Downloader_AlreadyThere	已在「{0}」文件夹里

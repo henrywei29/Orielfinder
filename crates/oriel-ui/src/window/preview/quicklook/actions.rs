@@ -122,14 +122,14 @@ impl Window {
             actions.extend([Act::ExtractHere, Act::ExtractToFolder]);
         }
         let info = self.info_mode();
+        if info && self.selection.target.folder {
+            actions.extend([Act::NewTab, Act::Terminal]);
+        }
         actions.extend([Act::CopyPath, Act::Open]);
         if !info {
             actions.push(Act::OpenWith);
         }
         actions.push(Act::Properties);
-        if info && self.selection.target.folder {
-            actions.extend([Act::NewTab, Act::Terminal]);
-        }
         if oriel_core::location::archive_location(&self.selection.target.path).is_some() {
             actions.retain(|a| !matches!(a, Act::OpenWith | Act::Terminal | Act::SaveRotation));
         }
@@ -169,10 +169,8 @@ impl Window {
     /// Restarts the hover delay whenever the hovered button / panel control changes.
     pub(super) fn refresh_tip(&mut self) {
         let target = (
-            match self.hover {
-                Some(paint::Button::Action(act)) => Some(act),
-                _ => None,
-            },
+            self.hover
+                .filter(|button| button.tip(self.strings).is_some()),
             self.ink.hover,
         );
         if target == self.tip_target {

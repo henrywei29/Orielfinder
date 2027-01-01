@@ -7,7 +7,7 @@ const IMAGES: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "png", "bmp", "dib", "gif", "tif", "tiff", "ico", "webp", "heic",
     "heif", "avif", "jxr", "wdp", "dng",
 ];
-const WORKER_TYPES: &[&str] = &[
+pub(super) const WORKER_TYPES: &[&str] = &[
     "mp4", "mov", "avi", "mkv", "wmv", "webm", "m4v", "flv", "3gp", "mpg", "mpeg", "ts", "m2ts",
     "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "psd", "clip", "svg", "ai", "eps",
 ];

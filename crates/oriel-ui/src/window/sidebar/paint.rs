@@ -62,6 +62,7 @@ enum RailMark<'a> {
 }
 
 struct RailText {
+    home: TextLayout,
     favorites: Vec<RailRowText>,
     labels: Vec<TextLayout>,
     drives: Vec<RailDriveText>,
@@ -241,6 +242,7 @@ impl RailText {
             })
         };
         Ok(Self {
+            home: layout_glyph(engine, 0xe80f, 16., 28., 28.)?,
             favorites: side
                 .favorites
                 .rows
@@ -321,8 +323,12 @@ impl Text {
         let toggle = glyph(0xE700, 16., 28., 28.)?;
         let pin = glyph(0xE718, 16., 28., 28.)?;
         if side.collapsed() {
+            toggle.center()?;
+            pin.center()?;
+            let rail = RailText::new(engine, side, strings)?;
+            rail.home.center()?;
             return Ok(Self {
-                body: BodyText::Rail(Box::new(RailText::new(engine, side, strings)?)),
+                body: BodyText::Rail(Box::new(rail)),
                 panel: RefCell::default(),
                 strings,
                 toggle,
@@ -598,6 +604,20 @@ impl App {
         {
             self.reveal_for_keyboard();
         }
+        // Split views replace the shared address row with per-pane headers.
+        let rows = self
+            .ui
+            .rects
+            .get(self.ui.toolbar)
+            .map_or(crate::sidebar::HEADER_ROWS, |rect| {
+                let [_, t, _, b] = self.ui.dip_rect(rect);
+                [t, b]
+            });
+        if self.sidebar.header_rows != rows {
+            self.sidebar.header_rows = rows;
+            self.sidebar.text = None;
+            self.sidebar.uia_key = None;
+        }
         self.sidebar.current = self.current_rail_row();
         self.sidebar.dots_enabled = self.tag_dots_enabled();
         let labels = self.tool.is_none() && !self.win.active().log_page.open;
@@ -669,6 +689,9 @@ impl App {
             return None;
         }
         let tab = self.win.active();
+        if tab.location == Location::Home {
+            return Some(SideHit::Home);
+        }
         if tab.location == Location::RecycleBin {
             return Some(SideHit::Bin);
         }
@@ -720,6 +743,7 @@ impl App {
                 ]
             }
             SideHit::Bin => [Some(strings.t(Key::Settings_RecycleBin).to_owned()), None],
+            SideHit::Home => [Some(strings.t(Key::Home).to_owned()), None],
             SideHit::Toggle => [
                 Some(strings.t(self.sidebar.toggle_label()).to_owned()),
                 None,
@@ -973,7 +997,16 @@ impl SidebarState {
 
     fn draw_toggle(&self, frame: &Frame<'_>, rect: [f32; 4], icon: &TextLayout) {
         self.draw_sidebar_background(frame, SideHit::Toggle, rect);
-        frame.text_layout(icon, rect, theme::palette().text_primary.rgb, 1.);
+        let draw = |frame: &Frame<'_>| {
+            frame.text_layout(icon, rect, theme::palette().text_primary.rgb, 1.)
+        };
+        if self.icons_only() {
+            // At 16 DIP the menu glyph spans 17 × 11, Home roughly 15 × 15.
+            let [l, t, r, b] = rect;
+            frame.with_transform([0.9, 0., 0., 1.35, (l + r) * 0.05, (t + b) * -0.175], draw);
+        } else {
+            draw(frame);
+        }
     }
 
     pub(in crate::window) fn draw_overlay(&self, frame: &Frame<'_>, g: &CaptionGeometry, dpi: f32) {
@@ -1029,6 +1062,20 @@ impl SidebarState {
         let Some(icons) = self.rail_text() else {
             return;
         };
+        if let Some(rect) = layout.visible_rect(SideHit::Home) {
+            let highlight =
+                self.current == Some(SideHit::Home) && self.hover == Some(SideHit::Home);
+            if highlight {
+                frame.rounded_fill(rect, theme::metrics::CONTROL_RADIUS, palette.bg_selected);
+            }
+            self.draw_sidebar_background(frame, SideHit::Home, rect);
+            let ink = if highlight {
+                palette.accent
+            } else {
+                palette.text_primary
+            };
+            frame.text_layout(&icons.home, rect, ink, 1.);
+        }
         let show_names = !self.icons_only();
         for hit in [SideHit::Bin, SideHit::Settings] {
             if let Some(rect) = layout.visible_rect(hit) {
@@ -1696,6 +1743,122 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    #[cfg(not(feature = "release"))]
+    fn imp071_current_home_has_no_selection_background_or_accent_on_collapsed_rail() {
+        crate::window::marquee_tests::with_pane(|_, ctx| {
+            let engine = TextEngine::new().unwrap();
+            let mut side = SidebarState::new(&Settings::default());
+            side.reveal.state.configure(true, true, false);
+            side.text = Some(Text::new(&engine, &side, &crate::strings::EN).unwrap());
+            let width = crate::sidebar::RAIL as u32;
+            let draw = |side: &SidebarState| {
+                ctx.g
+                    .draw_in_memory([width, 560], |frame| {
+                        side.draw_rail(frame, crate::sidebar::RAIL, 560, 96.);
+                    })
+                    .unwrap()
+            };
+            let idle = draw(&side);
+            side.current = Some(SideHit::Home);
+            assert!(draw(&side) == idle, "Home should keep its idle appearance");
+        });
+    }
+
+    #[test]
+    #[cfg(not(feature = "release"))]
+    fn imp071_sidebar_ink_and_pictures() {
+        crate::window::marquee_tests::with_pane(|_, ctx| {
+            let engine = TextEngine::new().unwrap();
+            // SAFETY: the fixture owns this hidden HWND until after graphics shutdown.
+            let mut gfx = unsafe { Gfx::new_soft(ctx.hwnd, 96, |_| {}).unwrap() };
+            for dpi in [96, 144] {
+                gfx.set_dpi(dpi);
+                for (name, palette) in [
+                    ("light", theme::Palette::light(None)),
+                    ("dark", theme::Palette::dark(None)),
+                ] {
+                    theme::apply(palette, 1);
+                    for collapsed in [true, false] {
+                        let mut side = SidebarState::new(&Settings::default());
+                        side.reveal.state.configure(collapsed, true, false);
+                        assert_eq!(side.icons_only(), collapsed);
+                        side.dots_enabled = true;
+                        side.favorites.rows.push(favorite_rows::Row {
+                            folder: QuickFolder {
+                                name: "Projects".into(),
+                                path: "D:/example".into(),
+                            },
+                            depth: 0,
+                        });
+                        side.text = Some(Text::new(&engine, &side, &crate::strings::EN).unwrap());
+                        let columns = ShellColumns::compute(1200, 600, dpi, side.width());
+                        let w = columns.main_left_px;
+                        let h = 560 * dpi as i32 / 96;
+                        let g = crate::geometry::caption_geometry(w, h, dpi, w);
+                        let draw = |side: &SidebarState| {
+                            gfx.draw_in_memory([w as u32, h as u32], |frame| {
+                                side.draw(frame, &g, dpi as f32);
+                            })
+                            .unwrap()
+                        };
+                        if collapsed {
+                            let pixels = draw(&side);
+                            let layout = side.layout(560.);
+                            let ink = |hit| {
+                                let scale = dpi as f32 / 96.;
+                                let [l, t, r, b] =
+                                    layout.rect(hit).unwrap().map(|v| (v * scale) as i32);
+                                let mut bounds = [r, b, l, t];
+                                for y in t..b {
+                                    for x in l..r {
+                                        let offset = (y * w + x) as usize * 4;
+                                        if pixels[offset].abs_diff(pixels[0]) > 40 {
+                                            bounds = [
+                                                bounds[0].min(x),
+                                                bounds[1].min(y),
+                                                bounds[2].max(x + 1),
+                                                bounds[3].max(y + 1),
+                                            ];
+                                        }
+                                    }
+                                }
+                                assert!(bounds[2] > bounds[0]);
+                                assert!((bounds[0] + bounds[2] - w).abs() <= 2);
+                                assert!((bounds[1] + bounds[3] - t - b).abs() <= 2);
+                                println!("{dpi} {name} {hit:?} {bounds:?}");
+                                [bounds[2] - bounds[0], bounds[3] - bounds[1]]
+                            };
+                            let toggle = ink(SideHit::Toggle);
+                            let home = ink(SideHit::Home);
+                            for axis in 0..2 {
+                                assert!((toggle[axis] - home[axis]).abs() <= 2);
+                            }
+                            side.current = Some(SideHit::Home);
+                        }
+                        if let Some(dir) = std::env::var_os("ORIEL_SIDEBAR_IMAGES") {
+                            let pixels = draw(&side);
+                            let mode = if collapsed { "collapsed" } else { "expanded" };
+                            let dir = PathBuf::from(dir);
+                            std::fs::create_dir_all(&dir).unwrap();
+                            let file = dir.join(format!("{mode}-{name}-{}.bmp", dpi * 100 / 96));
+                            let mut bmp = b"BM".to_vec();
+                            for value in [54 + pixels.len() as i32, 0, 54, 40, w, -h] {
+                                bmp.extend(value.to_le_bytes());
+                            }
+                            bmp.extend(1u16.to_le_bytes());
+                            bmp.extend(32u16.to_le_bytes());
+                            bmp.extend([0; 24]);
+                            bmp.extend(pixels);
+                            std::fs::write(file, bmp).unwrap();
+                        }
+                    }
+                }
+            }
+            gfx.shutdown();
+        });
+    }
+
+    #[test]
     fn known_and_ordinary_favorites_share_one_icon_rule_across_pinned_tree_and_collapsed() {
         let mut s = SidebarState::new(&Settings::default());
         s.favorites.tree = true;
@@ -1796,6 +1959,7 @@ mod tests {
         s.reveal.state.keyboard();
         for hit in [
             SideHit::Toggle,
+            SideHit::Home,
             SideHit::Favorite(0),
             SideHit::Drive(0),
             SideHit::Cloud(0),

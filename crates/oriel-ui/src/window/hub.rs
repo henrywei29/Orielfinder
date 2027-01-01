@@ -43,6 +43,16 @@ pub(crate) enum Forward {
     Activate,
     /// A plain launch also restores every window when all are in the tray.
     ActivateAllIfHidden,
+    DownloadSite(String),
+    /// The panel with all downloads.
+    OpenDownloads,
+    /// For what asks the user something in the main window.
+    DownloadAction {
+        id: u64,
+        action: downloads::direct::Action,
+        folder: PathBuf,
+    },
+    OpenDownloadedFile(PathBuf),
     /// `--new-window`: a new window; the receiving window is not activated.
     NewWindow,
     Folder(PathBuf),
@@ -396,6 +406,7 @@ fn hub_thread(owner: bool) {
     // SendMessage goes straight to hub_proc and never reaches this branch.
     let update = unsafe { RegisterWindowMessageW(&HSTRING::from(CURRENT.exit_for_update)) };
     hub_event("hub_ready", &[]);
+    key_helper::control::initialize();
     initialize_pending_tray(hwnd);
     trigger::follow_settings(hwnd);
     if HUB
@@ -408,6 +419,13 @@ fn hub_thread(owner: bool) {
     // SAFETY: stack MSG, blocking loop of the hub thread; it lives until exit.
     unsafe {
         while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
+            if msg.hwnd != hwnd && msg.message >= WM_APP {
+                match key_helper::receive(hwnd, &msg) {
+                    Some(key_helper::Action::Ctrl) => trigger::helper_shortcut(),
+                    Some(key_helper::Action::WinE) => activate_from_win_e(),
+                    None => {}
+                }
+            }
             if update != 0 && msg.hwnd == hwnd && msg.message == update {
                 if msg.wParam.0 == 0 && msg.lParam.0 == 0 && !process_exiting() {
                     exit_from_tray();
@@ -418,6 +436,8 @@ fn hub_thread(owner: bool) {
             DispatchMessageW(&msg);
         }
     }
+    key_helper::listen(key_helper::Action::Ctrl, false);
+    key_helper::listen(key_helper::Action::WinE, false);
     win_e::listen(hwnd, false);
     explorer::listen(false);
     if let Some(h) = HUB.get() {
@@ -438,8 +458,8 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         win_e::WM_ACTIVATE_MAIN => {
-            if takeover_live() {
-                enqueue(Instant::now(), Request::activate());
+            if wp.0 == 0 && lp.0 == 0 && key_helper::local(key_helper::Action::WinE) {
+                activate_from_win_e();
             }
             LRESULT(0)
         }
@@ -483,6 +503,14 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             };
             LRESULT(isize::from(enqueue(received, request)))
         }
+        downloads::RELOAD => {
+            downloads::reload();
+            LRESULT(0)
+        }
+        downloads::NOTICE => {
+            downloads::notify();
+            LRESULT(0)
+        }
         WM_DRIVES_CHANGED => {
             platform::kill_timer(hwnd, DRIVE_RECHECK);
             platform::set_timer(hwnd, DRIVE_SETTLE, DRIVE_SETTLE_MS);
@@ -491,6 +519,7 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_TIMER if matches!(wp.0, DRIVE_SETTLE | DRIVE_RECHECK) => {
             platform::kill_timer(hwnd, wp.0);
             index::drives_changed();
+            downloads::volumes_changed();
             if wp.0 == DRIVE_SETTLE {
                 // The first broadcast can precede assignment of the drive letter.
                 platform::set_timer(hwnd, DRIVE_RECHECK, crate::sidebar::DEBOUNCE_MS as u32);
@@ -512,6 +541,11 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             updater::on_hub_timer(hwnd);
             LRESULT(0)
         }
+        key_helper::WM_REFRESH => {
+            key_helper::listen(key_helper::Action::WinE, takeover_live());
+            trigger::follow_settings(hwnd);
+            LRESULT(0)
+        }
         trigger::WM_SHORTCUT_CHANGED => {
             trigger::follow_settings(hwnd);
             LRESULT(0)
@@ -523,6 +557,10 @@ unsafe extern "system" fn hub_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_TIMER if wp.0 == trigger::GESTURE_TIMER => {
             trigger::on_gesture_timer(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == trigger::GAMES_TIMER => {
+            trigger::on_games_timer();
             LRESULT(0)
         }
         WM_HOTKEY => {
@@ -766,6 +804,12 @@ pub(crate) fn resolve(request: &Request, probe: &mut dyn FnMut(&str) -> Probe) -
         RequestKind::Activate => Forward::ActivateAllIfHidden,
         RequestKind::NewWindow => Forward::NewWindow,
         RequestKind::Open => {
+            if let Some(host) = text
+                .strip_prefix(oriel_core::cli::OPEN_DOWNLOADS)
+                .and_then(|rest| rest.strip_prefix(':'))
+            {
+                return oriel_core::cli::download_site(host).map(Forward::DownloadSite);
+            }
             if text.eq_ignore_ascii_case(oriel_core::location::HOME_ADDRESS) {
                 Forward::Special(Location::Home)
             } else if launch::is_recycle_bin(&text) {
@@ -855,7 +899,7 @@ fn post_delivery(
         && !reg.exiting
         && matches!(
             delivery.forward,
-            Forward::SearchComputer(_) | Forward::Activate
+            Forward::SearchComputer(_) | Forward::Activate | Forward::DownloadSite(_)
         )
     {
         if let Some(no) = reg.starting_main() {
@@ -1066,6 +1110,17 @@ pub(super) fn archive_windows() -> Vec<registry::Entry> {
     HUB.get()
         .map(|h| lock(&h.reg).targets())
         .unwrap_or_default()
+}
+
+pub(super) fn bin_changed(owner: HWND, change: usize) {
+    if let Some(h) = HUB.get() {
+        for entry in lock(&h.reg).targets() {
+            let hwnd = HWND(entry.hwnd as _);
+            if hwnd != owner {
+                let _ = platform::post_with(hwnd, super::recycle::WM_BIN_CHANGED, change);
+            }
+        }
+    }
 }
 
 pub(super) fn tags_changed() {
@@ -1433,6 +1488,12 @@ pub(super) fn takeover_live() -> bool {
         .is_some_and(|h| takeover_enabled(h) && !lock(&h.reg).exiting)
 }
 
+fn activate_from_win_e() {
+    if takeover_live() {
+        enqueue(Instant::now(), Request::activate());
+    }
+}
+
 fn initialize_pending_tray(hwnd: HWND) {
     let Some(h) = HUB.get() else { return };
     let Some(startup) = lock(&h.tray_init).take() else {
@@ -1440,6 +1501,7 @@ fn initialize_pending_tray(hwnd: HWND) {
     };
     let takeover = takeover_live();
     win_e::listen(hwnd, takeover);
+    key_helper::listen(key_helper::Action::WinE, takeover);
     explorer::listen(takeover);
     let setting = takeover || h.shared.store.minimize_to_tray();
     if !setting {
@@ -1723,6 +1785,7 @@ pub(crate) fn unregister(no: WindowNo) {
         lock(&h.archives).remove(&no);
         lock(&h.settings_window).messages.remove(&no);
         lock(&h.onboarding_inboxes).remove(&no);
+        downloads::show_browser_setup();
         lock(&h.crash_inboxes).remove(&no);
         lock(&h.backup_inboxes).remove(&no);
         super::settings::forget(no);
@@ -1759,6 +1822,7 @@ pub(crate) fn retain_action_log(log: Arc<oriel_ops::action_log::ActionLog>) {
 pub fn release() -> io::Result<()> {
     #[cfg(not(feature = "release"))]
     let mut step = super::shutdown_trace(None);
+    downloads::shutdown();
     super::stall_watch::stop();
     #[cfg(not(feature = "release"))]
     step("watchdog");
@@ -2094,6 +2158,44 @@ mod tests {
             assert!(matches!(
                 resolve(&req(RequestKind::Open, path), &mut |_| Probe::File),
                 Some(Forward::Select { parent, name }) if parent.join(&name) == std::path::Path::new(path)
+            ));
+        }
+    }
+
+    #[test]
+    fn download_site_reaches_main_tray_or_existing_settings_without_a_probe() {
+        let request = |host: &str| {
+            req(
+                RequestKind::Open,
+                &format!("{}:{host}", oriel_core::cli::OPEN_DOWNLOADS),
+            )
+        };
+        let mut probe = |_: &str| panic!("unexpected file probe");
+        assert!(resolve(&request("portal.test/path"), &mut probe).is_none());
+        for (hidden, settings) in [(false, false), (true, false), (false, true)] {
+            let mut reg = Registry::default();
+            reg.register(1, 10, 1, true, Kind::Main);
+            reg.set_hidden(1, hidden);
+            if settings {
+                reg.register(2, 20, 2, false, Kind::Tool(ToolKind::Settings));
+            }
+            reg.mark_ready();
+            let delivery = Delivery {
+                forward: resolve(&request("portal.test"), &mut probe).unwrap(),
+                foreground: None,
+                received: Instant::now(),
+            };
+            let inboxes = Mutex::default();
+            assert!(post_delivery(&inboxes, &reg, delivery, |hwnd| hwnd == 10));
+            assert_eq!(lock(&inboxes)[&1].len(), 1);
+            assert!(matches!(
+                &lock(&inboxes)[&1][0].forward,
+                Forward::DownloadSite(host) if host == "portal.test"
+            ));
+            let action = registry::open_tool(&reg, ToolKind::Settings);
+            assert!(matches!(
+                (settings, action),
+                (true, OpenTool::Activate(20)) | (false, OpenTool::Spawn)
             ));
         }
     }

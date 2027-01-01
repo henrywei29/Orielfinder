@@ -555,6 +555,7 @@ impl App {
                 let state = self.sidebar.reveal.state;
                 let layout = self.sidebar_layout();
                 let [l, t, r, b] = layout.visible_rect(SideHit::Toggle).unwrap_or_default();
+                let home = layout.visible_rect(SideHit::Home).unwrap_or_default();
                 let rail: Vec<_> = layout
                     .visible_rows()
                     .map(|row| format!("{:?}", row.hit))
@@ -616,6 +617,7 @@ impl App {
                         ("drive_x", &drive[0].to_string()),
                         ("drive_y", &drive[1].to_string()),
                         ("toggle", &px_rect([l, t, r, b])),
+                        ("home", &px_rect(home)),
                         ("rail", &rail.join(",")),
                         ("cells", &cells.join("|")),
                         ("rail_scroll", &self.sidebar.rail_scroll.to_string()),

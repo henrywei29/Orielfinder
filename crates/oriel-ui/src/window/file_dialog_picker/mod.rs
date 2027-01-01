@@ -20,6 +20,8 @@ use std::{
 use worker::{Jobs, Update};
 
 mod caller;
+mod deletion;
+mod file_icons;
 mod folders;
 mod found;
 mod input;
@@ -29,6 +31,7 @@ mod live;
 mod model;
 mod native;
 mod paint;
+mod rename;
 #[cfg(test)]
 mod tests;
 mod watch;
@@ -49,6 +52,7 @@ thread_local! {
     static REPAINT: Cell<bool> = const { Cell::new(false) };
     static RESIZE: Cell<bool> = const { Cell::new(false) };
     static CLOSE: Cell<bool> = const { Cell::new(false) };
+    static RENAME_BLUR: Cell<bool> = const { Cell::new(false) };
     static EDITED: Cell<bool> = const { Cell::new(false) };
     static REFRESH: Cell<bool> = const { Cell::new(false) };
     static NESTED_WAKE: Cell<bool> = const { Cell::new(false) };
@@ -61,18 +65,22 @@ pub fn run_file_dialog_picker(session_pipe: &str) -> io::Result<u8> {
     Ok(0)
 }
 
-fn show(req: PickerRequest, caller: &Caller) -> io::Result<PickerResponse> {
+fn show(req: PickerRequest, caller: &Caller, reply: &mut ipc::Reply<'_>) -> io::Result<()> {
     // SAFETY: cold main thread or a fresh dedicated UI thread, no prior COM apartment.
     unsafe { OleInitialize(None) }.map_err(io::Error::other)?;
     THREAD.set(true);
-    let result = run_initialized(req, caller);
+    let result = run_initialized(req, caller, reply);
     THREAD.set(false);
     // SAFETY: the picker, native editors, HWND and graphics have already been released.
     unsafe { OleUninitialize() };
     result
 }
 
-fn run_initialized(req: PickerRequest, caller: &Caller) -> io::Result<PickerResponse> {
+fn run_initialized(
+    req: PickerRequest,
+    caller: &Caller,
+    reply: &mut ipc::Reply<'_>,
+) -> io::Result<()> {
     let (paths, store, diag) = if let Some(shared) = hub::shared() {
         (
             shared.paths,
@@ -99,6 +107,8 @@ fn run_initialized(req: PickerRequest, caller: &Caller) -> io::Result<PickerResp
     let labels = PickerText::current();
     let title = live::title(&req, &labels);
     let default = std::env::current_dir()?;
+    let caller_pid = caller.process_id();
+    let target = native::ForegroundTarget::capture(req.owner_hwnd, caller_pid);
     let hwnd = native::create(req.owner_hwnd, title).map_err(io::Error::other)?;
     let registration = hub::register_picker(hwnd);
     appearance::apply_window_dwm(hwnd, &palette.palette);
@@ -119,7 +129,18 @@ fn run_initialized(req: PickerRequest, caller: &Caller) -> io::Result<PickerResp
     };
     // Without the watch, the dialog only stays open until the user closes it.
     let watch = caller.watch(tell_dialog).ok();
-    let response = picker.run(store, paths);
+    let response = picker
+        .run(store, paths)
+        .unwrap_or_else(|_| picker.model.fallback(edit::text(picker.name.hwnd)));
+    let native_dialog = matches!(response, PickerResponse::FallbackToNative { .. });
+    if native_dialog {
+        // The peer can open the system dialog as soon as it reads the reply.
+        native::grant_foreground(hwnd, caller_pid);
+    }
+    let result = reply(response);
+    if result.is_ok() {
+        target.return_foreground(hwnd, native_dialog);
+    }
     // It must not post to the window once that is destroyed.
     drop(watch);
     drop(registration);
@@ -131,14 +152,13 @@ fn run_initialized(req: PickerRequest, caller: &Caller) -> io::Result<PickerResp
     // the parent and its EDIT children, then drop their fonts before OLE.
     picker.g.shutdown_quick_look(picker.gpu);
     native::destroy(hwnd);
-    response.map_err(io::Error::other)
+    result
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Address {
     Crumbs,
     Path,
-    NewFolder,
 }
 
 type IconMap = std::collections::HashMap<PathBuf, oriel_shell::IconBitmap>;
@@ -152,6 +172,14 @@ struct Picker {
     name: edit::EditHost,
     address: edit::EditHost,
     mode: Address,
+    rename: edit::EditHost,
+    renaming: Option<usize>,
+    changing: bool,
+    after_delete: Option<usize>,
+    shell_ops: Arc<dyn oriel_ops::jobs::ShellOps>,
+    reveal: Option<(String, bool)>,
+    confirm_after_load: bool,
+    enter: crate::pane::rename::EnterGuard,
     geo: Layout,
     label_widths: layout::LabelWidths,
     side_width: Option<f32>,
@@ -164,6 +192,8 @@ struct Picker {
     recovery_pending: bool,
     #[cfg(test)]
     inject_loss: bool,
+    #[cfg(test)]
+    capture: Option<PathBuf>,
     engine: TextEngine,
     fonts: u64,
     cache: paint::Cache,
@@ -209,7 +239,17 @@ impl Picker {
                 .as_deref()
                 .unwrap_or(labels.file_name),
         )?;
+        if model.req.mode == PickerMode::PickFolders {
+            edit::set_cue_banner(name.hwnd, &model.folder_label());
+        }
         let address = native::editor(hwnd, dpi, 102, "", labels.current_folder)?;
+        let rename = native::editor(
+            hwnd,
+            dpi,
+            103,
+            "",
+            language::strings().t(oriel_core::catalogue::Key::Rename),
+        )?;
         // SAFETY: software first, then upgrade on this same STA after first paint.
         let g = unsafe { Gfx::new_quick_look(hwnd, dpi) }?;
         Ok(Self {
@@ -219,6 +259,14 @@ impl Picker {
             name,
             address,
             mode: Address::Crumbs,
+            rename,
+            renaming: None,
+            changing: false,
+            after_delete: None,
+            shell_ops: Arc::new(crate::pane::ops::ShellBackend),
+            reveal: None,
+            confirm_after_load: false,
+            enter: Default::default(),
             dpi,
             client_px: (0, 0),
             geo: Layout::default(),
@@ -233,6 +281,8 @@ impl Picker {
             recovery_pending: false,
             #[cfg(test)]
             inject_loss: false,
+            #[cfg(test)]
+            capture: None,
             cache: Default::default(),
             jobs: Jobs::new(slot.clone()),
             slot,
@@ -298,6 +348,7 @@ impl Picker {
             edit::focus(self.hwnd, false)
         }
         self.paint()?;
+        self.start_file_icons(oriel_shell::IconService::start);
         REFRESH.set(false);
         self.discover(false);
         self.gpu = spawn_gpu_init(monitor.0 as isize, self.slot.clone()).ok();
@@ -403,7 +454,7 @@ impl Picker {
         self.side_axis
             .clamp(self.side.len() as f32 * self.geo.row - self.page(true));
         self.dirty = true;
-        Ok(())
+        self.position_rename()
     }
     fn page(&self, side: bool) -> f32 {
         let r = if side { self.geo.side } else { self.geo.list };
@@ -435,7 +486,12 @@ impl Picker {
                 self.notice = None;
                 self.dirty = true;
             }
+            WM_MOUSEWHEEL | WM_POINTERWHEEL if self.renaming.is_some() => {}
             WM_MOUSEWHEEL | WM_POINTERWHEEL => self.scroll(msg),
+            WM_KEYUP if self.enter.key_down(msg.wParam.0 as u16) => {
+                self.enter.key_up(msg.wParam.0 as u16)
+            }
+            WM_CHAR if self.enter.character(msg.wParam.0) => {}
             WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP
                 if msg.hwnd == self.hwnd =>
             {
@@ -453,7 +509,11 @@ impl Picker {
             }
         }
         self.sync_pointer();
+        if RENAME_BLUR.replace(false) {
+            self.finish_rename(true);
+        }
         if EDITED.replace(false) {
+            self.confirm_after_load = false;
             self.jobs.changed();
             self.model.clear_selection();
             self.dirty = true;

@@ -207,6 +207,7 @@ impl<T> Registry<T> {
         else {
             return CloseToTray::Close;
         };
+        let setting = setting || super::downloads::direct::active();
         let answer = close_to_tray(setting, available, self.exiting, entry.kind, other_visible);
         match answer {
             CloseToTray::Hide => entry.hidden = true,

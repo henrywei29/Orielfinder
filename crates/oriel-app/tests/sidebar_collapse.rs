@@ -93,9 +93,12 @@ fn screen(hwnd: HWND, x: i32, y: i32) -> POINT {
 }
 
 fn wheel(hwnd: HWND, x: i32, y: i32, notches: i32) {
+    wheel_delta(hwnd, x, y, (notches * 120) as i16);
+}
+
+fn wheel_delta(hwnd: HWND, x: i32, y: i32, delta: i16) {
     let p = screen(hwnd, x, y);
-    let delta = (notches * 120) as i16 as u16 as usize;
-    send(hwnd, WM_MOUSEWHEEL, delta << 16, p.x, p.y);
+    send(hwnd, WM_MOUSEWHEEL, (delta as u16 as usize) << 16, p.x, p.y);
 }
 
 /// The popup menu the fixture's own UI thread is showing.
@@ -138,21 +141,40 @@ fn set_auto_reveal(run: &mut Run, on: bool) {
     run.wait(|events| applied(events) > before);
 }
 
-/// Opens the names with the keyboard and moves from the button at the top to
-/// the first row. Returns the state once that row has the focus.
-fn focus_first_row(run: &mut Run) -> Value {
-    run.hook("key:Shift+F6");
-    assert_eq!(wait(run, false, true)["focus"], "Toggle");
+fn assert_home_below_toggle(client: &Client, sidebar: &Value) {
+    client.item("Home").unwrap();
+    let [left, top, right, bottom] = rect(sidebar, "toggle");
+    let home = rect(sidebar, "home");
+    assert_eq!([home[0], home[2]], [left, right]);
+    assert!(home[1] >= bottom, "Home overlaps the toggle: {home:?}");
+    assert!(
+        home[3] <= cells(sidebar)[0].rect[1],
+        "Home is below the header"
+    );
+    // Rounding the two vertical edges at fractional DPI can cost one pixel.
+    assert!(((home[3] - home[1]) - (bottom - top)).abs() <= 1);
+}
+
+fn focus_next_with_down(run: &mut Run, expected: &str) -> Value {
     run.hook("key:Down");
     let until = Instant::now() + Duration::from_secs(10);
     loop {
         let names = state(run);
-        if names["focus"] != "Toggle" {
+        if names["focus"] == expected {
             return names;
         }
-        assert!(Instant::now() < until, "the focus did not move: {names}");
+        assert!(
+            Instant::now() < until,
+            "expected focus on {expected}: {names}"
+        );
         sleep(Duration::from_millis(30));
     }
+}
+
+fn focus_home_from_files(run: &mut Run) {
+    run.hook("key:Shift+F6");
+    assert_eq!(wait(run, false, true)["focus"], "Toggle");
+    focus_next_with_down(run, "Home");
 }
 
 fn button(client: &Client, root: &Item, name: &str, expanded: bool) -> Item {
@@ -193,7 +215,7 @@ fn collapse_pin_restart_and_broadcast() {
             .any(|k| r.starts_with(k))));
     button(&client, &root, "Expand sidebar", false);
     client.item("Recycle Bin").unwrap();
-    assert!(client.item("Home").is_err());
+    assert_home_below_toggle(&client, &hidden);
     // The pointer still rests on the button that collapsed the sidebar.
     stays_collapsed(&mut run, "closed by the user");
     click_toggle(&mut run);
@@ -253,6 +275,7 @@ fn names_slide_out_beside_icons_that_do_not_move() {
     let fixture = Fixture::new();
     let (mut run, client) = launch_collapsed(&fixture);
     let icons = state(&mut run);
+    assert_home_below_toggle(&client, &icons);
     let drive = center(&cells(&icons), "Drive(0)");
 
     enter(&mut run, drive);
@@ -268,7 +291,8 @@ fn names_slide_out_beside_icons_that_do_not_move() {
         assert_eq!(icon.rect[3], named.rect[3], "{} grew", icon.name);
         assert!(named.rect[2] > icon.rect[2], "{} has no name", icon.name);
     }
-    assert!(client.item("Home").is_err(), "names of the icons only");
+    assert_home_below_toggle(&client, &names);
+    assert_eq!(names["home"], icons["home"]);
     leave_window(&mut run);
     wait(&mut run, false, false);
 
@@ -325,8 +349,7 @@ fn escape_and_keyboard_focus() {
 
     for auto_reveal in [true, false] {
         set_auto_reveal(&mut run, auto_reveal);
-        let names = focus_first_row(&mut run);
-        cell(&cells(&names), names["focus"].as_str().unwrap());
+        focus_home_from_files(&mut run);
         run.hook("key:Esc");
         wait(&mut run, false, false);
     }
@@ -515,13 +538,16 @@ fn wheel_over_the_rail_moves_only_the_icons() {
     sleep(Duration::from_millis(300));
     let top = state(&mut run);
     let fixed = |cells: &[Cell]| ["Bin", "Settings"].map(|n| center(cells, n));
-    let (bin, first) = (fixed(&cells(&top)), cells(&top)[0].rect);
-    let (x, y) = middle(first);
+    let first = top["rail"].as_str().unwrap().split(',').next().unwrap();
+    let icons = cells(&top);
+    let bin = fixed(&icons);
+    let (x, y) = center(&icons, first);
     for _ in 0..30 {
         wheel(hwnd, x, y, -1);
     }
     let end = state(&mut run);
     assert_ne!(end["rail_scroll"], top["rail_scroll"], "{end}");
+    assert_eq!(end["home"], top["home"]);
     assert_eq!(end["files_scroll"], top["files_scroll"]);
     let shown = cells(&end);
     assert_eq!(fixed(&shown), bin, "bin and settings never move");
@@ -545,21 +571,24 @@ fn wheel_over_the_rail_moves_only_the_icons() {
         assert!(pair[0].rect[3] <= pair[1].rect[1] + 1, "icons overlap");
     }
 
-    // The first row was scrolled away. It comes back when it gets the focus.
-    let names = focus_first_row(&mut run);
-    let focus_name = names["focus"].as_str().unwrap();
-    let focused = cell(&cells(&names), focus_name).rect;
-    assert!(
-        (height(focused) - full_height(focus_name)).abs() <= 1,
-        "focus is cut"
-    );
-    run.hook("key:Esc");
-    wait(&mut run, false, false);
-
     for _ in 0..30 {
         wheel(hwnd, x, y, 1);
     }
     assert_eq!(state(&mut run)["rail_scroll"], top["rail_scroll"]);
+
+    // Down visits visible rows only. Leave the first row partly above the
+    // viewport so focusing it must scroll it back into full view.
+    focus_home_from_files(&mut run);
+    wheel_delta(hwnd, x, y, -30); // A quarter notch scrolls less than one row.
+    let clipped = state(&mut run);
+    let original_height = height(cell(&icons, first).rect);
+    assert!(height(cell(&cells(&clipped), first).rect) < original_height);
+    let focused = focus_next_with_down(&mut run, first);
+    assert_eq!(focused["rail_scroll"], top["rail_scroll"]);
+    assert_eq!(height(cell(&cells(&focused), first).rect), original_height);
+    run.hook("key:Esc");
+    wait(&mut run, false, false);
+
     // Control: the same wheel over the files does scroll them.
     wheel(hwnd, 900 * dpi / 96, 250 * dpi / 96, -3);
     let until = Instant::now() + Duration::from_secs(5);

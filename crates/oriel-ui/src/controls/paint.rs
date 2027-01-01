@@ -12,7 +12,8 @@ pub(super) fn visible_card(
     (card[3] > clip_top && card[1] < clip_bottom).then_some(card)
 }
 
-/// Prepared only on value/layout/font/language changes, never in steady paint.
+/// Prepared on value/layout/font/language changes or first entry into the viewport.
+#[derive(Clone)]
 pub struct ControlText {
     pub width: f32,
     pub name: TextLayout,
@@ -242,6 +243,18 @@ pub fn control_box_rect(control: &Control, card: [f32; 4]) -> [f32; 4] {
         ];
     }
     let mut r = edit_box_rect(card);
+    if matches!(
+        control.binding,
+        Some("DownloaderMaxActive" | "DownloaderSpeedLimit")
+    ) {
+        // Short values leave room for longer translated names on narrow pages.
+        r[0] = r[0].max(card[2] - 154.);
+    }
+    if matches!(control.id.as_str(), "dl.programPort" | "dl.programSecret") {
+        r[0] = r[0]
+            .max(card[2] - 154.)
+            .max(card[0] + (card[2] - card[0]) * 0.4);
+    }
     if matches!(&control.kind, Kind::TextBox(text) if text.fill_slot) {
         return [card[0], r[1], card[2], r[3]];
     }
@@ -346,7 +359,9 @@ impl ControlText {
             Kind::Radio(r) => &r.items[..],
             _ => &[],
         };
-        let mut reserved: f32 = if matches!(
+        let mut reserved: f32 = if control.id.starts_with("dl.name.") {
+            32.
+        } else if matches!(
             control.kind,
             Kind::Combo(_) | Kind::TextBox(_) | Kind::Slider(_) | Kind::Button(_)
         ) {
@@ -357,7 +372,12 @@ impl ControlText {
         let image_combo =
             matches!(&control.kind, Kind::Combo(c) if c.row_height > Combo::ROW_HEIGHT);
         let box_rect = control_box_rect(control, [0., 0., width, 100.]);
-        if control.stacked_action(width) {
+        if matches!(
+            control.binding,
+            Some("DownloaderMaxActive" | "DownloaderSpeedLimit")
+        ) {
+            reserved = width - box_rect[0] + 30.;
+        } else if control.stacked_action(width) {
             reserved = 32. + control.glyph_indent();
         } else if control.glyph.is_some() {
             reserved = width - box_rect[0] + 16. + control.glyph_indent() + 12.;
@@ -385,7 +405,16 @@ impl ControlText {
             Kind::Slider(s) => slider_label(s),
             _ => control.data().value,
         };
-        let value = if matches!(control.kind, Kind::Button(_) | Kind::Combo(_)) {
+        let value = if let Some(icon) = control.button_icon {
+            engine.layout_sized(
+                &[icon],
+                14. + level,
+                36. + level,
+                TextStyle::Icon,
+                false,
+                Some(14. + level),
+            )?
+        } else if matches!(control.kind, Kind::Button(_) | Kind::Combo(_)) {
             // Keep full shaped metrics for sizing/tooltips; SetMaxWidth changes
             // only the cached drawing box, with single-line character ellipsis.
             let text = layout(
@@ -403,7 +432,9 @@ impl ControlText {
                     box_rect[2] - box_rect[0] - 24.
                 } else if matches!(control.kind, Kind::Button(_)) {
                     let button = button_width(text.width(), width - 32.);
-                    reserved = reserved.max(button + 48.);
+                    if !control.id.starts_with("dl.name.") {
+                        reserved = reserved.max(button + 48.);
+                    }
                     button - 24.
                 } else {
                     value_width
@@ -511,6 +542,11 @@ impl ControlText {
         let color = |c: PaintColor| PaintColor::rgba(c.rgb, (c.alpha as f32 * opacity) as u8);
         let ink = |paint: PaintColor| color(p.disabled_ink(paint, c.enabled));
         let [l, top, right, bottom] = r;
+        let inline = matches!(c.kind, Kind::Button(_))
+            && (c.id.starts_with("dl.name.") || c.id.starts_with("dl.path."));
+        if inline && (v.hover || v.pressed) {
+            f.rounded_fill([l + 8., top + 6., right - 8., bottom - 6.], 4., p.bg_hover);
+        }
         let image_combo = matches!(&c.kind, Kind::Combo(c) if c.row_height > Combo::ROW_HEIGHT);
         let cy = if c.stacked_action(right - l) {
             bottom - 30.
@@ -756,7 +792,7 @@ impl ControlText {
                     }
                 }
             }
-            Kind::Button(style) => {
+            Kind::Button(style) if !inline => {
                 let style = button_paint(*p, *style, c.enabled, v);
                 let width = button_width(self.value.width(), right - l - 32.);
                 let button = if c.glyph.is_some() {
@@ -821,7 +857,9 @@ impl ControlText {
             && c.enabled
             && !matches!(c.kind, Kind::TextBox(_) | Kind::ColorBox(_) | Kind::Hue(_))
         {
-            let focus = if !row.card && matches!(c.kind, Kind::Button(_)) {
+            let focus = if inline {
+                [l + 8., top + 6., right - 8., bottom - 6.]
+            } else if !row.card && matches!(c.kind, Kind::Button(_)) {
                 let width = button_width(self.value.width(), right - l - 32.);
                 [right - 18. - width, cy - 20., right - 14., cy + 20.]
             } else {

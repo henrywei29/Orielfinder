@@ -160,6 +160,7 @@ impl Pane<'_> {
     pub(crate) fn hide_tooltip(&mut self, ctx: &mut PaneContext<'_>) {
         self.s.home_page.hover.tip_pending = false;
         ctx.changed(self.s.home_page.hover.path_tip.take().is_some());
+        ctx.changed(self.w.ops.panel.hide_tip());
         self.s.cloud_tip = None;
         self.s.address.tooltip_visible = false;
         // SAFETY: own one-shot timer, no retained callback or synchronous dispatch.
@@ -188,7 +189,11 @@ impl Pane<'_> {
             self.hide_tooltip(ctx);
             self.s.address.hovered = hovered;
             if hovered.is_some() {
-                platform::set_timer(ctx.hwnd, crate::window::nav_popup::TIMER_TOOLTIP, 500);
+                platform::set_timer(
+                    ctx.hwnd,
+                    crate::window::nav_popup::TIMER_TOOLTIP,
+                    crate::window::tooltip::DELAY_MS,
+                );
             }
             *ctx.dirty = true;
         }
@@ -202,11 +207,18 @@ impl Pane<'_> {
                         .multi
                         .is_some_and(|h| [h.grip, h.view, h.close, bank.path].contains(&id))
             }) {
-                platform::set_timer(ctx.hwnd, TIMER_TOOLTIP, 500);
+                platform::set_timer(ctx.hwnd, TIMER_TOOLTIP, crate::window::tooltip::DELAY_MS);
             }
         }
     }
     pub(crate) fn submit_path(&mut self, ctx: &mut PaneContext<'_>, input: &str) -> bool {
+        let address = input.trim().trim_matches('"').trim();
+        if address.contains("://")
+            && crate::window::remote::request_address(ctx.hwnd, self.s, address.as_ref())
+        {
+            self.s.address.clear_error();
+            return true;
+        }
         if self.try_address_command(ctx, input) {
             return true;
         }
@@ -338,8 +350,19 @@ impl Pane<'_> {
         ctx.changed(true);
     }
     pub(crate) fn history_step(&mut self, ctx: &mut PaneContext<'_>, kind: NavigationKind) {
-        if self.s.location == special::Location::Home {
+        if self.s.search.is_whole_computer() {
             if kind == NavigationKind::Back {
+                self.s.home.forward_search = Some(std::mem::take(&mut self.s.search.text));
+                self.cancel_search(ctx, true);
+            }
+            return;
+        }
+        if self.s.location == special::Location::Home {
+            if kind == NavigationKind::Forward {
+                if let Some(text) = self.s.home.forward_search.take() {
+                    self.search_computer(ctx, &text, std::time::Instant::now());
+                }
+            } else if kind == NavigationKind::Back {
                 self.s.home.cancel_navigation();
                 if self.s.home.from_bin {
                     self.enter_special(ctx, special::Location::RecycleBin);
@@ -991,6 +1014,10 @@ impl Pane<'_> {
             return;
         }
         self.sync_header_buttons(ctx);
+        if self.s.search.is_whole_computer() {
+            ctx.ui.set_navigation(true, false, false, true);
+            return;
+        }
         if self.s.location != special::Location::Folder {
             let back = self.s.location == special::Location::Home
                 && (self.s.home.from_bin || !self.s.navigation.entries().is_empty());
@@ -999,7 +1026,9 @@ impl Pane<'_> {
                 .disk
                 .as_ref()
                 .is_some_and(|d| d.view.as_ref().is_some_and(|v| v.parent.is_some()));
-            ctx.ui.set_navigation(back || up, false, up, true);
+            let forward =
+                self.s.location == special::Location::Home && self.s.home.forward_search.is_some();
+            ctx.ui.set_navigation(back || up, forward, up, true);
             return;
         }
         ctx.ui.set_navigation(

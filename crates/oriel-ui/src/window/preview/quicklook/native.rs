@@ -9,6 +9,7 @@ pub(super) enum Drag {
     Text(usize),
     Pan([f32; 2]),
     Seek,
+    Zoom,
     PdfPan([f32; 2]),
     PdfSelect(oriel_preview::pdf::Caret),
     PdfProbe {
@@ -291,22 +292,34 @@ impl Window {
     }
 
     pub(super) fn pointer_down(&mut self, point: [f32; 2], middle: bool) -> bool {
-        let button = if middle { None } else { self.button_at(point) };
         if !middle {
+            // Floating controls own the gesture before ink, OCR or document panning.
+            if let Some(button) = self.button_at(point) {
+                self.pressed = self.enabled(button).then_some(button);
+                invalidate(self.hwnd);
+                return self.pressed.is_some();
+            }
+            if let Some(dock) = self.dock() {
+                if dock.slider.is_some_and(|rect| panel::inside(rect, point)) {
+                    self.drag = Some(Drag::Zoom);
+                    self.drag_zoom(point[0]);
+                    return true;
+                }
+                if panel::inside(dock.rect, point) {
+                    return false;
+                }
+            }
+            if self.over_arrow(point) {
+                return false;
+            }
             if let Some(capture) = self.ink_pointer_down(point) {
                 return capture;
-            }
-            if button.is_some_and(|button| !self.enabled(button)) {
-                self.pressed = None;
-                return false;
             }
             // Hand tool (panel open): left drag always pans, also over text.
             if self.ink.open && self.ink.tool == oriel_preview::annotate::Tool::Pan {
                 let pan = match &self.state.pdf {
-                    Some(reader) => (reader.contains(point)
-                        && reader.control_at(point).is_none()
-                        && reader.thumb_at(point).is_none())
-                    .then_some(Drag::PdfPan(point)),
+                    Some(reader) => (reader.contains(point) && reader.thumb_at(point).is_none())
+                        .then_some(Drag::PdfPan(point)),
                     None => self.state.image_view.as_ref().map(|_| Drag::Pan(point)),
                 };
                 if pan.is_some() {
@@ -329,29 +342,31 @@ impl Window {
             self.drag = self.state.image_view.as_ref().map(|_| Drag::Pan(point));
             return self.drag.is_some();
         }
-        self.pressed = button;
-        if self.pressed.is_none() {
-            if let Some(action) = self
-                .state
-                .player
-                .as_ref()
-                .and_then(|player| player.control_at(self.content(), point))
-            {
-                self.media_action(action);
-                if matches!(action, Action::Seek(_)) {
-                    self.drag = Some(Drag::Seek);
-                }
-            } else if let Some(pos) = self.text_position(point) {
-                self.state.viewport.selection = Some((pos, pos));
-                self.drag = Some(Drag::Text(pos));
+        self.pressed = None;
+        if let Some(action) = self
+            .state
+            .player
+            .as_ref()
+            .and_then(|player| player.control_at(self.content(), point))
+        {
+            self.media_action(action);
+            if matches!(action, Action::Seek(_)) {
+                self.drag = Some(Drag::Seek);
             }
+        } else if let Some(pos) = self.text_position(point) {
+            self.state.viewport.selection = Some((pos, pos));
+            self.drag = Some(Drag::Text(pos));
         }
         self.input(InputKind::Drag);
         invalidate(self.hwnd);
-        self.pressed.is_some() || self.drag.is_some()
+        self.drag.is_some()
     }
 
     pub(super) fn pointer_move(&mut self, point: [f32; 2]) {
+        if matches!(self.drag, Some(Drag::Zoom)) {
+            self.drag_zoom(point[0]);
+            return;
+        }
         if self.ink_pointer_move(point) {
             return;
         }
@@ -387,7 +402,8 @@ impl Window {
                 }
             }
             Some(Drag::ImageSelect(start)) => self.image_text_drag(start, point),
-            None | Some(Drag::PdfPan(_) | Drag::PdfSelect(_) | Drag::PdfProbe { .. }) => {}
+            None
+            | Some(Drag::Zoom | Drag::PdfPan(_) | Drag::PdfSelect(_) | Drag::PdfProbe { .. }) => {}
         }
         if dirty {
             self.input(InputKind::Drag);
@@ -437,6 +453,18 @@ impl Window {
             }
             return;
         }
+        if self.state.image_view.is_some() {
+            let zoom = match key {
+                0x6B | 0xBB => Some(pdf::Control::In),
+                0x6D | 0xBD => Some(pdf::Control::Out),
+                0x30 | 0x60 => Some(pdf::Control::Fit),
+                _ => None,
+            };
+            if let Some(control) = zoom {
+                self.reader_control(control);
+                return;
+            }
+        }
         if self.pdf_ctrl_key(key) || self.image_text_key(key) {
             return;
         }
@@ -471,6 +499,16 @@ fn ink_cursor(hwnd: HWND) -> bool {
                 p.x as f32 * 96. / view.gfx.dpi(),
                 p.y as f32 * 96. / view.gfx.dpi(),
             ];
+            if let Some(dock) = view.dock().filter(|d| panel::inside(d.rect, point)) {
+                return Some(if dock.hit(point) == Some(pdf::Control::Page) {
+                    IDC_IBEAM
+                } else {
+                    IDC_HAND
+                });
+            }
+            if view.over_arrow(point) {
+                return Some(IDC_ARROW);
+            }
             view.ink_cursor(point)
         })
         .flatten();
@@ -726,6 +764,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
         }
         WM_SIZE if wp.0 as u32 != SIZE_MINIMIZED => {
+            // The native EDIT stays at its old screen position when the panel shrinks.
+            if let Some(child) =
+                window(hwnd, |w| w.ink.label_edit.as_ref().map(|e| e.hwnd)).flatten()
+            {
+                ink::command(hwnd, ink::CMD_LABEL, child);
+            }
             window(hwnd, |window| {
                 window.cancel_pdf_edit();
                 let (w, h) = client_size(hwnd);
@@ -908,6 +952,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                         Key::Right
                     };
                     with_open_app(hwnd, |app| app.quick_look_command(key));
+                }
+                Some(paint::Button::Reader(control)) => {
+                    window(hwnd, |w| w.reader_control(control));
                 }
                 Some(paint::Button::Action(act)) => {
                     with_open_app(hwnd, |app| app.quick_look_act(act));

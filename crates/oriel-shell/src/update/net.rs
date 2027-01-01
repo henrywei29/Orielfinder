@@ -11,7 +11,6 @@ use super::{
 pub use crate::http::CancelToken;
 use crate::http::{self, Proxy, Response, Session};
 use std::{
-    ffi::c_void,
     fmt,
     fs::{self, File},
     io::Write,
@@ -22,7 +21,7 @@ use std::{
 use windows::{
     core::PCWSTR,
     Win32::{
-        Networking::WinHttp::{WinHttpQueryHeaders, WINHTTP_QUERY_LOCATION},
+        Networking::WinHttp::WINHTTP_QUERY_LOCATION,
         Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH},
     },
 };
@@ -70,7 +69,9 @@ impl From<http::Error> for NetError {
     fn from(error: http::Error) -> Self {
         match error {
             http::Error::Cancelled => Self::Cancelled,
-            http::Error::Network(message) => Self::Network(message),
+            http::Error::Network(message) | http::Error::Transient(message) => {
+                Self::Network(message)
+            }
             http::Error::TooLarge => Self::Manifest(ManifestError::TooLarge),
         }
     }
@@ -130,7 +131,9 @@ fn open_get_with_redirects<'a>(
             if hop == MAX_REDIRECTS {
                 return Err(NetError::TooManyRedirects);
             }
-            let location = query_location_header(response.request.raw())?;
+            let location = response
+                .header(WINHTTP_QUERY_LOCATION)?
+                .ok_or(NetError::Policy(UrlError::InvalidRedirect))?;
             current = policy
                 .validate_redirect(&current, &location)
                 .map_err(NetError::Policy)?;
@@ -142,41 +145,6 @@ fn open_get_with_redirects<'a>(
         return Ok((session, response));
     }
     Err(NetError::TooManyRedirects)
-}
-
-fn query_location_header(request: *mut c_void) -> Result<String, NetError> {
-    let mut bytes = 0u32;
-    // SAFETY: probe buffer length for Location header.
-    let _ = unsafe {
-        WinHttpQueryHeaders(
-            request,
-            WINHTTP_QUERY_LOCATION,
-            PCWSTR::null(),
-            None,
-            &mut bytes,
-            std::ptr::null_mut(),
-        )
-    };
-    if bytes == 0 || bytes > 16 * 1024 {
-        return Err(NetError::Policy(UrlError::InvalidRedirect));
-    }
-    let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
-    // SAFETY: `buf` has at least `bytes` capacity.
-    unsafe {
-        WinHttpQueryHeaders(
-            request,
-            WINHTTP_QUERY_LOCATION,
-            PCWSTR::null(),
-            Some(buf.as_mut_ptr().cast()),
-            &mut bytes,
-            std::ptr::null_mut(),
-        )
-        .map_err(|e| NetError::Network(format!("query Location: {e}")))?;
-    }
-    let chars = (bytes as usize) / 2;
-    Ok(String::from_utf16_lossy(&buf[..chars.min(buf.len())])
-        .trim_end_matches('\0')
-        .to_owned())
 }
 
 /// Fetch and strictly validate `update.json` (max 64 KB).

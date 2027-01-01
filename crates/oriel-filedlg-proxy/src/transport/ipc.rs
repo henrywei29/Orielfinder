@@ -28,26 +28,62 @@ impl Drop for Handle {
     }
 }
 
-struct Owner(HWND);
+struct Owner {
+    hwnd: HWND,
+    thread: u32,
+    picker_pid: u32,
+}
+
+fn window_process(hwnd: HWND) -> (u32, u32) {
+    let mut pid = 0;
+    // SAFETY: read-only query, including for a handle that just went away.
+    let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    (thread, pid)
+}
+
+fn may_activate(owner: HWND, foreground: HWND, parent: HWND, pid: u32, picker_pid: u32) -> bool {
+    foreground.is_invalid() || foreground == owner || (pid == picker_pid && parent == owner)
+}
+
 impl Owner {
-    fn disable(hwnd: HWND) -> Option<Self> {
-        // SAFETY: check the borrowed HWND before disabling it, preserve pre-disabled windows.
+    fn disable(hwnd: HWND, picker_pid: u32) -> Option<Self> {
+        let (thread, pid) = window_process(hwnd);
+        // SAFETY: never disable another process's HWND or re-enable a pre-disabled window.
         unsafe {
-            if !hwnd.is_invalid() && IsWindow(hwnd).as_bool() && IsWindowEnabled(hwnd).as_bool() {
-                let _ = EnableWindow(hwnd, false);
-                return Some(Self(hwnd));
+            if thread == 0 || pid != std::process::id() || !IsWindowEnabled(hwnd).as_bool() {
+                return None;
             }
+            let _ = EnableWindow(hwnd, false);
         }
-        None
+        Some(Self {
+            hwnd,
+            thread,
+            picker_pid,
+        })
     }
 }
 impl Drop for Owner {
     fn drop(&mut self) {
-        // SAFETY: this guard disabled the window. Recheck after pumping messages.
+        let owner = self.hwnd;
+        if window_process(owner) != (self.thread, std::process::id()) {
+            return;
+        }
+        // SAFETY: enable first even on a broken pipe. WM_ENABLE can re-enter the
+        // caller, so recheck both identity and foreground before activating.
         unsafe {
-            if IsWindow(self.0).as_bool() {
-                let _ = EnableWindow(self.0, true);
-                let _ = SetActiveWindow(self.0);
+            let _ = EnableWindow(owner, true);
+            let front = GetForegroundWindow();
+            if window_process(owner) == (self.thread, std::process::id())
+                && may_activate(
+                    owner,
+                    front,
+                    GetWindow(front, GW_OWNER).unwrap_or_default(),
+                    window_process(front).1,
+                    self.picker_pid,
+                )
+            {
+                let _ = SetForegroundWindow(owner);
+                let _ = SetActiveWindow(owner);
             }
         }
     }
@@ -58,6 +94,19 @@ pub(crate) fn proxy_name() -> &'static str {
         CURRENT.filedlg_proxy32_dll_name
     } else {
         CURRENT.filedlg_proxy_dll_name
+    }
+}
+
+fn repair_if_external(process: Option<&Path>, repair: impl FnOnce()) {
+    use oriel_core::identity::{DEV, RELEASE};
+    let Some(name) = process.and_then(Path::file_name).and_then(|n| n.to_str()) else {
+        return;
+    };
+    if ![DEV.exe_name, RELEASE.exe_name]
+        .iter()
+        .any(|exe| name.eq_ignore_ascii_case(exe))
+    {
+        repair();
     }
 }
 
@@ -74,8 +123,10 @@ fn host() -> Result<PathBuf> {
     }
     let exe = PathBuf::from(OsString::from_wide(&path[..count])).with_file_name(CURRENT.exe_name);
     if !exe.is_file() {
-        #[cfg(not(test))]
-        let _ = self_heal_clsid_under(r"Software\Classes");
+        repair_if_external(std::env::current_exe().ok().as_deref(), || {
+            #[cfg(not(test))]
+            let _ = self_heal_clsid_under(r"Software\Classes");
+        });
         return Err(E_FAIL.into());
     }
     Ok(exe)
@@ -512,9 +563,18 @@ pub(super) fn run(req: &PickerRequest) -> Result<PickerResponse> {
     if ready != [PICKER_READY] {
         return Err(E_INVALIDARG.into());
     }
+    // SAFETY: the verified pipe client needs foreground permission even when
+    // the caller provided no owner or the browser already disabled it.
+    unsafe {
+        let _ = AllowSetForegroundWindow(pid);
+    }
+    let owner = Owner::disable(HWND(req.owner_hwnd as *mut c_void), pid);
     send(pipe.0, req.to_json_string().as_bytes(), end)?;
-    let _owner = Owner::disable(HWND(req.owner_hwnd as *mut c_void));
-    let bytes = receive(pipe.0)?;
+    let bytes = receive(pipe.0);
+    // The picker watches for pipe closure as acknowledgement of this handoff.
+    drop(owner);
+    drop(pipe);
+    let bytes = bytes?;
     PickerResponse::from_json_str(std::str::from_utf8(&bytes).map_err(|_| E_INVALIDARG)?)
         .map_err(|_| E_INVALIDARG.into())
 }

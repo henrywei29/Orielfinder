@@ -1,5 +1,6 @@
 //! Immutable ranked IDs and first page. Scrolling fills further pages on demand.
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{path::PathBuf, sync::OnceLock};
 
 const PAGE: usize = 64;
@@ -7,6 +8,7 @@ type DisplayRow = (Entry, PathBuf, String);
 struct Pages {
     build: Box<dyn Fn(usize) -> DisplayRow + Send + Sync>,
     tail: Vec<OnceLock<Vec<DisplayRow>>>,
+    loaded: AtomicUsize,
 }
 
 pub(crate) struct SearchRows {
@@ -78,6 +80,7 @@ impl SearchRows {
             rows.pages = Some(Pages {
                 build: Box::new(build),
                 tail: (1..len.div_ceil(PAGE)).map(|_| OnceLock::new()).collect(),
+                loaded: AtomicUsize::new(0),
             });
         }
         rows
@@ -86,12 +89,18 @@ impl SearchRows {
         let pages = self.pages.as_ref()?;
         let page = i / PAGE;
         let slot = pages.tail.get(page.checked_sub(1)?)?;
-        slot.get_or_init(|| {
+        let mut built = false;
+        let rows = slot.get_or_init(|| {
+            built = true;
             (page * PAGE..((page + 1) * PAGE).min(self.ids.len()))
                 .map(&pages.build)
                 .collect()
-        })
-        .get(i % PAGE)
+        });
+        // Publish the change only once the page is visible to loaded_search_path.
+        if built {
+            pages.loaded.fetch_add(1, Ordering::Release);
+        }
+        rows.get(i % PAGE)
     }
     /// F5 must not build pages the user has never visited.
     pub(crate) fn loaded_tail_folders(&self) -> impl Iterator<Item = &PathBuf> {
@@ -154,6 +163,20 @@ impl FolderModel {
             .get(i)
             .or_else(|| Some(&self.paged_search()?.tail(i)?.2))
     }
+    pub(in crate::pane) fn loaded_search_pages(&self) -> usize {
+        self.paged_search()
+            .and_then(|rows| rows.pages.as_ref())
+            .map_or(0, |pages| pages.loaded.load(Ordering::Acquire))
+    }
+    /// Toolbar updates must not materialize unseen pages after Select All.
+    pub(crate) fn loaded_search_path(&self, i: usize) -> Option<&std::path::Path> {
+        if let Some(path) = self.search_paths.as_ref()?.get(i) {
+            return Some(path);
+        }
+        let pages = self.paged_search()?.pages.as_ref()?;
+        let page = pages.tail.get((i / PAGE).checked_sub(1)?)?.get()?;
+        Some(&page.get(i % PAGE)?.1)
+    }
     pub(crate) fn contains_search_path(&self, path: &PathBuf) -> bool {
         self.search_paths
             .as_ref()
@@ -207,6 +230,8 @@ impl FolderModel {
         {
             return None;
         }
+        // Replacing search results preserves listing_generation for scroll position.
+        self.rename_check.set(None);
         let old = self.search_rows.take();
         let by_path = old.as_ref().filter(|old| old.run != rows.run).map(|_| {
             (0..rows.ids.len())
@@ -236,7 +261,6 @@ impl FolderModel {
             .into_iter()
             .filter_map(|id| remap.row(id))
             .collect();
-        self.size_generation += 1;
         self.search_paths = Some(rows.paths.clone());
         self.search_locations = rows.locations.clone();
         self.listing = Some(rows.listing.clone());

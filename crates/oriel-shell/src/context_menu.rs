@@ -356,6 +356,7 @@ impl ShellMenus {
     pub fn show(&self, request: Request) {
         let (slots, warm, owners) = (self.slots.clone(), self.warm.clone(), self.owners.clone());
         let generation = lock(&owners).generation;
+        let other_app_when_asked = native::other_app_in_front();
         let send = self.sender();
         let id = request.id;
         let spawned = std::thread::Builder::new()
@@ -371,7 +372,14 @@ impl ShellMenus {
                         });
                         return;
                     };
-                    let outcome = native::show(&request, &warm, &owners, generation, &send);
+                    let outcome = native::show(
+                        &request,
+                        &warm,
+                        &owners,
+                        generation,
+                        other_app_when_asked,
+                        &send,
+                    );
                     // The slot is freed only after COM teardown on this thread.
                     drop(slot);
                     send(Event::Closed { id, outcome });
@@ -470,6 +478,8 @@ fn shell_path(path: &Path) -> PathBuf {
     PathBuf::from(absolute.to_string_lossy().replace('/', "\\"))
 }
 
+mod slow_handlers;
+
 mod native {
     use super::*;
     use std::cell::Cell;
@@ -512,14 +522,15 @@ mod native {
     }
 
     /// `OleInitialize` for this thread; `OleUninitialize` when dropped (last).
-    struct Ole {
+    pub(super) struct Ole {
         initialized: bool,
         _language: crate::ui_language::SystemUiLanguage,
     }
     impl Ole {
-        fn init() -> Self {
+        pub(super) fn init() -> Self {
             // Dedicated Shell STA: keep its entire resource fallback in the OS language.
             let language = crate::ui_language::SystemUiLanguage::enter();
+            slow_handlers::skip();
             // SAFETY: called once at the start of a fresh Shell thread.
             Self {
                 initialized: unsafe { OleInitialize(None) }.is_ok(),
@@ -767,6 +778,19 @@ mod native {
         flags
     }
 
+    /// No window at all counts as not another app: the front window is changing hands.
+    pub(super) fn other_app_in_front() -> bool {
+        let mut process = 0;
+        // SAFETY: read-only queries; a window closed meanwhile leaves `process` at 0.
+        unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut process)) };
+        process != 0 && process != std::process::id()
+    }
+
+    /// Asked from behind another app (automation) there is nobody to leave.
+    pub(super) fn user_left(other_app_when_asked: bool, other_app_now: bool) -> bool {
+        other_app_now && !other_app_when_asked
+    }
+
     // Closed is sent after DestroyWindow, when Windows may already have picked an
     // unrelated foreground window. Only return focus while the menu still has it.
     fn return_focus(owner: HWND, caller: Option<isize>, outcome: &Outcome) {
@@ -790,6 +814,7 @@ mod native {
         warm: &AtomicBool,
         owners: &Mutex<MenuOwners>,
         generation: u64,
+        other_app_when_asked: bool,
         send: &(impl Fn(Event) + Clone + 'static),
     ) -> Outcome {
         let _errors = ErrorMode::quiet();
@@ -834,6 +859,10 @@ mod native {
                 })
             }),
         });
+        // A handler can take half a minute; do not pull the user back to the menu.
+        if user_left(other_app_when_asked, other_app_in_front()) {
+            return Outcome::Cancelled;
+        }
         // The user might have switched applications while a handler was loading.
         if let Some(caller) = request.return_focus {
             // SAFETY: the handle is only compared.
@@ -1165,6 +1194,13 @@ mod tests {
         owners.cancel_all();
         assert!(!owners.register(1, 10, generation));
         assert!(owners.register(2, 20, owners.generation));
+    }
+
+    #[test]
+    fn a_late_menu_does_not_follow_the_user_into_another_app() {
+        assert!(native::user_left(false, true));
+        assert!(!native::user_left(false, false));
+        assert!(!native::user_left(true, true));
     }
 
     #[test]

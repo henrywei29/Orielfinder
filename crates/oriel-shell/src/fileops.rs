@@ -68,8 +68,7 @@ pub fn pick_file(
     // SAFETY: the dialog and its shell item stay on this STA. The owner is
     // live throughout Show, and the strings outlive the call that copies them.
     unsafe {
-        let picker: IFileOpenDialog =
-            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        let picker: IFileOpenDialog = crate::file_dialog_reg::create_dialog()?;
         picker.SetOptions(
             picker.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR,
         )?;
@@ -87,8 +86,7 @@ fn pick_folder_at(
     let _language = crate::ui_language::SystemUiLanguage::enter();
     // SAFETY: the dialog and its shell item stay on this STA. The owner is live throughout Show.
     unsafe {
-        let picker: IFileOpenDialog =
-            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        let picker: IFileOpenDialog = crate::file_dialog_reg::create_dialog()?;
         picker.SetOptions(
             picker.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR,
         )?;

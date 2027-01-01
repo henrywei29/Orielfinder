@@ -100,7 +100,7 @@ Disk_Failed	Scan failed (error {0})
 Disk_Files	Files: {0}
 Disk_Link	Link
 Disk_Map	Disk usage treemap
-HomeSearch	Search Home
+HomeSearch	Search this PC
 Host	Host
 Icons	Icons
 InvertSelection	Invert selection
@@ -173,6 +173,7 @@ QuickLook_Title	Quick Look
 RecycleBin_Emptied	Recycle Bin emptied
 RecycleBin_Empty	Empty Recycle Bin
 RecycleBin_EmptyState	Recycle Bin is empty
+RecycleBin_Emptying	Emptying Recycle Bin
 Refresh	Refresh
 Register	Register
 RemotePath	Remote path
@@ -335,13 +336,29 @@ Ui_menu_cmd_9	Descending
 Ui_menu_color_labels_1	Colour labels
 Ui_menu_plain_path_copied_1	Path copied
 Ui_menu_shell_action_failed_1	The action failed: {0}
-Ui_menu_shell_menu_busy_1	Cannot open the Windows menu
+Ui_menu_shell_menu_busy_1	The Windows menu is still loading. Try again shortly
 Ui_menu_shell_menu_failed_1	The Windows menu failed
+Ui_menu_shell_menu_loading_1	Loading the Windows menu…
 Ui_menu_sub_1	Sort by
 Ui_menu_sub_2	Colour labels
 Ui_menu_terminal_failed_1	Cannot open the terminal ({0})
 Ui_mod_flyout_1	Repository
 Ui_mod_flyout_2	{0} more files
+GitJustNow	just now
+GitMinuteOne	{0} minute ago
+GitMinuteFew	{0} minutes ago
+GitMinuteOther	{0} minutes ago
+GitHourOne	{0} hour ago
+GitHourFew	{0} hours ago
+GitHourOther	{0} hours ago
+GitDayOne	{0} day ago
+GitDayOther	{0} days ago
+GitMonthOne	{0} month ago
+GitMonthFew	{0} months ago
+GitMonthOther	{0} months ago
+GitYearOne	{0} year ago
+GitYearFew	{0} years ago
+GitYearOther	{0} years ago
 Ui_mod_flyout_4	\n… +{0} more
 Ui_mod_text_1	Clean
 Ui_mod_text_2	{0} changes
@@ -904,6 +921,12 @@ Settings_ModifierShift	Shift
 Settings_ShelfSave	Save Shelf items
 Settings_NextExit	Saves items at the next exit and restores them at the next start.
 Settings_SkipOfficeTemporary	Skip Office temporary files when copying
+Settings_VerifyAfterCopy	Verify after copying
+Op_Verifying	Verifying
+Op_ContentMismatch	Contents do not match
+Op_VerifyReadFailed	Cannot read file for verification
+Op_CopySourceChanged	Source changed during copy
+Op_CopyFlushFailed	Cannot flush copy to disk
 Settings_NextCopy	Applies to the next copy operation.
 Settings_Autostart	Launch at startup
 Settings_AutostartDescription	Start {0} when you sign in to Windows.
@@ -934,7 +957,7 @@ Settings_BackupImport	Import configuration…
 Backup_Ready	Ready to export or import a configuration file.
 Backup_Working	Working…
 Backup_Exported	Exported to {0}
-Backup_Imported	Imported {0} preferences. Safety copy: {1}
+Backup_Imported	Settings changed: {0}. Workspaces added: {1}, updated: {2}. Safety copy: {3}
 Backup_Failed	Failed: {0}
 Backup_TooLarge	The configuration file exceeds 8 MiB.
 Backup_NotJson	The file is not valid UTF-8 JSON.
@@ -948,7 +971,8 @@ Backup_DialogFailed	The file or confirmation dialog could not be opened.
 Backup_JsonFilter	JSON configuration files (*.json)
 Backup_ConfirmTitle	Import configuration
 Backup_ConfirmHeading	Review configuration import
-Backup_ConfirmBody	Import {0} preferences and {1} workspaces. Included preferences will be overwritten; workspaces will only be merged.
+Backup_ConfirmBody	Settings to change: {0}. Workspaces to add: {1}, to update: {2}.
+Backup_NoChanges	No settings or workspaces will change.
 Backup_ConfirmImport	Import
 Backup_ConfirmCancel	Cancel
 Backup_Ignored	Ignored (no longer supported): {0}
@@ -993,9 +1017,9 @@ Settings_IndexRebuild	Rebuild now
 Settings_IndexRebuildNote	Rescan all root folders.
 Settings_IndexIdle	Index: idle
 Settings_SearchWindow	Open the search window with a shortcut
-Settings_SearchWindowShortcut	Shortcut
+Settings_SearchWindowShortcut	Key combination
 Settings_SearchWindowDoubleCtrl	Double-press Ctrl
-Settings_SearchWindowFullScreen	Ignore while an app is full screen
+Settings_SearchWindowFullScreen	Ignore shortcuts during full-screen games
 Settings_SearchWindowResetPosition	Restore default position
 Settings_SearchWindowIgnoredPrograms	Ignored programs
 Settings_SearchWindowAddProgram	Add program…
@@ -1134,11 +1158,17 @@ Settings_NextPreview	Applies the next time you open a preview.
 Settings_IsolatedThumbs	Isolated thumbnails (recommended)
 Settings_IsolatedThumbsHybrid	Thumbnail isolation is managed automatically.
 Settings_AdvancedLogs	Logs
+Settings_RecentStalls	Recent UI stalls
+Settings_StallDuration	about {0} ms
 Settings_AdvancedDumps	Crash dumps
 Settings_OpenLogs	Open logs folder
 Settings_OpenDumps	Open crash dumps folder
 Settings_AdvancedCopyPath	Copy path
 Settings_ExplorerTakeover	Take over new File Explorer windows
+Settings_KeyHelper	Use shortcuts over administrator windows
+Settings_KeyHelperCancelled	Administrator approval was cancelled.
+Settings_KeyHelperMismatch	The shortcut helper is missing or failed verification.
+Settings_KeyHelperFailed	Could not change the shortcut helper. Approve with your current administrator account.
 Settings_ExplorerTakeoverNote	Make OrielFolder the default file manager, register it for archives and use it for system Open and Save dialogs. It takes over new File Explorer windows opened by other apps and keeps your selection. When Windows Default apps opens, choose OrielFolder for .zip, .rar and .7z. OrielFolder stays in the system tray when you close the main window and stops taking over windows when you quit.
 Settings_ExplorerTakeoverPartial	Only some features are on. Select Repair in Advanced settings to enable the rest.
 Settings_DefaultFMDevDisabled	Dev cannot change default file associations.
@@ -1416,3 +1446,108 @@ IconName_Sun	Sun
 IconName_Moon	Moon
 IconName_Fire	Flame
 IconName_Earth	Globe
+Downloads_History	Download history
+Downloads_Organize	Organize downloads by site
+Downloads_Takeover	Take over browser downloads
+Downloads_LeftToBrowser	Sites left to the browser
+Downloads_Sites	Website rules
+Downloads_Retention	Keep history
+Downloads_Attention	Some downloads need attention
+Downloads_Count	Downloads organized: {0}
+Downloads_Full	Download history is full
+Downloads_Storage	Cannot save download history
+Downloads_Missing	Downloads folder not found
+Downloads_Offline	Waiting for drive
+Downloads_Copy	Copying
+Downloads_Waiting	Waiting
+Downloads_Paused	Paused
+Downloads_Done	Done
+Downloads_Failed	Failed
+Downloads_Cancelled	Cancelled
+Downloads_Recycling	Moving to Recycle Bin
+Downloads_Recycled	In Recycle Bin
+Downloads_Returned	Moved back
+Downloads_Kept	Kept
+Downloads_Unmarked	Windows security mark missing. Opening may skip the warning.
+Downloads_Busy	File in use. Try again later.
+Downloads_Space	Not enough space
+Downloads_Source	Original changed or missing
+Downloads_Changed	Copy changed
+Downloads_Drive	Cannot identify original drive
+Downloads_Folder	Folder unavailable
+Downloads_Verify	Cannot verify copy
+Downloads_Restore	Cannot move back
+Downloads_Recycle	Cannot recycle
+Downloads_Write	Cannot write file
+Downloads_Empty	No download history
+Downloads_Add	Add site
+Downloads_Site	Website
+Downloads_Invalid	Enter a full host name, such as portal.test
+Downloads_Network	Choose a folder on a local or external drive
+Downloads_Absent	Folder not found
+Downloads_UseDrive	Use this drive
+Downloads_Older	Organize earlier downloads
+Downloads_Select	Select files
+Downloads_Apply	Organize selected files
+Downloads_NoMatch	No matching files
+Downloads_Rejected	Not organized
+Downloads_Days	{0} days
+Downloads_Folders	{0} folders
+Downloads_Up	Move up
+Downloads_Down	Move down
+Downloads_Expand	Expand
+Downloads_Collapse	Collapse
+Downloads_Monitor	Cannot watch the Downloads folder right now
+Downloads_Original	Original kept
+
+Browser_Title	Browser extensions
+Browser_Connected	Connected
+Browser_CopyUrl	Copy URL
+Browser_Copied	Copied
+Browser_Copy	Copy location
+Browser_EdgeMode	Paste the URL in the Edge address bar and turn on “Developer mode”
+Browser_ChromeMode	Paste the URL in the Chrome address bar and turn on “Developer mode”
+Browser_EdgeLoad	Click “Load unpacked” and paste this location
+Browser_ChromeLoad	Click “Load unpacked” and paste this location
+Browser_SiteDataAccess	Website data access is only used to download files that require sign-in.
+Browser_Removed	Paste the URL in the address bar and remove the extension
+Browser_PrepareFailed	Couldn’t prepare the files or register the browser host
+Browser_RemoveFailed	Couldn’t remove the browser registration
+Downloader_Link	Download link
+Downloader_Concurrent	Simultaneous downloads
+Downloader_Program	Downloader
+Downloader_AddProgram	Add…
+Downloader_Executable	Program
+Downloader_Arguments	Arguments
+Downloader_ChooseExe	Choose a local .exe file.
+Downloader_ArgumentError	Enter one argument per line and include {url}.
+Downloader_ProgramMissing	Program not found
+Downloader_Secret	Secret key
+Downloader_SecretRequired	Enter a secret key
+Downloader_NoProgress	Downloads work without a key. Progress is unavailable.
+Downloader_NotRunning	{0} is not running
+Downloader_WrongSecret	Incorrect secret key
+Downloader_Uncertain	Couldn’t tell if {0} accepted the download
+Downloader_HandedOff	Sent to {0}
+Downloader_LikelyComplete	Possibly finished
+Downloader_MarkDone	Finished
+Downloader_FileNotFound	File not found yet
+Downloader_UseBuiltIn	Use built-in
+Downloader_SwitchWarning	{0} might already be downloading. Using the built-in downloader may create a duplicate.
+Downloader_Limit	Speed limit
+Downloader_Unlimited	Unlimited
+Downloader_Invalid	Enter a valid HTTP or HTTPS link
+Downloader_Replace	Replace link
+Downloader_Expired	Link expired
+Downloader_Queued	{0} queued
+Downloader_Browser	Download in your browser
+Downloader_BrowserWait	Waiting for browser sign-in
+Downloader_ClickAgain	Click the download again in your browser
+Downloader_AttachmentBlocked	Windows blocked this file
+Downloader_Changed	The file changed. Download again from the start?
+Downloader_Response	Invalid server response
+Downloader_Active	Downloading
+Downloader_Single	Replace one link at a time
+Downloader_Downloaded	Downloaded
+Downloader_FileMissing	File not found
+Downloader_AlreadyThere	Already in the “{0}” folder

@@ -206,15 +206,6 @@ impl App {
         if !on {
             self.anim_finish_all();
         }
-        if was != on {
-            for id in self.anim_panes().into_iter().flatten() {
-                if let Some(s) = self.win.panes.get_mut(id) {
-                    if !s.model.folder_sizes_pending.is_empty() {
-                        s.model.size_generation += 1;
-                    }
-                }
-            }
-        }
         if first || was != on {
             record(
                 &self.diag,
@@ -226,7 +217,7 @@ impl App {
                 ],
             );
         }
-        if !on {
+        if !on || was != on {
             changed(self, true);
         }
     }

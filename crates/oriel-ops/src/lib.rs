@@ -9,6 +9,7 @@ pub mod manager;
 pub mod name;
 pub mod naming;
 mod native;
+pub use native::copy_tracked;
 pub mod planner;
 pub mod progress;
 pub mod remote;

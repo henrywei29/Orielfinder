@@ -17,12 +17,9 @@ use std::{
 };
 use windows::{
     core::PCWSTR,
-    Win32::{
-        Storage::FileSystem::{
-            FindClose, FindFirstFileW, GetDriveTypeW, FILE_ATTRIBUTE_DIRECTORY,
-            FILE_ATTRIBUTE_REPARSE_POINT, WIN32_FIND_DATAW,
-        },
-        System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL},
+    Win32::Storage::FileSystem::{
+        FindClose, FindFirstFileW, GetDriveTypeW, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_REPARSE_POINT, WIN32_FIND_DATAW,
     },
 };
 
@@ -194,6 +191,7 @@ struct PendingState {
     handed_over: bool,
     save_now: bool,
     dirty: HashSet<PathBuf>,
+    renames: HashMap<PathBuf, PathBuf>,
     dirty_since: Option<Instant>,
     own_changes: OwnChanges,
     folder_access: FolderAccess,
@@ -225,6 +223,7 @@ struct Work {
     load_requested: bool,
     save_now: bool,
     dirty: HashSet<PathBuf>,
+    renames: HashMap<PathBuf, PathBuf>,
 }
 
 #[derive(Default)]
@@ -249,6 +248,7 @@ impl Pending {
         state.rebuild = true;
         state.folder_access.is_forbidden = false;
         state.dirty.clear();
+        state.renames.clear();
         state.dirty_since = None;
         self.wake.notify_one();
     }
@@ -307,6 +307,7 @@ impl Pending {
         }
         if state.overflow.replace(Instant::now()).is_none() {
             state.dirty.clear();
+            state.renames.clear();
             state.dirty_since = None;
             state.mark_overflow = true;
             self.wake.notify_one();
@@ -416,6 +417,7 @@ impl Pending {
             load_requested: std::mem::take(&mut state.load_requested),
             save_now: std::mem::take(&mut state.save_now),
             dirty: std::mem::take(&mut state.dirty),
+            renames: std::mem::take(&mut state.renames),
         };
         state.dirty_since = None;
         state.own_changes.taken = state.own_changes.reported;
@@ -605,6 +607,7 @@ impl Shared {
         }
         self.state.lock().unwrap().scanning = true;
         pending.dirty.clear();
+        pending.renames.clear();
         pending.dirty_since = None;
         pending.rebuild = false;
         drop(pending);
@@ -1418,8 +1421,14 @@ mod tests {
     /// Refreshes `paths` as if the watcher had reported them; true if the index changed.
     fn apply_report(pool: &Pool, s: &mut Arc<IndexSnapshot>, paths: &[PathBuf]) -> bool {
         let paths = paths.iter().map(|p| key(p)).collect();
-        pool.refresh_reported_paths(s, paths, |_| false, &CancellationToken::default())
-            .unwrap()
+        pool.refresh_reported_paths(
+            s,
+            paths,
+            HashMap::new(),
+            |_| false,
+            &CancellationToken::default(),
+        )
+        .unwrap()
     }
 
     // An unpacker writes to a temporary name and renames it while the index reads it.
@@ -2266,13 +2275,6 @@ mod tests {
     }
 }
 
-fn below_normal() {
-    // SAFETY: current thread pseudo-handle is valid for the synchronous priority change.
-    unsafe {
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    }
-}
-
 fn drive_type(root: &Path) -> u32 {
     let wide: Vec<_> = root.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: a live NUL-terminated drive root is passed to the synchronous query.
@@ -2628,7 +2630,7 @@ impl Pool {
             thread::Builder::new()
                 .name(format!("index-scan-{i}"))
                 .spawn(move || {
-                    below_normal();
+                    crate::lower_worker_priority();
                     while !t.is_cancelled() {
                         let job = jobs.lock().unwrap().recv();
                         let Ok((job, stop)) = job else { break };
@@ -2717,18 +2719,34 @@ impl Pool {
         &self,
         snap: &mut Arc<IndexSnapshot>,
         mut paths: Vec<PathBuf>,
+        mut renames: HashMap<PathBuf, PathBuf>,
         gated: impl Fn(&Path) -> bool,
         token: &CancellationToken,
     ) -> Option<bool> {
         let rows_before_batch = snap.flags.len();
         let mut changed = false;
+        // A previous batch may already have indexed both the destination and a new
+        // owner of the intermediate name. In that case neither path will be unknown.
+        if !renames.is_empty() {
+            let also_read: Vec<_> = paths
+                .iter()
+                .filter(|path| snap.lookup_dir(path).is_some())
+                .filter_map(|path| renamed_path(snap, path, &renames, rows_before_batch))
+                .collect();
+            paths.extend(also_read);
+        }
         loop {
             let jobs = take_known_paths(snap, &mut paths, rows_before_batch, &gated);
-            let changed_this_round = self.refresh(snap, jobs, token)?;
-            if !changed_this_round {
+            let mut moved = HashMap::new();
+            let changed_this_round = self.refresh(snap, jobs, &mut moved, token)?;
+            let followed =
+                follow_intermediate_names(snap, &mut paths, &renames, &moved, rows_before_batch);
+            // Apply a watch hint once, even if the listing itself did not change.
+            renames.clear();
+            if !changed_this_round && !followed {
                 return Some(changed);
             }
-            changed = true;
+            changed |= changed_this_round;
         }
     }
 
@@ -2746,6 +2764,24 @@ impl Pool {
         let mut readings = Vec::with_capacity(jobs.len());
         self.scan(jobs, token, |job, rows, queue| {
             if let Some(rows) = rows {
+                // A move may be reported only at its destination.
+                for id in rows.iter().filter_map(|item| item.id) {
+                    let Some(row) = s.get_id(&id) else { continue };
+                    let parent = s.parent[row as usize];
+                    if parent == job.entry || parent == ROOT || s.flags[row as usize] & DEAD != 0 {
+                        continue;
+                    }
+                    if requested.insert(parent) {
+                        let Some(path) = s.path_of(parent) else {
+                            continue;
+                        };
+                        queue.push_back(Job {
+                            entry: parent,
+                            path,
+                            gated: job.gated,
+                        });
+                    }
+                }
                 readings.push((job, Reading::Listed(rows)));
                 return;
             }
@@ -2826,6 +2862,7 @@ impl Pool {
         &self,
         published: &mut Arc<IndexSnapshot>,
         jobs: VecDeque<Job>,
+        renamed: &mut HashMap<u32, Job>,
         token: &CancellationToken,
     ) -> Option<bool> {
         if jobs.is_empty() {
@@ -2838,12 +2875,11 @@ impl Pool {
         // A USN batch can name both a renamed directory and dirty descendants
         // under its old path. Re-read those listings at the new location.
         readings.sort_unstable_by_key(|(job, _)| job.entry);
-        let mut renamed = HashMap::new();
         let mut changes = Changes::default();
         let identified = std::cell::OnceCell::new();
         for (job, reading) in readings {
             let children = prior.remove(&job.entry)?;
-            let (job, reading) = self.read_again_if_moved(s, &renamed, job, reading, token)?;
+            let (job, reading) = self.read_again_if_moved(s, renamed, job, reading, token)?;
             let rows = match reading {
                 Reading::Listed(rows) => Some(rows),
                 // Without rows, `compare` marks the directory unreadable.
@@ -2855,9 +2891,9 @@ impl Pool {
             let updates_before = changes.updates.len();
             changes.compare(s, job, rows, children, &identified);
             let new_updates = &changes.updates[updates_before..];
-            record_renamed_directories(s, &directory, new_updates, &mut renamed);
+            record_renamed_directories(s, &directory, new_updates, renamed);
         }
-        self.compare_unreadable_after_rename(s, &renamed, &mut changes, &identified, token)?;
+        self.compare_unreadable_after_rename(s, renamed, &mut changes, &identified, token)?;
         let Changes {
             updates,
             additions,
@@ -2960,6 +2996,89 @@ enum Reading {
     NotThere,
     /// It is there but cannot be read, usually for lack of permission.
     Denied,
+}
+
+/// A chain can return to the original name. Keep the last indexed destination
+/// before the cycle repeats. Newly added directories were already read in full.
+fn renamed_path(
+    s: &IndexSnapshot,
+    path: &Path,
+    renames: &HashMap<PathBuf, PathBuf>,
+    rows_before_batch: usize,
+) -> Option<PathBuf> {
+    let prefix = path.ancestors().find(|p| renames.contains_key(*p))?;
+    let suffix = path.strip_prefix(prefix).ok()?;
+    let mut name = prefix;
+    let mut seen = HashSet::from([prefix]);
+    let mut target = None;
+    while let Some(next) = renames.get(name) {
+        if !seen.insert(next) {
+            break;
+        }
+        name = next;
+        let candidate = name.join(suffix);
+        if s.lookup_dir(&candidate)
+            .is_some_and(|row| (row as usize) < rows_before_batch)
+        {
+            target = Some(candidate);
+        }
+    }
+    target
+}
+
+/// B/child can be reported after the index has already gone from A to C. Only use a
+/// hint to request a listing, never to transfer rows. The parent listing owns identity.
+fn follow_intermediate_names(
+    s: &IndexSnapshot,
+    unknown: &mut Vec<PathBuf>,
+    renames: &HashMap<PathBuf, PathBuf>,
+    moved: &HashMap<u32, Job>,
+    rows_before_batch: usize,
+) -> bool {
+    if unknown.is_empty() || (renames.is_empty() && moved.is_empty()) {
+        return false;
+    }
+    let mut siblings: HashMap<_, Vec<_>> = HashMap::new();
+    for job in moved.values() {
+        let new = key(&job.path);
+        if let Some(parent) = new.parent() {
+            siblings.entry(parent.to_owned()).or_default().push(new);
+        }
+    }
+    let mut retry = HashSet::new();
+    for path in unknown.iter() {
+        if let Some(target) = renamed_path(s, path, renames, rows_before_batch) {
+            retry.insert(target);
+            continue;
+        }
+        // Out-of-order or incomplete pair. Only try matching suffixes beneath
+        // siblings that the listing actually identified as renamed.
+        // A new owner of the reported path must not hide the original owner's move.
+        if siblings.is_empty()
+            || s.lookup_dir(path)
+                .is_some_and(|row| (row as usize) < rows_before_batch)
+        {
+            continue;
+        }
+        for prefix in path.ancestors() {
+            let Some(names) = prefix.parent().and_then(|p| siblings.get(p)) else {
+                continue;
+            };
+            let suffix = path.strip_prefix(prefix).unwrap();
+            for name in names {
+                let candidate = name.join(suffix);
+                if s.lookup_dir(&candidate).is_some() {
+                    retry.insert(candidate);
+                }
+            }
+            break;
+        }
+    }
+    if retry.is_empty() {
+        return false;
+    }
+    unknown.extend(retry);
+    true
 }
 
 /// Takes the paths the index knows out of `paths` and returns the directories to read for them.

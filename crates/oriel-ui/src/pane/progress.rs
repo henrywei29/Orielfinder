@@ -2,14 +2,23 @@
 //! start order, pause / resume (copy, move), cancel, cancel all, indeterminate rows
 //! for undo / redo. Pure state + geometry; the pane feeds rows from `JobManager`
 //! snapshots (≤ 10 updates / s per job) and draws with prepared layouts.
+mod downloads;
+mod tip;
 use crate::strings::Strings;
+pub(crate) use downloads::download_copy_done;
+pub(crate) use downloads::file as download_file;
 use oriel_ops::manager::{JobId, Status};
 use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
+use std::path::PathBuf;
+use windows::Win32::Foundation::POINT;
 
 pub const WIDTH: f32 = 300.0;
 const HEADER: f32 = 36.0;
 pub const ROW: f32 = 86.0;
 const BUTTON: f32 = 28.0;
+// JobManager allocates from 1. Zero identifies the panel in UIA, MAX and
+// MAX-1 are the Dev demo jobs.
+pub(super) const EMPTY_BIN: JobId = JobId::MAX - 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -27,6 +36,25 @@ pub struct Row {
     pub indeterminate: bool,
 }
 impl Row {
+    pub(super) fn empty_bin(strings: &Strings) -> Self {
+        Self {
+            id: EMPTY_BIN,
+            description: strings.bin_emptying().into(),
+            status: Status::Running,
+            percent: 0.,
+            current: String::new(),
+            index: 0,
+            total: 0,
+            speed: String::new(),
+            remaining: String::new(),
+            show_pause: false,
+            pausable: false,
+            indeterminate: true,
+        }
+    }
+    pub(crate) fn is_emptying_bin(&self) -> bool {
+        self.id == EMPTY_BIN
+    }
     fn active(&self) -> bool {
         matches!(
             self.status,
@@ -44,6 +72,19 @@ impl Row {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
+    Download(
+        oriel_downloads::FileId,
+        Option<usize>,
+        oriel_downloads::Action,
+    ),
+    Folder(oriel_downloads::FileId, usize),
+    File(oriel_downloads::FileId),
+    TransferFile(u64),
+    Mark(oriel_downloads::FileId, usize),
+    AddDownload,
+    ToggleQueue,
+    Transfer(u64, crate::window::downloads::direct::Action),
+    CloseDownloads,
     CancelAll,
     Pause(JobId),
     Cancel(JobId),
@@ -63,6 +104,9 @@ pub struct Panel {
     pub scroll: f32,
     pub hover: Option<Hit>,
     pub pressed: Option<Hit>,
+    download_press: Option<POINT>,
+    downloads: downloads::Downloads,
+    tip: tip::Tip,
     header: Texts,
     row_texts: Vec<Texts>,
     #[cfg(not(feature = "release"))]
@@ -75,6 +119,22 @@ pub(crate) struct AccessibleRow {
     pub cancel: [f32; 4],
 }
 impl Panel {
+    pub(super) fn set_jobs(&mut self, mut rows: Vec<Row>, emptying: bool, strings: &Strings) {
+        if emptying {
+            #[cfg(not(feature = "release"))]
+            {
+                self.demo = false;
+            }
+            let index = self
+                .rows
+                .iter()
+                .position(Row::is_emptying_bin)
+                .unwrap_or(rows.len());
+            rows.insert(index.min(rows.len()), Row::empty_bin(strings));
+        }
+        self.rows = rows;
+        self.clamp_scroll();
+    }
     #[cfg(not(feature = "release"))]
     pub(crate) fn show_demo(&mut self, strings: &Strings) {
         self.demo = true;
@@ -117,6 +177,7 @@ impl Panel {
                 }
             }
             Hit::Card => {}
+            _ => return false,
         }
         self.demo = !self.rows.is_empty();
         self.clamp_scroll();
@@ -169,13 +230,16 @@ impl Panel {
         crate::window::uia::progress_changed();
     }
     pub fn visible(&self) -> bool {
-        !self.rows.is_empty()
+        !self.rows.is_empty() || self.downloads.height() > 0.
     }
     pub fn any_cancellable(&self) -> bool {
         self.rows.iter().any(Row::can_cancel)
     }
+    pub(crate) fn show_cancel_all(&self) -> bool {
+        self.rows.iter().any(|row| !row.is_emptying_bin())
+    }
     fn content_height(&self) -> f32 {
-        HEADER + self.rows.len() as f32 * ROW
+        HEADER + self.rows.len() as f32 * ROW + self.downloads.height()
     }
     /// Card rectangle; at most 60 % of the area high (rows scroll inside).
     pub fn rect(&self) -> Option<[f32; 4]> {
@@ -183,10 +247,17 @@ impl Panel {
             return None;
         }
         let max = ((self.area[3] - self.area[1]) * 0.6).max(HEADER + ROW);
-        let h = self.content_height().min(max);
+        let max = max.min((self.area[3] - self.area[1] - 8.).max(0.));
+        let h = self.content_height().min(max).min(self.downloads.limit());
         let right = self.area[2] - 16.0;
         let bottom = self.area[3] - 8.0;
-        Some([right - WIDTH, bottom - h, right, bottom])
+        let width = if self.downloads.height() > 0. {
+            (self.area[2] - self.area[0] - 24.).clamp(WIDTH, 400.)
+        } else {
+            WIDTH
+        };
+        let width = width.min((right - self.area[0]).max(0.));
+        Some([right - width, bottom - h, right, bottom])
     }
     pub fn clamp_scroll(&mut self) {
         let max = self
@@ -204,10 +275,15 @@ impl Panel {
             .layouts
             .get(1)
             .map_or(56.0, |t| t.width() + 16.0);
+        let offset = if self.downloads.height() > 0. {
+            68.
+        } else {
+            0.
+        };
         [
-            card[2] - 12.0 - w,
+            card[2] - 12.0 - w - offset,
             card[1] + 7.0,
-            card[2] - 12.0,
+            card[2] - 12.0 - offset,
             card[1] + 29.0,
         ]
     }
@@ -227,7 +303,16 @@ impl Panel {
         if !inside(card) {
             return None;
         }
-        if inside(self.cancel_all_rect(card)) {
+        for part in self.download_parts() {
+            if let Some(hit) = part.hit {
+                if (matches!(hit, Hit::CloseDownloads | Hit::AddDownload) || y >= card[1] + HEADER)
+                    && inside(part.rect)
+                {
+                    return Some(hit);
+                }
+            }
+        }
+        if self.show_cancel_all() && inside(self.cancel_all_rect(card)) {
             return Some(Hit::CancelAll);
         }
         if y >= card[1] + HEADER {
@@ -246,12 +331,35 @@ impl Panel {
     pub(crate) fn press(&mut self, x: f32, y: f32) -> Option<Hit> {
         let hit = self.hit(x, y)?;
         self.pressed = Some(hit);
+        self.download_press = None;
+        Some(hit)
+    }
+    pub(crate) fn press_with_pointer(&mut self, x: f32, y: f32, point: POINT) -> Option<Hit> {
+        let hit = self.press(x, y)?;
+        self.download_press = self.download_drag_path(hit).map(|_| point);
         Some(hit)
     }
     pub(crate) fn release(&mut self, x: f32, y: f32) -> Option<Hit> {
+        self.download_press = None;
         self.pressed
             .take()
-            .filter(|hit| self.hit(x, y) == Some(*hit))
+            .filter(|hit| !matches!(hit, Hit::TransferFile(_)) && self.hit(x, y) == Some(*hit))
+    }
+    pub(crate) fn download_drag_move(&mut self, point: POINT) -> Option<PathBuf> {
+        let start = self.download_press?;
+        if (f64::from(point.x) - f64::from(start.x)).hypot(f64::from(point.y) - f64::from(start.y))
+            <= 4.
+        {
+            return None;
+        }
+        self.download_press = None;
+        let hit = self.pressed.take()?;
+        self.download_drag_path(hit)
+    }
+    pub(crate) fn cancel_download_press(&mut self) {
+        if self.download_press.take().is_some() {
+            self.pressed = None;
+        }
     }
     pub fn prepare(&mut self, engine: &TextEngine, strings: &Strings) -> windows::core::Result<()> {
         let w16 = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
@@ -316,7 +424,11 @@ impl Panel {
             texts.layouts = vec![
                 engine.layout(
                     &w16(&row.description),
-                    text_w - 2.0 * BUTTON - 44.0,
+                    if row.is_emptying_bin() {
+                        text_w
+                    } else {
+                        text_w - 2.0 * BUTTON - 44.0
+                    },
                     20.0,
                     TextStyle::Strong,
                     false,
@@ -350,7 +462,8 @@ impl Panel {
             ];
             texts.key = key;
         }
-        Ok(())
+        self.prepare_downloads(engine, strings)?;
+        self.prepare_tip(engine, strings)
     }
     /// `phase` (0..1) animates indeterminate bars; `None` when nothing animates.
     pub fn draw(&self, frame: &Frame<'_>, phase: f32) {
@@ -387,30 +500,33 @@ impl Panel {
                 crate::theme::palette().text_primary.rgb,
                 1.0,
             );
-            let b = self.cancel_all_rect(card);
-            let enabled = self.any_cancellable();
-            if enabled && self.hover == Some(Hit::CancelAll) {
-                frame.rounded_fill(
-                    b,
-                    crate::theme::metrics::CONTROL_RADIUS,
-                    if self.pressed == Some(Hit::CancelAll) {
-                        crate::theme::palette().bg_active
+            if self.show_cancel_all() {
+                let b = self.cancel_all_rect(card);
+                let enabled = self.any_cancellable();
+                if enabled && self.hover == Some(Hit::CancelAll) {
+                    frame.rounded_fill(
+                        b,
+                        crate::theme::metrics::CONTROL_RADIUS,
+                        if self.pressed == Some(Hit::CancelAll) {
+                            crate::theme::palette().bg_active
+                        } else {
+                            crate::theme::palette().bg_hover
+                        },
+                    );
+                }
+                frame.text_layout(
+                    cancel_all,
+                    [b[0] + 8.0, b[1], b[2] - 8.0, b[3]],
+                    if enabled {
+                        crate::theme::palette().text_primary.rgb
                     } else {
-                        crate::theme::palette().bg_hover
+                        crate::theme::palette().text_disabled.rgb
                     },
+                    1.0,
                 );
             }
-            frame.text_layout(
-                cancel_all,
-                [b[0] + 8.0, b[1], b[2] - 8.0, b[3]],
-                if enabled {
-                    crate::theme::palette().text_primary.rgb
-                } else {
-                    crate::theme::palette().text_disabled.rgb
-                },
-                1.0,
-            );
         }
+        self.draw_downloads(frame, true, phase);
         frame.unclip();
         frame.clip([card[0], card[1] + HEADER, card[2], card[3]]);
         for (i, (row, texts)) in self.rows.iter().zip(&self.row_texts).enumerate() {
@@ -431,9 +547,14 @@ impl Panel {
             };
             let x = card[0] + 16.0;
             let (pause_r, cancel_r) = self.buttons(card, i);
+            let right = if row.is_emptying_bin() {
+                card[2] - 16.
+            } else {
+                pause_r[0] - 44.
+            };
             frame.text_layout(
                 desc,
-                [x, top + 8.0, pause_r[0] - 44.0, top + 28.0],
+                [x, top + 8.0, right, top + 28.0],
                 crate::theme::palette().text_primary.rgb,
                 1.0,
             );
@@ -449,7 +570,7 @@ impl Panel {
                 (pause_r, pause, row.can_pause(), Hit::Pause(row.id)),
                 (cancel_r, cancel, row.can_cancel(), Hit::Cancel(row.id)),
             ] {
-                if hit == Hit::Pause(row.id) && !row.show_pause {
+                if row.is_emptying_bin() || (hit == Hit::Pause(row.id) && !row.show_pause) {
                     continue;
                 }
                 if enabled && self.hover == Some(hit) {
@@ -533,6 +654,7 @@ impl Panel {
                 1.0,
             );
         }
+        self.draw_downloads(frame, false, phase);
         frame.unclip();
         frame.rounded_outline(
             card,
@@ -544,9 +666,11 @@ impl Panel {
                 crate::theme::palette().border_subtle
             },
         );
+        self.draw_tip(frame);
     }
     pub fn animating(&self) -> bool {
         self.rows.iter().any(|r| r.indeterminate && r.active())
+            || self.download_parts().iter().any(|p| p.indeterminate)
     }
 }
 
@@ -569,6 +693,20 @@ mod tests {
             indeterminate,
         }
     }
+    #[test]
+    fn recycle_progress_preserves_other_jobs_and_their_controls() {
+        let mut panel = Panel::default();
+        let copy = row(1, Status::Running, true, false);
+        let strings = &crate::strings::EN;
+        panel.set_jobs(vec![copy.clone()], true, strings);
+        assert_eq!(panel.rows[0], copy);
+        assert!(panel.rows[1].is_emptying_bin());
+        assert!(panel.show_cancel_all() && panel.any_cancellable());
+        assert!(panel.rows[0].can_pause() && panel.rows[0].can_cancel());
+        panel.set_jobs(vec![copy.clone()], false, strings);
+        assert_eq!(panel.rows, [copy]);
+    }
+
     #[test]
     fn card_sits_bottom_right_and_caps_its_height_with_scrolling() {
         let mut p = Panel {

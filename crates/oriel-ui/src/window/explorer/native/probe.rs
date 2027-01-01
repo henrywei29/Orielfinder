@@ -849,9 +849,9 @@ fn bug046_marker_not_ready_is_retryable_only_before_binding() {
     assert!(!retry_initial("wrong_selection"));
 }
 
-#[test]
-fn bug053_observer_skips_cover_even_before_marker_is_available() {
-    let mut observer = Candidate {
+/// Invalid window and revoked lease: every check of the real takeover would fail.
+fn candidate_without_window(probe: Option<Fixture>) -> Candidate {
+    Candidate {
         id: 0,
         pid: 0,
         tid: 0,
@@ -860,7 +860,7 @@ fn bug053_observer_skips_cover_even_before_marker_is_available() {
             pos: (0, 0),
         }),
         front: RefCell::default(),
-        age: Duration::ZERO,
+        shown: Instant::now(),
         placeholder: Arc::default(),
         had_view: false,
         preloaded_view: None,
@@ -868,12 +868,7 @@ fn bug053_observer_skips_cover_even_before_marker_is_available() {
         expect_hide: Arc::default(),
         tab: None,
         covered: None,
-        probe: Some(Fixture {
-            dir: PathBuf::new(),
-            multi: false,
-            shown: Instant::now(),
-            done: mpsc::channel().0,
-        }),
+        probe,
         lease: Lease {
             displayed: Arc::default(),
             live: Arc::default(),
@@ -881,11 +876,35 @@ fn bug053_observer_skips_cover_even_before_marker_is_available() {
             epoch: 0,
             deadline: Instant::now(),
         },
-    };
-    // A revoked lease and invalid HWND would both fail the production path.
+    }
+}
+
+#[test]
+fn bug053_observer_skips_cover_even_before_marker_is_available() {
+    let mut observer = candidate_without_window(Some(Fixture {
+        dir: PathBuf::new(),
+        multi: false,
+        shown: Instant::now(),
+        done: mpsc::channel().0,
+    }));
     assert_eq!(observer.hide_for_takeover(), Ok(()));
     assert!(observer.covered.is_none());
     assert!(!observer.expect_hide.load(Ordering::Acquire));
+}
+
+#[test]
+fn input_right_after_the_window_appears_was_not_meant_for_it() {
+    let mut candidate = candidate_without_window(None);
+    // No mouse move explains a jump of the input clock.
+    let unexplained = || Input {
+        tick: Input::last_tick().unwrap().wrapping_add(1000),
+        pos: (0, 0),
+    };
+    candidate.input.set(unexplained());
+    assert_eq!(candidate.check_input(), Ok(()));
+    candidate.input.set(unexplained());
+    candidate.shown = Instant::now() - Duration::from_millis(150);
+    assert_eq!(candidate.check_input(), Err(("input_changed", 0)));
 }
 
 #[test]
@@ -1010,7 +1029,7 @@ fn bug053_same_view_url_decodes_local_folder() {
 }
 
 #[test]
-fn bug054_fresh_reshow_stops_at_selection_without_extending_folder_grace() {
+fn bug054_reshow_after_reading_the_selection_does_not_extend_folder_grace() {
     for preloaded in [false, true] {
         let mut e = Events::default();
         e.created(7, 10, 11, 100);
@@ -1021,28 +1040,16 @@ fn bug054_fresh_reshow_stops_at_selection_without_extending_folder_grace() {
         b.expect_hide.store(true, Ordering::Release);
         r.state.store(Reshow::ARMED, Ordering::Release);
         e.hidden(7, 11);
-        r.sampled(true);
         assert_eq!(
             empty_ready(r.preloaded, EMPTY_GRACE, Duration::from_millis(280)),
             !preloaded
         );
-        r.sampled(false);
+        // The path and selection are read again before the window is closed.
         assert!(e.shown(7, 10, 11, 433).is_none());
-        assert!(!live.load(Ordering::Acquire));
+        assert!(live.load(Ordering::Acquire));
+        assert_eq!(r.take(), Ok(true));
+        assert!(!r.notify(440), "only once");
     }
-}
-
-#[test]
-fn bug053_folder_reshow_while_waiting_for_selection() {
-    let r = Reshow::new(100, true);
-    r.state.store(Reshow::ARMED, Ordering::Release);
-    r.sampled(true);
-    assert!(r.notify(615));
-    assert_eq!(r.take(630), Ok(true));
-    assert!(!r.notify(640));
-    r.state.store(Reshow::ARMED, Ordering::Release);
-    r.sampled(false);
-    assert!(!r.notify(620));
 }
 
 #[test]

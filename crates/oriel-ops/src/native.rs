@@ -1,6 +1,6 @@
 //! Thin Win32 copy/move/volume boundary; all policy lives in safe modules.
 use crate::{jobs::*, rename::wide_path};
-use std::{ffi::c_void, path::Path};
+use std::{ffi::c_void, os::windows::io::BorrowedHandle, path::Path};
 use windows::{
     core::PCWSTR,
     Win32::{Foundation::HANDLE, Storage::FileSystem::*},
@@ -10,18 +10,20 @@ fn win(e: windows::core::Error, p: &Path) -> OpError {
 }
 struct CopyContext<'a> {
     control: &'a Control,
-    progress: &'a mut dyn FnMut(u64),
+    progress: &'a mut dyn FnMut(u64, BorrowedHandle<'_>) -> bool,
     started: bool,
+    flush: bool,
+    flushed: bool,
 }
 unsafe extern "system" fn callback(
-    _: i64,
+    total: i64,
     done: i64,
-    _: i64,
-    _: i64,
-    _: u32,
+    stream_total: i64,
+    stream_done: i64,
+    stream: u32,
     _: LPPROGRESS_ROUTINE_CALLBACK_REASON,
     _: HANDLE,
-    _: HANDLE,
+    destination: HANDLE,
     data: *const c_void,
 ) -> u32 {
     // SAFETY: CopyFileEx invokes synchronously; data is the unique live CopyContext
@@ -32,7 +34,22 @@ unsafe extern "system" fn callback(
         if !ctx.control.checkpoint() {
             return 1;
         } // PROGRESS_CANCEL
-        (ctx.progress)(done.max(0) as u64);
+        if destination.is_invalid() {
+            return 1;
+        }
+        // SAFETY: CopyFileEx lends the destination handle only during this callback.
+        let handle = unsafe { BorrowedHandle::borrow_raw(destination.0) };
+        if !(ctx.progress)(done.max(0) as u64, handle) {
+            return 2; // PROGRESS_STOP: the journal owns recovery of the partial file.
+        }
+        let main_finished = (stream == 1 && stream_done == stream_total) || done == total;
+        if ctx.flush && !ctx.flushed && main_finished && !ctx.control.cancelled() {
+            // CopyFileEx still owns a writable handle here, even when the final
+            // file will be read-only. Flush stream 1 directly so alternate data
+            // streams cannot skip flushing the main file handle.
+            // SAFETY: the synchronous callback borrows the live destination handle.
+            ctx.flushed = unsafe { FlushFileBuffers(destination) }.is_ok();
+        }
         u32::from(ctx.control.cancelled())
     }));
     result.unwrap_or(1)
@@ -43,12 +60,67 @@ pub(crate) fn copy(
     control: &Control,
     progress: &mut dyn FnMut(u64),
 ) -> Result<(), OpError> {
+    copy_file(source, target, control, progress, false).map(|_| ())
+}
+pub(crate) fn copy_file(
+    source: &Path,
+    target: &Path,
+    control: &Control,
+    progress: &mut dyn FnMut(u64),
+    flush: bool,
+) -> Result<bool, OpError> {
+    copy_impl(
+        source,
+        target,
+        control,
+        &mut |done, _| {
+            progress(done);
+            true
+        },
+        CopyOptions {
+            flush,
+            clean_on_error: true,
+        },
+    )
+}
+
+/// Copy to a new file, lending its handle to a persistent operation journal.
+/// Returning false stops with the partial file intact. Only the caller can
+/// verify ownership on recovery, so never clean up a failed copy by name here.
+pub fn copy_tracked(
+    source: &Path,
+    target: &Path,
+    control: &Control,
+    progress: &mut dyn FnMut(u64, BorrowedHandle<'_>) -> bool,
+) -> Result<(), OpError> {
+    let options = CopyOptions {
+        flush: false,
+        clean_on_error: false,
+    };
+    copy_impl(source, target, control, progress, options).map(|_| ())
+}
+
+struct CopyOptions {
+    flush: bool,
+    clean_on_error: bool,
+}
+
+/// Returns whether the target was flushed to disk.
+fn copy_impl(
+    source: &Path,
+    target: &Path,
+    control: &Control,
+    progress: &mut dyn FnMut(u64, BorrowedHandle<'_>) -> bool,
+    options: CopyOptions,
+) -> Result<bool, OpError> {
     let src = wide_path(source).map_err(|e| OpError::io(e, source))?;
     let dst = wide_path(target).map_err(|e| OpError::io(e, target))?;
     let mut ctx = CopyContext {
         control,
         progress,
         started: false,
+        flush: options.flush,
+        flushed: false,
     };
     // SAFETY: terminated path buffers and the callback context live until the
     // synchronous copy returns. FAIL_IF_EXISTS forbids overwrite at commit time.
@@ -63,10 +135,23 @@ pub(crate) fn copy(
         )
     }
     .map_err(|e| win(e, target));
-    if result.is_err() && ctx.started && target.exists() {
+    if options.clean_on_error && result.is_err() && ctx.started && target.exists() {
         remove_owned(target)?;
     }
-    result
+    result.map(|_| ctx.flushed)
+}
+pub(crate) fn local_disk(path: &Path) -> Result<bool, OpError> {
+    if !oriel_fs::is_local_drive_path(path) {
+        return Ok(false);
+    }
+    let p = wide_path(path).map_err(|e| OpError::io(e, path))?;
+    let mut root = vec![0; 32768];
+    // SAFETY: the input is terminated, and the mount point buffer lives
+    // through both calls. UNC and mapped network drives are not local.
+    unsafe {
+        GetVolumePathNameW(PCWSTR(p.as_ptr()), &mut root).map_err(|e| win(e, path))?;
+        Ok(matches!(GetDriveTypeW(PCWSTR(root.as_ptr())), 2 | 3 | 6))
+    }
 }
 pub(crate) fn move_item(source: &Path, target: &Path) -> Result<(), OpError> {
     let src = wide_path(source).map_err(|e| OpError::io(e, source))?;

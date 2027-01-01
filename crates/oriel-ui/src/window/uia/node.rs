@@ -23,6 +23,10 @@ pub(super) enum Kind {
     View(ViewKind),
     Header,
     HeaderItem(u32),
+    Group {
+        index: u32,
+        revision: u64,
+    },
     Row {
         key: u32,
         tree: bool,
@@ -132,6 +136,7 @@ impl Node {
             Kind::HeaderItem(c) => (4, 0, c),
             Kind::Row { key, tree } => (5, key, u32::from(tree)),
             Kind::Cell { key, column } => (6, key, column),
+            Kind::Group { index, revision } => (7, index, revision as u32),
             Kind::Chrome {
                 surface,
                 index,

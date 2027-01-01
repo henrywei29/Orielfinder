@@ -58,11 +58,92 @@ pub(super) fn prepare_connect(owner: HWND) {
     });
 }
 
+type FolderTotal = std::result::Result<(u128, usize), RemoteError>;
+
+// Each properties dialog owns its receiver. A late reply cannot reach a replacement.
+struct FolderScan {
+    cancel: oriel_fs::CancellationToken,
+    rx: std::sync::mpsc::Receiver<FolderTotal>,
+    result: Option<FolderTotal>,
+}
+impl Drop for FolderScan {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+impl FolderScan {
+    fn start(path: PathBuf, slot: Arc<std::sync::atomic::AtomicIsize>) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = oriel_fs::CancellationToken::default();
+        let token = cancel.clone();
+        // Same one-shot task and window wake as the network browser. Never join on close.
+        let _ = std::thread::Builder::new()
+            .name("remote-properties".into())
+            .spawn(move || {
+                let result = Self::measure(&path, &token);
+                if !token.is_cancelled() && tx.send(result).is_ok() {
+                    let hwnd = slot.load(Ordering::Acquire);
+                    if hwnd != 0 {
+                        wake(HWND(hwnd as *mut _));
+                    }
+                }
+            });
+        Self {
+            cancel,
+            rx,
+            result: None,
+        }
+    }
+    fn measure(path: &Path, cancel: &oriel_fs::CancellationToken) -> FolderTotal {
+        let location = VirtualLocation::from_path(path).ok_or(RemoteError::InvalidInput)?;
+        let root = location.remote_path().ok_or(RemoteError::InvalidInput)?;
+        let connection = Service::connections()
+            .and_then(|table| table.get(&location.identity()))
+            .filter(|c| c.info().prefix().as_deref() == Ok(location.uri_prefix()))
+            .ok_or(RemoteError::ConnectionNotFound)?;
+        oriel_fs::remote::folder_size(&connection, &root, cancel)
+    }
+    fn poll(&mut self) -> bool {
+        if self.result.is_some() {
+            return false;
+        }
+        self.result = Some(match self.rx.try_recv() {
+            Ok(total) => total,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(RemoteError::Disconnected),
+        });
+        true
+    }
+    fn text(&self, strings: &crate::strings::Strings) -> String {
+        let (mut text, unread) = match &self.result {
+            None => return strings.t(Key::Disk_Scanning).into(),
+            Some(Err(_)) => (strings.t(Key::Group_Unknown).to_owned(), 1),
+            Some(Ok((bytes, unread))) => {
+                let text = match u64::try_from(*bytes) {
+                    Ok(size) => format!("{} ({size} B)", oriel_preview::format_size(size)),
+                    Err(_) => format!("{bytes} B"),
+                };
+                (text, *unread)
+            }
+        };
+        if unread != 0 {
+            text.push_str(" · ");
+            text.push_str(&oriel_core::catalogue::format_pattern(
+                strings.t(Key::Disk_Errors),
+                &[&unread],
+            ));
+        }
+        text
+    }
+}
+
 struct Properties {
     path: PathBuf,
     dir: bool,
     size: u64,
     modified: u64,
+    scan: Option<FolderScan>,
+    rebuild: bool,
     dirty: bool,
 }
 impl Properties {
@@ -86,7 +167,9 @@ impl Properties {
             (strings.t(Key::Name), name),
             (strings.t(Key::Type), strings.file_type(&ext, dir)),
         ];
-        if !dir {
+        if let Some(scan) = &self.scan {
+            rows.push((strings.t(Key::Size), scan.text(strings)));
+        } else if !dir {
             rows.push((
                 strings.t(Key::Size),
                 format!("{} ({size} B)", oriel_preview::format_size(size)),
@@ -128,18 +211,30 @@ impl Properties {
 pub(super) struct State {
     client: Option<Client>,
     rows: Vec<ConnectionInfo>,
+    rows_ready: bool,
     active: Vec<String>,
     form: Option<Form>,
     properties: Option<Properties>,
     request: u64,
     pending: Option<u64>,
     credential_request: Option<u64>,
+    address: Option<Address>,
     target: Option<crate::workspace::PaneId>,
     last_error: Option<RemoteError>,
     posted: Option<Arc<AtomicBool>>,
     bookmark: Option<(u64, ConnectionInfo, crate::workspace::PaneId)>,
 }
 impl State {
+    fn set_rows(&mut self, rows: Vec<ConnectionInfo>) -> Option<Address> {
+        self.rows = rows;
+        // Later snapshots can arrive mid-login and must not consume its destination.
+        if self.rows_ready {
+            return None;
+        }
+        self.rows_ready = true;
+        self.address.take()
+    }
+
     pub(super) fn relocalize(&mut self) {
         if let Some(properties) = &mut self.properties {
             properties.dirty = true;
@@ -153,6 +248,7 @@ impl State {
         self.client = None;
     }
     fn cancel(&mut self) {
+        self.address = None;
         self.credential_request = None;
         if let Some(request) = self.pending.take() {
             if let Some(client) = &self.client {
@@ -169,11 +265,49 @@ impl State {
         }
     }
 }
+#[derive(PartialEq, Eq)]
+struct OriginPane {
+    pane: crate::workspace::PaneId,
+    generation: u64,
+    location: Location,
+    current: PathBuf,
+    searching: bool,
+}
+impl OriginPane {
+    fn capture(pane: &crate::pane::PaneState) -> Self {
+        Self {
+            pane: pane.id,
+            generation: pane.load.generation,
+            location: pane.location,
+            current: pane.navigation.current.clone(),
+            searching: pane.search.active(),
+        }
+    }
+}
+struct Address {
+    origin: OriginPane,
+    path: PathBuf,
+}
+impl Address {
+    fn refresh_current(&self) -> bool {
+        use crate::pane::navigation::key;
+        // Navigation skips a new request for an equivalent URI, even after a failed load.
+        self.origin.location == Location::Folder
+            && !self.origin.searching
+            && key(&self.origin.current) == key(&self.path)
+    }
+
+    fn still_current(&self, now: Option<OriginPane>) -> bool {
+        now.as_ref() == Some(&self.origin)
+    }
+}
 enum Queued {
+    Address(Address),
     Path(PathBuf),
     Properties {
         path: PathBuf,
         dir: bool,
+        link: bool,
         size: u64,
         modified: u64,
     },
@@ -197,10 +331,32 @@ pub(crate) fn request_path(hwnd: HWND, path: PathBuf) -> bool {
     let _ = platform::post(hwnd, WM_REMOTE);
     true
 }
+// Only explicit address submission and the error panel's Retry may request authentication.
+pub(crate) fn request_address(hwnd: HWND, pane: &crate::pane::PaneState, path: &Path) -> bool {
+    let Some(location) = VirtualLocation::from_path(path).filter(|v| v.remote_path().is_some())
+    else {
+        return false;
+    };
+    QUEUED.with_borrow_mut(|q| {
+        q.push_back(Queued::Address(Address {
+            origin: OriginPane::capture(pane),
+            path: location.identity().into(),
+        }));
+    });
+    wake(hwnd);
+    true
+}
 fn wake(hwnd: HWND) {
     let _ = platform::post(hwnd, WM_REMOTE);
 }
-pub(crate) fn request_properties(hwnd: HWND, path: PathBuf, dir: bool, size: u64, modified: u64) {
+pub(crate) fn request_properties(
+    hwnd: HWND,
+    path: PathBuf,
+    dir: bool,
+    link: bool,
+    size: u64,
+    modified: u64,
+) {
     if !is_remote(&path) {
         return;
     }
@@ -208,6 +364,7 @@ pub(crate) fn request_properties(hwnd: HWND, path: PathBuf, dir: bool, size: u64
         q.push_back(Queued::Properties {
             path,
             dir,
+            link,
             size,
             modified,
         })
@@ -215,11 +372,21 @@ pub(crate) fn request_properties(hwnd: HWND, path: PathBuf, dir: bool, size: u64
     let _ = platform::post(hwnd, WM_REMOTE);
 }
 impl App {
-    fn show_remote_properties(&mut self, path: PathBuf, dir: bool, size: u64, modified: u64) {
-        if self.remote.form.is_some() || self.remote.properties.is_some() || !self.first_frame {
+    fn show_remote_properties(
+        &mut self,
+        path: PathBuf,
+        dir: bool,
+        link: bool,
+        size: u64,
+        modified: u64,
+    ) {
+        if self.remote.form.is_some() || !self.first_frame {
             return;
         }
+        let rebuild = self.remote.properties.take().is_some();
         self.remote.properties = Some(Properties {
+            scan: (dir && !link).then(|| FolderScan::start(path.clone(), self.window_slot.clone())),
+            rebuild,
             path: path.clone(),
             dir,
             size,
@@ -279,16 +446,21 @@ impl App {
         let queued = QUEUED.with_borrow_mut(std::mem::take);
         for queued in queued {
             match queued {
+                Queued::Address(address) => self.open_address(address),
                 Queued::Path(path) => {
                     self.remote_open_path(&path);
                 }
                 Queued::Properties {
                     path,
                     dir,
+                    link,
                     size,
                     modified,
-                } => self.show_remote_properties(path, dir, size, modified),
+                } => self.show_remote_properties(path, dir, link, size, modified),
             }
+        }
+        if let Some(properties) = &mut self.remote.properties {
+            properties.dirty |= properties.scan.as_mut().is_some_and(FolderScan::poll);
         }
         let events: Vec<_> = self
             .remote
@@ -302,7 +474,7 @@ impl App {
                     active,
                     error,
                 } => {
-                    self.remote.rows = rows;
+                    let waiting = self.remote.set_rows(rows);
                     self.remote.active = active;
                     if let Some(error) = error {
                         if self.remote.last_error.is_none() {
@@ -318,6 +490,9 @@ impl App {
                         }
                     }
                     self.refresh_remote_sidebar();
+                    if let Some(address) = waiting {
+                        self.open_address(address);
+                    }
                 }
                 Event::Credential {
                     request,
@@ -330,6 +505,15 @@ impl App {
                         continue;
                     }
                     self.remote.credential_request = None;
+                    if let Some(address) = &self.remote.address {
+                        if !self.address_current(address)
+                            || saved_for_uri(&self.remote.rows, &address.path.to_string_lossy())
+                                .is_none_or(|row| row.id != id)
+                        {
+                            self.remote.address = None;
+                            continue;
+                        }
+                    }
                     let Some(info) = self.remote.rows.iter().find(|r| r.id == id).cloned() else {
                         continue;
                     };
@@ -350,7 +534,11 @@ impl App {
                             self.remote.form = None;
                             self.remote.last_error = None;
                             record(&self.diag, "remote_connected", &[("id", &info.id)]);
-                            self.remote_navigate(&info);
+                            if let Some(address) = self.remote.address.take() {
+                                self.list_address(address);
+                            } else {
+                                self.remote_navigate(&info);
+                            }
                         }
                         Err(e) => self.remote_error(e),
                     }
@@ -413,30 +601,72 @@ impl App {
             return;
         }
         self.start_remote();
+        self.remote.address = None;
+        self.remote.credential_request = None;
         self.remote.target = Some(self.win.panes.active_id());
         self.remote.form = Some(Form::new(info.unwrap_or_default(), Mode::Connect));
         wake(self.hwnd);
     }
+    fn address_current(&self, address: &Address) -> bool {
+        address.still_current(
+            self.win
+                .panes
+                .get(address.origin.pane)
+                .map(OriginPane::capture),
+        )
+    }
+    fn list_address(&mut self, address: Address) {
+        if !self.address_current(&address) {
+            return;
+        }
+        self.with_pane_id(address.origin.pane, |p, ctx| {
+            if address.refresh_current() {
+                p.refresh(ctx);
+            } else {
+                p.request_folder(ctx, address.path, None);
+            }
+        });
+    }
+    fn open_address(&mut self, address: Address) {
+        if !self.address_current(&address) || self.remote_dialog_open() {
+            return;
+        }
+        self.remote.credential_request = None;
+        self.remote.address = None;
+        self.start_remote();
+        if self.remote.client.is_some() && !self.remote.rows_ready {
+            self.remote.address = Some(address);
+            return;
+        }
+        let uri = address.path.to_string_lossy();
+        let active = self
+            .remote
+            .client
+            .as_ref()
+            .and_then(|c| c.service.table.get(&uri))
+            .map(|connection| connection.info());
+        if let Some(row) = needs_login(&self.remote.rows, &uri, active.as_ref()) {
+            self.remote_credential(row.id.clone(), false);
+            self.remote.address = Some(address);
+        } else {
+            // Unknown or ambiguous addresses retain the loader's normal error handling.
+            self.list_address(address);
+        }
+    }
     pub(super) fn remote_open_path(&mut self, path: &Path) -> bool {
         self.remote.target = Some(self.win.panes.active_id());
-        let saved = self
-            .remote
-            .rows
-            .iter()
-            .find(|r| {
-                r.to_uri()
-                    .is_ok_and(|uri| uri.eq_ignore_ascii_case(&path.to_string_lossy()))
-                    || r.prefix().is_ok_and(|prefix| {
-                        oriel_fs::remote::prefix_matches(&prefix, &path.to_string_lossy())
-                    })
-            })
+        let saved = saved_for_uri(&self.remote.rows, &path.to_string_lossy())
             .cloned()
             .or_else(|| super::network::saved_for_path(path));
         if let Some(info) = saved {
             if info.protocol == Protocol::Smb
                 || self.remote.client.as_ref().is_some_and(|c| {
-                    info.prefix()
-                        .is_ok_and(|p| c.service.table.get(&p).is_some())
+                    info.prefix().is_ok_and(|prefix| {
+                        c.service
+                            .table
+                            .get(&prefix)
+                            .is_some_and(|active| active.info().prefix() == Ok(prefix))
+                    })
                 })
             {
                 self.remote_navigate(&info);
@@ -498,6 +728,7 @@ impl App {
         }
     }
     fn remote_credential(&mut self, id: String, edit: bool) {
+        self.remote.address = None;
         self.remote.request = self.remote.request.wrapping_add(1);
         let request = self.remote.request;
         self.remote.credential_request = Some(request);
@@ -759,6 +990,39 @@ impl App {
         true
     }
 }
+fn needs_login<'a>(
+    rows: &'a [ConnectionInfo],
+    uri: &str,
+    active: Option<&ConnectionInfo>,
+) -> Option<&'a ConnectionInfo> {
+    let saved = saved_for_uri(rows, uri)?;
+    active
+        .is_none_or(|connection| connection.prefix() != saved.prefix())
+        .then_some(saved)
+}
+
+fn saved_for_uri<'a>(rows: &'a [ConnectionInfo], uri: &str) -> Option<&'a ConnectionInfo> {
+    let mut longest = 0;
+    let mut best = None;
+    for row in rows {
+        let Ok(path) = row.to_uri() else { continue };
+        let prefix = path.trim_end_matches('/');
+        let Some(rest) = uri.strip_prefix(prefix) else {
+            continue;
+        };
+        if !rest.is_empty() && !rest.starts_with('/') {
+            continue;
+        }
+        if prefix.len() > longest {
+            longest = prefix.len();
+            best = Some(row);
+        } else if prefix.len() == longest {
+            best = None;
+        }
+    }
+    best
+}
+
 fn info_from_path(path: &Path) -> Option<ConnectionInfo> {
     if !is_remote(path) {
         return None;
@@ -851,12 +1115,20 @@ pub(super) fn sync() {
     }
     let properties = with_app(|a| {
         a.remote.properties.as_mut().map(|properties| {
-            std::mem::take(&mut properties.dirty)
-                .then(|| (a.hwnd, properties.spec(super::platform::strings())))
+            std::mem::take(&mut properties.dirty).then(|| {
+                (
+                    a.hwnd,
+                    properties.spec(super::platform::strings()),
+                    std::mem::take(&mut properties.rebuild),
+                )
+            })
         })
     });
     if let Some(Some(properties)) = properties {
-        if let Some((owner, spec)) = properties {
+        if let Some((owner, spec, rebuild)) = properties {
+            if rebuild {
+                dialogs::close(false);
+            }
             if dialogs::hwnd().is_some() {
                 dialogs::relocalize(&spec);
             } else if dialogs::show(owner, spec).is_err() {
@@ -968,14 +1240,10 @@ pub(super) fn sync() {
 }
 fn pick_key(owner: HWND) -> Result<Option<PathBuf>> {
     let _language = oriel_shell::ui_language::SystemUiLanguage::enter();
-    use windows::Win32::{
-        System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER},
-        UI::Shell::*,
-    };
+    use windows::Win32::{System::Com::CoTaskMemFree, UI::Shell::*};
     // SAFETY: picker and shell item remain on the owner STA. The returned COM string is freed before returning.
     unsafe {
-        let picker: IFileOpenDialog =
-            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        let picker: IFileOpenDialog = oriel_shell::file_dialog_reg::create_dialog()?;
         picker.SetOptions(
             FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST | FOS_DONTADDTORECENT,
         )?;
@@ -998,6 +1266,158 @@ fn pick_key(owner: HWND) -> Result<Option<PathBuf>> {
 }
 
 #[test]
+fn address_waits_for_first_snapshot_but_is_not_replayed_during_login() {
+    let mut state = State {
+        address: Some(Address {
+            origin: OriginPane {
+                pane: crate::workspace::PaneId(1),
+                generation: 1,
+                location: Location::Folder,
+                current: "home".into(),
+                searching: false,
+            },
+            path: "sftp://example:22/docs/sub".into(),
+        }),
+        ..Default::default()
+    };
+    let row = ConnectionInfo {
+        host: "example".into(),
+        remote_path: "/docs".into(),
+        ..Default::default()
+    };
+    let address = state.set_rows(vec![row.clone()]).unwrap();
+    assert!(needs_login(&state.rows, &address.path.to_string_lossy(), None).is_some());
+    state.address = Some(address);
+    assert!(state.set_rows(vec![row]).is_none());
+    assert!(state.address.is_some());
+}
+
+#[test]
+fn address_uses_active_session_or_prompts_only_for_a_matching_saved_login() {
+    let rows = [ConnectionInfo {
+        host: "example".into(),
+        username: "A".into(),
+        remote_path: "/docs".into(),
+        ..Default::default()
+    }];
+    let uri = VirtualLocation::parse("SFTP://A@EXAMPLE/docs/sub dir")
+        .unwrap()
+        .identity();
+    assert_eq!(uri, "sftp://A@example:22/docs/sub%20dir");
+    assert_eq!(needs_login(&rows, &uri, None).unwrap().id, rows[0].id);
+    assert!(needs_login(&rows, &uri, Some(&rows[0])).is_none());
+    let mut other = rows[0].clone();
+    other.username = "a".into();
+    assert!(needs_login(&rows, &uri, Some(&other)).is_some());
+    assert!(needs_login(&[], &uri, None).is_none());
+}
+
+#[test]
+fn address_retry_refreshes_the_same_remote_directory_with_an_implicit_port() {
+    let mut address = Address {
+        origin: OriginPane {
+            pane: crate::workspace::PaneId(1),
+            generation: 1,
+            location: Location::Folder,
+            current: "SFTP://EXAMPLE/sub dir".into(),
+            searching: false,
+        },
+        path: "sftp://example:22/sub%20dir".into(),
+    };
+    assert!(address.refresh_current());
+    address.origin.searching = true;
+    assert!(!address.refresh_current());
+    address.origin.searching = false;
+    address.path = "sftp://example:22/Sub%20dir".into();
+    assert!(!address.refresh_current());
+}
+
+#[test]
+fn address_expires_on_navigation_close_or_cancel() {
+    let snapshot = |id, generation| OriginPane {
+        pane: crate::workspace::PaneId(id),
+        generation,
+        location: Location::Folder,
+        current: "sftp://example/".into(),
+        searching: false,
+    };
+    let address = Address {
+        origin: snapshot(2, 1),
+        path: "sftp://example/sub".into(),
+    };
+    assert!(address.still_current(Some(snapshot(2, 1))));
+    assert!(!address.still_current(Some(snapshot(1, 1))));
+    assert!(!address.still_current(Some(snapshot(2, 2))));
+    assert!(!address.still_current(None));
+    let mut state = State {
+        address: Some(address),
+        credential_request: Some(1),
+        pending: Some(2),
+        ..Default::default()
+    };
+    state.cancel();
+    assert!(
+        state.address.is_none() && state.credential_request.is_none() && state.pending.is_none()
+    );
+}
+
+#[test]
+fn saved_for_uri_uses_the_unique_most_specific_directory() {
+    let row = |path: &str| ConnectionInfo {
+        host: "example".into(),
+        username: "A".into(),
+        remote_path: path.into(),
+        ..Default::default()
+    };
+    let rows = [row("/"), row("/a"), row("/a/b")];
+    let pick = |uri| saved_for_uri(&rows, uri).map(|r| r.remote_path.as_str());
+    assert_eq!(pick("sftp://A@example:22/a/b"), Some("/a/b"));
+    assert_eq!(pick("sftp://A@example:22/a/b/c"), Some("/a/b"));
+    assert_eq!(pick("sftp://A@example:22/a/bc"), Some("/a"));
+    assert_eq!(pick("sftp://A@example:22/A"), Some("/"));
+    for uri in [
+        "ftps://A@example:22/a",
+        "sftp://A@example:23/a",
+        "sftp://A@other:22/a",
+        "sftp://a@example:22/a",
+        "sftp://example:22/a",
+    ] {
+        assert!(saved_for_uri(&rows, uri).is_none());
+    }
+    let rows = [row("/"), row("/a"), row("/a")];
+    assert!(saved_for_uri(&rows, "sftp://A@example:22/a").is_none());
+    assert!(saved_for_uri(&rows, "sftp://A@example:22/a/b").is_none());
+}
+
+#[test]
+fn properties_cancel_ignores_late_results_and_marks_partial_sizes() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let cancel = oriel_fs::CancellationToken::default();
+    let mut scan = FolderScan {
+        cancel: cancel.clone(),
+        rx,
+        result: None,
+    };
+    assert!(!scan.poll());
+    assert_eq!(scan.text(&crate::strings::EN), "Scanning");
+    tx.send(Ok((7, 2))).unwrap();
+    assert!(scan.poll());
+    assert!(scan.text(&crate::strings::EN).contains("7 B"));
+    assert!(scan
+        .text(&crate::strings::EN)
+        .contains("Inaccessible folders: 2"));
+    assert!(scan
+        .text(&crate::strings::ZH)
+        .contains("2 个文件夹无法访问"));
+    scan.result = Some(Err(RemoteError::Timeout));
+    let unknown = scan.text(&crate::strings::EN);
+    assert!(unknown.contains("Unknown") && unknown.contains("Inaccessible folders: 1"));
+    drop(scan);
+    assert!(cancel.is_cancelled());
+    assert!(tx.send(Ok((9, 0))).is_err());
+}
+
+#[test]
 fn s2_open_properties_are_rebuilt_on_language_change() {
     let mut state = State {
         properties: Some(Properties {
@@ -1005,6 +1425,8 @@ fn s2_open_properties_are_rebuilt_on_language_change() {
             dir: true,
             size: 0,
             modified: 0,
+            scan: None,
+            rebuild: false,
             dirty: false,
         }),
         ..Default::default()

@@ -102,6 +102,7 @@ pub fn route_command(location: Location, command: &Command) -> Route {
         | Command::SubmitPath
         | Command::NavigatePath(_)
         | Command::OpenActionLog
+        | Command::DownloadLink
         | Command::OpenSettings(_)
         | Command::Undo
         | Command::Redo

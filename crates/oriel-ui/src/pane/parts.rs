@@ -46,6 +46,8 @@ pub(crate) struct Services {
     pub(crate) tab_requests: Vec<crate::window::tabs::TabRequest>,
     pub(crate) session_fallbacks: Vec<(PaneId, &'static str)>,
     pub(crate) bin_changed: bool,
+    pub(crate) emptying: Option<recycle_view::Emptying>,
+    pub(crate) empty_check: Option<recycle_view::EmptyCheck>,
     /// The window's HWND slot (window-level wakes, `WPARAM` 0).
     pub(crate) window: Arc<AtomicIsize>,
     /// The action log (one store per window; rename, file operations, log page).
@@ -82,6 +84,8 @@ pub(crate) struct PaneState {
     pub(crate) miller: miller::State,
     pub(crate) views: Views,
     pub(crate) sort: SortState,
+    /// Reject touchpad deltas queued before a user reorder changed the viewport.
+    pub(crate) user_sort_revision: u64,
     pub(crate) prefs: ViewPrefs,
     /// False while a `--view` override is active and the user has not switched.
     pub(crate) persist_view: bool,
@@ -176,6 +180,8 @@ impl Services {
             tab_requests: Vec::new(),
             session_fallbacks: Vec::new(),
             bin_changed: false,
+            emptying: None,
+            empty_check: None,
             window: window_slot,
             action_log: None,
             log_work: Default::default(),
@@ -239,7 +245,7 @@ impl PaneState {
         model.order = sort.get(views.sort_slot());
         if views.mode == oriel_core::view_mode::ViewMode::Details {
             let group = views.details.prefs().borrow().prefs.group_by;
-            model.set_group_by(group);
+            model.configure_groups(group, true);
         } else if views.mode == oriel_core::view_mode::ViewMode::List || views.mode.is_icon() {
             model.configure_groups(views.explicit_group_by, true);
         }
@@ -274,6 +280,7 @@ impl PaneState {
             miller: miller::State::new(wake.clone(), settings),
             views,
             sort,
+            user_sort_revision: 0,
             prefs,
             persist_view,
             metrics: Metrics::from_settings(settings),

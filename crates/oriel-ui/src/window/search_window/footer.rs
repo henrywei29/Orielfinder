@@ -35,14 +35,21 @@ pub(super) enum FooterAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Footer {
     has_results: bool,
-    all_results: Option<Shortcut>,
+    all_results: bool,
+    shortcut: Option<Shortcut>,
 }
 
 impl Footer {
-    pub fn new(text: &str, from_dialog: bool, has_results: bool, shortcut: Shortcut) -> Self {
+    pub fn new(
+        text: &str,
+        from_dialog: bool,
+        has_results: bool,
+        shortcut: impl Into<Option<Shortcut>>,
+    ) -> Self {
         Self {
             has_results,
-            all_results: (!from_dialog && !is_blank_query(text)).then_some(shortcut),
+            all_results: !from_dialog && !is_blank_query(text),
+            shortcut: shortcut.into(),
         }
     }
 }
@@ -81,17 +88,17 @@ pub(super) fn items(strings: &'static Strings, footer: Footer) -> Vec<FooterItem
         label: None,
         keycap: None,
     }];
-    if let Some(shortcut) = footer.all_results {
-        let key = match shortcut {
+    if footer.all_results {
+        let key = footer.shortcut.map(|shortcut| match shortcut {
             Shortcut::DoubleCtrl => "Ctrl + Ctrl".to_owned(),
             Shortcut::Keys(_) => shortcut.shown(strings),
-        };
+        });
         items.push(FooterItem {
             action: FooterAction::AllResults,
             side: Side::Right,
             icon: None,
             label: Some(strings.t(Key::SearchWindow_AllResults)),
-            keycap: Some(key),
+            keycap: key,
         });
     }
     if footer.has_results {
@@ -299,6 +306,14 @@ mod tests {
             }
         }
         assert_eq!(bar("n", false), bar("notes", false));
+    }
+
+    #[test]
+    fn all_results_remains_clickable_without_a_working_shortcut() {
+        let footer = Footer::new("notes", false, true, None);
+        let items = items(strings(), footer);
+        assert_eq!(items[1].action, FooterAction::AllResults);
+        assert!(items[1].keycap.is_none());
     }
 
     #[test]

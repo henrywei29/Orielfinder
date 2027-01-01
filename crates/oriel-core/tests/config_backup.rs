@@ -2,7 +2,7 @@ use oriel_core::{
     config_backup::{self as backup, InvalidReason},
     named_workspaces::NamedWorkspace,
     session::{Session, TabKind, TabRecord},
-    settings::{schema, Settings, SettingsStore},
+    settings::{schema, ImportAttempt, Settings, SettingsStore},
     view_mode::ViewMode,
 };
 use serde_json::{json, Value};
@@ -456,6 +456,168 @@ fn v2_roundtrip_preserves_preferences_workspaces_home_tabs_and_pixel_sizes() {
 }
 
 #[test]
+fn preview_counts_effective_changes_and_matches_both_files_on_repeat() {
+    let root = oriel_core::test_root::TestDir::new("imp051", "merge");
+    let mut initial = Settings::default();
+    initial.set_string("iconFontScale", "0");
+    initial.set_string("Theme", "light");
+    let store = SettingsStore::new(&initial, root.path().join("settings.json"));
+    store
+        .named_workspaces()
+        .merge_imported(&[workspace("a", "Old"), workspace("b", "Other")])
+        .unwrap();
+    let mut doc = backup::export_document(
+        &Settings::default(),
+        &[
+            workspace("a", "New"),
+            workspace("b", "Other"),
+            workspace("c", "other"),
+        ],
+    );
+    doc["preferences"]["Theme"] = json!("dark");
+    let plan = plan(&doc).unwrap();
+    let preview = store.preview_import(&plan).unwrap();
+    assert_eq!(preview.keys, ["Theme"]);
+    assert_eq!((preview.added(), preview.updated()), (1, 1));
+    assert!(!store.path().exists());
+    assert_eq!(store.named_workspaces().list().len(), 2);
+    let ImportAttempt::Applied(done) = store.import_confirmed(&plan, &preview).unwrap() else {
+        panic!("unchanged preview");
+    };
+    assert_eq!(done.diff, preview);
+    let (disk, _) = Settings::load(store.path()).unwrap();
+    assert_eq!(disk.get("Theme"), Some(json!("dark")));
+    assert_eq!(disk.get("iconFontScale"), Some(json!(0.0)));
+    let saved = oriel_core::named_workspaces::NamedWorkspaceStore::new(root.path());
+    assert_eq!(saved.find_id("a").unwrap().name, "New");
+    assert_eq!(saved.find_id("c").unwrap().name, "other (2)");
+    let repeat = store.preview_import(&plan).unwrap();
+    assert!(repeat.keys.is_empty());
+    assert_eq!((repeat.added(), repeat.updated()), (0, 0));
+    let ImportAttempt::Applied(done) = store.import_confirmed(&plan, &repeat).unwrap() else {
+        panic!("repeat");
+    };
+    assert_eq!(done.diff, repeat);
+    assert!(done.change.is_none());
+    store.close().unwrap();
+}
+
+#[test]
+fn identical_export_and_default_value_spellings_report_zero_effective_changes() {
+    let root = oriel_core::test_root::TestDir::new("imp051", "defaults");
+    let mut initial = Settings::default();
+    initial.set_string("iconFontScale", "0");
+    initial.set_string("density", "comfortable");
+    initial.set_bool("ShowHiddenFiles", false);
+    initial.set_number("CustomSidebarWidth", 280.0);
+    let store = SettingsStore::new(&initial, root.path().join("settings.json"));
+    let mut older = workspace("older", "Older");
+    older.last_used_at = "2026-01-01T00:00:00Z".into();
+    let mut newer = workspace("newer", "Newer");
+    newer.last_used_at = "2026-02-01T00:00:00Z".into();
+    store
+        .named_workspaces()
+        .merge_imported(&[older, newer])
+        .unwrap();
+
+    // Exact export of the current store (note: export sorts workspaces by lastUsedAt).
+    let same_doc = backup::export_document(
+        &store.snapshot(),
+        &store.named_workspaces().snapshot_for_backup().unwrap(),
+    );
+    let same_plan = plan(&same_doc).unwrap();
+    let same_preview = store.preview_import(&same_plan).unwrap();
+    assert!(same_preview.keys.is_empty());
+    assert_eq!((same_preview.added(), same_preview.updated()), (0, 0));
+
+    // Only default spellings differ, without touching CustomSidebarWidth.
+    let mut spellings = document();
+    spellings["preferences"] = json!({
+        "IconFontScale": "0",
+        "Density": "2",
+        "showHiddenFiles": false,
+        "FavoritesOrderJson": "",
+        "KeyBindingsJson": r#"{"version":1,"overrides":[]}"#,
+        "SearchWindowActionsJson": "[]",
+        "SearchFiltersJson": "[]"
+    });
+    let spellings_plan = plan(&spellings).unwrap();
+    let spellings_preview = store.preview_import(&spellings_plan).unwrap();
+    assert!(spellings_preview.keys.is_empty(), "{spellings_preview:?}");
+    assert_eq!(
+        (spellings_preview.added(), spellings_preview.updated()),
+        (0, 0)
+    );
+    let ImportAttempt::Applied(done) = store
+        .import_confirmed(&spellings_plan, &spellings_preview)
+        .unwrap()
+    else {
+        panic!("default spellings");
+    };
+    assert!(done.diff.keys.is_empty());
+    assert_eq!(
+        store.snapshot().get("CustomSidebarWidth"),
+        Some(json!(280.0))
+    );
+    let (disk, _) = Settings::load(store.path()).unwrap();
+    assert_eq!(disk.get("CustomSidebarWidth"), Some(json!(280.0)));
+    assert_eq!(disk.get("iconFontScale"), Some(json!(0.0)));
+    assert_eq!(disk.get("density"), Some(json!("2")));
+    store.close().unwrap();
+}
+
+#[test]
+fn preview_rechecks_keys_and_workspace_ids_even_when_totals_match() {
+    let root = oriel_core::test_root::TestDir::new("imp051", "recheck");
+    let store = SettingsStore::new(&Settings::default(), root.path().join("settings.json"));
+    let mut doc = document();
+    doc["preferences"] = json!({"Theme":"dark","Language":"system"});
+    let mut plan = plan(&doc).unwrap();
+    let first = store.preview_import(&plan).unwrap();
+    assert_eq!(first.keys, ["Theme"]);
+    store.set("Theme", json!("dark")).unwrap();
+    store.set("Language", json!("fr")).unwrap();
+    store.flush_current().unwrap();
+    let before = fs::read(store.path()).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    store.on_change(move |record| tx.send(record).unwrap());
+    let ImportAttempt::Reconfirm(second) = store.import_confirmed(&plan, &first).unwrap() else {
+        panic!("changed settings");
+    };
+    assert_eq!(second.keys, ["Language"]);
+    assert_eq!(before, fs::read(store.path()).unwrap());
+    assert!(rx.try_recv().is_err());
+    plan.workspaces = vec![workspace("a", "A"), workspace("b", "B")];
+    let named = store.named_workspaces();
+    named
+        .merge_imported(&[workspace("a", "A"), workspace("b", "Previous")])
+        .unwrap();
+    let third = store.preview_import(&plan).unwrap();
+    named
+        .merge_imported(&[workspace("a", "Old"), workspace("b", "B")])
+        .unwrap();
+    let ImportAttempt::Reconfirm(last) = store.import_confirmed(&plan, &third).unwrap() else {
+        panic!("changed workspace target");
+    };
+    assert_eq!((third.updated(), last.updated()), (1, 1));
+    assert_eq!(named.find_id("a").unwrap().name, "Old");
+    assert!(rx.try_recv().is_err());
+    store.set("ConfirmDelete", json!(false)).unwrap();
+    rx.try_recv().unwrap();
+    let ImportAttempt::Applied(done) = store.import_confirmed(&plan, &last).unwrap() else {
+        panic!("unrelated edit");
+    };
+    assert_eq!(done.diff, last);
+    assert_eq!(rx.try_recv().unwrap().keys, ["Language"]);
+    assert!(rx.try_recv().is_err());
+    let (disk, _) = Settings::load(store.path()).unwrap();
+    assert_eq!(disk.get("ConfirmDelete"), Some(json!(false)));
+    assert_eq!(disk.get("Language"), Some(json!("system")));
+    assert_eq!(named.find_id("a").unwrap().name, "A");
+    store.close().unwrap();
+}
+
+#[test]
 fn merge_replaces_by_id_appends_suffixes_names_and_preserves_autosave_and_unrelated_data() {
     let root_guard = oriel_core::test_root::TestDir::new("m910", "config");
     let root = root_guard.path().to_owned();
@@ -629,12 +791,12 @@ fn rollback_failure_child() {
     store.on_change(move |c| {
         tx.send(c).unwrap();
     });
-    assert!(store
-        .import_batch(
-            &[("Theme".into(), json!("dark"))],
-            &[workspace("new", "New")]
-        )
-        .is_err());
+    let mut import = plan(&document()).unwrap();
+    import.prefs = vec![("Theme".into(), json!("dark"))];
+    import.workspaces = vec![workspace("new", "New")];
+    let preview = store.preview_import(&import).unwrap();
+    assert_eq!(preview.added(), 1);
+    assert!(store.import_confirmed(&import, &preview).is_err());
     assert_eq!(fs::read(&settings_path).ok(), before_settings);
     assert_eq!(fs::read(&named_path).ok(), before_named);
     assert_eq!(
@@ -1012,7 +1174,16 @@ fn sidebar_order_of_an_old_backup_replaces_the_layout_saved_here() {
     let store = SettingsStore::new(&settings, root.path().join("settings.json"));
     let import = |keys: &[(&str, &str)]| {
         let prefs: Vec<_> = keys.iter().map(|&(k, v)| (k.into(), v.into())).collect();
-        store.import_batch(&prefs, &[]).unwrap();
+        let mut plan = plan(&document()).unwrap();
+        plan.prefs = prefs;
+        let preview = store.preview_import(&plan).unwrap();
+        if keys.len() == 1 && keys[0].0 == "SidebarSectionOrderJson" {
+            assert!(preview.keys.iter().any(|k| k == "SidebarLayoutJson"));
+        }
+        let ImportAttempt::Applied(done) = store.import_confirmed(&plan, &preview).unwrap() else {
+            panic!("unchanged sidebar");
+        };
+        assert_eq!(done.diff, preview);
         let saved = store.snapshot();
         saved.string_value("SidebarLayoutJson").unwrap().to_owned()
     };

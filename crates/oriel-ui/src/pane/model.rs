@@ -179,6 +179,9 @@ pub struct FolderModel {
     pub search_location_desc: Option<bool>,
     pub panel: Panel,
     pub selection: Selection,
+    pub(super) rename_check: std::cell::Cell<Option<(super::batch_ops::RenameInputs, bool)>>,
+    #[cfg(test)]
+    pub(crate) rename_scans: std::cell::Cell<usize>,
     pub double_click: DoubleClick,
     pub typeahead: TypeAhead,
     pub listing: Option<Arc<FolderListing>>,
@@ -215,8 +218,6 @@ pub struct FolderModel {
     pub folder_sizes_pending: std::collections::HashSet<u32>,
     /// Spinner phase (radians) shared by pending folder-size cells while animating.
     pub folder_size_phase: f32,
-    /// Only folder-size text is stale (views drop their Size cells).
-    pub size_generation: u64,
     show_file_extensions: bool,
     pub show_hidden: bool,
     pub strings: &'static Strings,
@@ -420,6 +421,9 @@ impl FolderModel {
             search_location_desc: None,
             panel: Default::default(),
             selection: Selection::default(),
+            rename_check: Default::default(),
+            #[cfg(test)]
+            rename_scans: Default::default(),
             double_click: DoubleClick::default(),
             typeahead: TypeAhead::default(),
             listing: None,
@@ -439,7 +443,6 @@ impl FolderModel {
             folder_sizes: HashMap::new(),
             folder_sizes_pending: std::collections::HashSet::new(),
             folder_size_phase: 0.0,
-            size_generation: 0,
             root: Default::default(),
             tree: Default::default(),
             tree_enabled: false,
@@ -587,8 +590,9 @@ impl FolderModel {
                 self.depths.truncate(end);
             }
         }
-        self.panel.filter_empty = self.indices.is_empty() && self.filtered() && self.unfiltered > 0;
-        self.message = if self.indices.is_empty() {
+        let empty = self.display_count() == 0;
+        self.panel.filter_empty = empty && self.filtered() && self.unfiltered > 0;
+        self.message = if empty {
             self.panel.empty_message(self.strings).into()
         } else {
             String::new()
@@ -807,6 +811,14 @@ impl FolderModel {
     pub(crate) fn group_collapsed(&self, index: usize) -> bool {
         self.collapsible && self.groups.get(index).is_some_and(|g| g.len == 0)
     }
+    pub(crate) fn group_heading(&self, index: usize) -> String {
+        let arrow = if self.group_collapsed(index) {
+            "›"
+        } else {
+            "⌄"
+        };
+        format!("{arrow} {}", self.groups[index].header())
+    }
     pub(crate) fn toggle_group(&mut self, index: usize) -> bool {
         if !self.collapsible {
             return false;
@@ -888,25 +900,18 @@ impl FolderModel {
     pub fn set_folder_size(&mut self, id: u32, bytes: u64, text: String) {
         self.folder_sizes_pending.remove(&id);
         self.folder_sizes.insert(id, (bytes, text));
-        self.size_generation += 1;
     }
-    /// Synchronizes the visible pending folder-size row set; bumps `size_generation` on change.
+    /// Synchronizes the visible pending folder-size row set.
     pub fn set_folder_sizes_pending(&mut self, next: std::collections::HashSet<u32>) -> bool {
         if self.folder_sizes_pending == next {
             return false;
         }
         self.folder_sizes_pending = next;
-        self.size_generation += 1;
         true
     }
     /// Marks a pending folder-size calculation finished without a displayable value (e.g. access denied).
     pub fn finish_folder_size_pending(&mut self, id: u32) -> bool {
-        if self.folder_sizes_pending.remove(&id) {
-            self.size_generation += 1;
-            true
-        } else {
-            false
-        }
+        self.folder_sizes_pending.remove(&id)
     }
     pub fn set_listing(&mut self, listing: Arc<FolderListing>) {
         self.search_rows = None;
@@ -920,7 +925,6 @@ impl FolderModel {
         self.tree.clear();
         self.folder_sizes.clear();
         self.folder_sizes_pending.clear();
-        self.size_generation += 1;
         // Git sorting resolves row IDs against the incoming listing.
         self.listing = Some(listing.clone());
         self.rebuild(&listing);
@@ -1037,7 +1041,6 @@ impl FolderModel {
             .into_iter()
             .filter_map(remap)
             .collect();
-        self.size_generation += 1;
         let report = SyncReport {
             entries: 0,
             added,
@@ -1113,7 +1116,7 @@ impl FolderModel {
             strings.loading.into()
         } else if let Some(kind) = self.panel.error {
             strings.folder_error(kind).into()
-        } else if self.indices.is_empty() {
+        } else if self.display_count() == 0 {
             self.panel.empty_message(strings).into()
         } else {
             String::new()

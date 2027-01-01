@@ -1,0 +1,53 @@
+{
+  "title": {
+    "message": "OrielFolder · 下載"
+  },
+  "choose": {
+    "message": "為目前網站選擇資料夾"
+  },
+  "downloadWithOriel": {
+    "message": "用 OrielFolder 下載"
+  },
+  "allowTakeover": {
+    "message": "允許接管下載"
+  },
+  "offline": {
+    "message": "未連線至 OrielFolder"
+  },
+  "change": {
+    "message": "變更"
+  },
+  "empty": {
+    "message": "沒有下載記錄"
+  },
+  "downloadsFolder": {
+    "message": "「下載」資料夾"
+  },
+  "allowAllQuestion": {
+    "message": "讓 OrielFolder 接管所有網站的下載？"
+  },
+  "allowAll": {
+    "message": "全部允許"
+  },
+  "later": {
+    "message": "以後再說"
+  },
+  "stopTakeover": {
+    "message": "停止接管此網站"
+  },
+  "pauseOnce": {
+    "message": "暫停本次"
+  },
+  "pauseAlways": {
+    "message": "永久暫停"
+  },
+  "notTakenOver": {
+    "message": "不接管"
+  },
+  "resumeTakeover": {
+    "message": "恢復接管"
+  },
+  "clickAgain": {
+    "message": "正在下載的檔案要在網頁上再點一次，才會由瀏覽器下載"
+  }
+}

@@ -229,6 +229,9 @@ impl Collapse {
     pub fn visible(self) -> bool {
         !self.collapsed || self.running()
     }
+    pub fn fraction(self) -> f32 {
+        (1. + self.angle / 90.).clamp(0., 1.)
+    }
     pub fn toggle(&mut self, now: u64, animations: bool) {
         self.tick(now, animations);
         self.collapsed = !self.collapsed;
@@ -407,12 +410,13 @@ mod tests {
         assert!(REGISTRY.iter().filter(|e| e.settings_visible).count() > 50);
     }
     #[test]
-    fn collapse_easing_delays_layout_collapse_until_fade_and_off_settles_immediately() {
+    fn collapse_easing_tracks_height_and_off_settles_immediately() {
         let mut c = Collapse::default();
         c.toggle(10, true);
         assert!(c.visible() && c.running());
         c.tick(110, true);
         assert_eq!(c.angle, -45.);
+        assert_eq!(c.fraction(), 0.5);
         assert_eq!(c.opacity, 0.875);
         c.tick(210, true);
         assert!(!c.visible() && !c.running());

@@ -6,19 +6,23 @@ members = [
     "crates/oriel-ui",
     "crates/oriel-render",
     "crates/oriel-fs",
+    "crates/oriel-downloads",
+    "crates/oriel-downloader",
     "crates/oriel-shell",
     "crates/oriel-ops",
     "crates/oriel-preview",
     "crates/oriel-core",
     "crates/oriel-filedlg-proxy",
     "crates/oriel-thumbhost",
+    "crates/oriel-browserhost",
     "crates/oriel-pdfhost",
     "crates/oriel-officehost",
+    "crates/oriel-keyhelper",
     "crates/oriel-search",
 ]
 
 [workspace.package]
-version = "2.0.5"
+version = "2.1.0"
 edition = "2021"
 
 [workspace.dependencies]

@@ -309,17 +309,27 @@ fn confirmation_defaults_to_cancel_is_fixed_when_scrolled_and_hides_underlying_a
 }
 
 #[test]
-fn collapsed_rows_leave_focus_and_hit_order_and_layout_snaps_only_after_fade_out() {
+fn category_height_tracks_rotation_and_reverses_without_jumping() {
     let mut v = View::new();
+    v.frame = [0., 0., 740., 900.];
     v.layout(740., 0.);
     let expanded = v.height;
+    let next = v.categories[1].rect[1];
     v.categories[0].collapse.toggle(0, true);
     v.categories[0].collapse.tick(100, true);
     v.layout(740., 0.);
-    assert_eq!(v.height, expanded);
-    v.categories[0].collapse.tick(200, true);
+    let half = v.height;
+    assert!(half < expanded);
+    assert_eq!(next - v.categories[1].rect[1], expanded - half);
+    v.categories[0].collapse.toggle(100, true);
     v.layout(740., 0.);
-    assert!(v.height < expanded);
+    assert_eq!(v.height, half);
+    v.categories[0].collapse.tick(150, true);
+    v.layout(740., 0.);
+    assert!(v.height > half && v.height < expanded);
+    v.categories[0].collapse.toggle(150, false);
+    v.layout(740., 0.);
+    assert_eq!(2. * half, expanded + v.height);
     assert!(v
         .rows
         .iter()
@@ -329,4 +339,33 @@ fn collapsed_rows_leave_focus_and_hit_order_and_layout_snaps_only_after_fade_out
     v.layout(740., 0.);
     assert_eq!(v.height, expanded);
     assert!(!v.running());
+}
+
+#[test]
+fn animated_clip_limits_hits_focus_and_screen_reader_bounds() {
+    let mut v = View::new();
+    v.frame = [10., 20., 410., 920.];
+    v.offset = 12.;
+    v.layout(400., 4.);
+    let first = &v.rows[0];
+    let record = first.record;
+    let rect = v.buttons[record].rect;
+    let edge = (rect[1] + rect[3]) / 2.;
+    let top = first.rect[1];
+    let full = v.categories[1].rect[1] - 12. - top;
+    v.categories[0].collapse.toggle(0, true);
+    v.categories[0].collapse.angle = -90. * (1. - (edge - top) / full);
+    v.layout(400., 4.);
+    let x = rect[0] + 12.;
+    let y = edge + 8.;
+    assert_eq!(v.hit([x, y - 1.]), Some(record));
+    assert_eq!(v.hit([x, y + 1.]), None);
+    assert!(!v.buttons[v.rows[1].record].visible);
+    let elements = v.uia_elements(1, true, Some(record));
+    let focused = elements.iter().find(|e| e.focused).unwrap();
+    assert!((focused.rect[3] - y).abs() < 0.01);
+    assert!(elements
+        .iter()
+        .any(|e| e.name == v.rows[0].data.name && (e.rect[3] - y).abs() < 0.01));
+    assert!(!elements.iter().any(|e| e.name == v.rows[1].data.name));
 }

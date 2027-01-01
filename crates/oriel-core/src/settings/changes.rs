@@ -101,6 +101,50 @@ impl SettingsStore {
         Ok(())
     }
 
+    /// The watcher must see the new site and the enabled switch in the same snapshot.
+    pub fn add_download_site(&self, rule: crate::download_rules::Rule) -> io::Result<()> {
+        self.ensure_open()?;
+        self.edit_globals(|settings| {
+            let mut rules = settings.download_rules();
+            rules
+                .add(rule)
+                .map_err(|_| io::Error::from(io::ErrorKind::AlreadyExists))?;
+            settings.set_string(KEY_DOWNLOAD_RULES_JSON, &rules.to_json());
+            settings.set_bool(KEY_DOWNLOAD_RULES_ENABLED, true);
+            Ok(())
+        })
+        .0
+    }
+
+    pub fn toggle_download_site(&self, host: &str) -> io::Result<()> {
+        self.ensure_open()?;
+        self.edit_globals(|settings| {
+            let mut rules = settings.download_rules();
+            let master = settings
+                .get_bool(KEY_DOWNLOAD_RULES_ENABLED)
+                .unwrap_or(false);
+            rules
+                .toggle_site(host, master)
+                .ok_or(io::ErrorKind::NotFound)?;
+            settings.set_string(KEY_DOWNLOAD_RULES_JSON, &rules.to_json());
+            settings.set_bool(KEY_DOWNLOAD_RULES_ENABLED, true);
+            Ok(())
+        })
+        .0
+    }
+
+    /// The browser extension and the settings page both change the list.
+    pub fn set_download_site_excluded(&self, host: &str, excluded: bool) -> io::Result<()> {
+        self.ensure_open()?;
+        self.edit_globals(|settings| {
+            let mut sites = settings.download_excluded_sites();
+            sites.set(host, excluded);
+            settings.set_string(KEY_DOWNLOAD_EXCLUDED_JSON, &sites.to_json());
+            Ok(())
+        })
+        .0
+    }
+
     /// One publication and one persistence request for the coupled About toggle.
     pub fn set_onboarding_disabled(&self, disabled: bool) -> io::Result<Option<ChangeRecord>> {
         self.ensure_open()?;

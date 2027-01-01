@@ -19,6 +19,7 @@ use oriel_core::{catalogue::Key as TextKey, settings::SettingsStore};
 use oriel_render::{TextLayout, TextStyle};
 use std::{
     collections::{HashMap, VecDeque},
+    path::PathBuf,
     time::Instant,
 };
 mod about_page;
@@ -34,6 +35,7 @@ mod advanced_page;
 mod appearance_hooks;
 pub(super) mod appearance_page;
 mod command_rows;
+pub(super) mod download_page;
 pub(super) mod edit_faces;
 mod filter_rows;
 #[cfg(not(feature = "release"))]
@@ -165,6 +167,11 @@ thread_local! {
     static CAPTION_HEIGHT: Cell<f32> = const { Cell::new(46.) };
 }
 pub(super) enum Message {
+    DownloadSite(String),
+    BrowserSetup,
+    Download(registry::WindowNo, download_page::Update),
+    DownloadProgramOpen(Option<PathBuf>),
+    DownloadProgramAction,
     CheckAutostart,
     Refresh,
     BackupRefresh,
@@ -363,6 +370,7 @@ pub(super) struct State {
     sidebar_confirming: bool,
     /// While the user chooses another shortcut for the search window.
     search_shortcut: Option<search_window_card::Recorder>,
+    downloads: download_page::Model,
     web_searches: pair_list::Editing<oriel_core::web_search::WebSearch>,
     commands: pair_list::Editing<oriel_core::custom_command::CustomCommand>,
     custom_actions: pair_list::Editing<oriel_core::custom_action::CustomAction>,
@@ -395,6 +403,9 @@ pub(super) fn frame_geometry(width: i32, height: i32, dpi: u32) -> CaptionGeomet
     g
 }
 fn dispatch_message(msg: &MSG) -> bool {
+    if dialogs::pre_translate(msg) {
+        return true;
+    }
     // WM_QUIT bypasses the input and timer filters in PeekMessageW.
     if msg.message == WM_QUIT {
         return false;
@@ -473,6 +484,7 @@ pub(super) fn run(
             advanced: advanced_page::Model::new(shared.paths.clone()),
             sidebar_confirming: false,
             search_shortcut: None,
+            downloads: Default::default(),
             web_searches: Default::default(),
             commands: Default::default(),
             custom_actions: Default::default(),
@@ -633,6 +645,9 @@ pub(super) fn run(
         }
         Ok(())
     })();
+    if download_page::program::active() {
+        dialogs::close(false);
+    }
     let skip_destroy = with(|s| s.hidden_for_exit).unwrap_or(false) || hub::process_exiting();
     if skip_destroy {
         with(State::stop_scroll_timer);
@@ -760,9 +775,11 @@ impl State {
         self.settle_scroll();
         self.stop_recording_search_shortcut();
         let first = self.navigation.visit(page);
+        self.visit_browsers(page);
         self.forget_sidebar_prompt();
         if first {
             let mut controls = match page {
+                Page::Downloads => self.downloads.build(&self.settings),
                 Page::Sidebar => sidebar_page::build(&self.settings, self.sidebar_confirming),
                 Page::Appearance => {
                     self.appearance_assets
@@ -826,6 +843,11 @@ impl State {
             self.visit_opensource();
         }
         self.opensource.native_sync = true;
+        if page == Page::Downloads {
+            self.visit_download_programs();
+            downloads::history();
+            self.sync_downloads();
+        }
         if first && page == Page::Search {
             self.decorate_pages();
         }
@@ -903,6 +925,15 @@ impl State {
                 #[cfg(not(feature = "release"))]
                 if i == Page::Gallery as usize {
                     gallery::relocalize(&mut page.controls);
+                }
+                if i == Page::Downloads as usize {
+                    self.downloads.preserve(&page.controls);
+                    self.downloads.rebuild(
+                        &mut page.controls,
+                        &self.settings,
+                        (self.navigation.page == Page::Downloads)
+                            .then_some((&mut self.focus, &mut self.pressed)),
+                    );
                 }
                 if i == Page::Sidebar as usize {
                     page.controls = sidebar_page::build(&self.settings, self.sidebar_confirming);
@@ -1072,8 +1103,19 @@ impl State {
         let width = (self.width - self.nav_width() - 44.).max(1.);
         let level = self.level;
         let density = oriel_core::view_mode::Metrics::from_settings(&self.settings).spacing;
+        let download_page = self.navigation.page == Page::Downloads;
         let recommended_page = self.navigation.page == Page::Recommended;
         let arrange = |page: &PageState| {
+            if download_page {
+                return download_page::layout(
+                    &page.controls,
+                    &page.text,
+                    &widths,
+                    width,
+                    level,
+                    density,
+                );
+            }
             if recommended_page {
                 return recommended::layout(&page.controls, &page.text, width, level, density);
             }
@@ -1281,7 +1323,13 @@ impl State {
                 )?,
             });
         }
-        self.prepare_controls()
+        self.prepare_controls()?;
+        if self.navigation.page == Page::Downloads {
+            let page = self.pages[Page::Downloads as usize].as_mut().unwrap();
+            self.downloads
+                .prepare_visible(page, &self.engine, self.level)?;
+        }
+        Ok(())
     }
     /// Shape once before positioning native EDITs. Paint and hit-testing then use
     /// the same cached card layout, including measured side-by-side buttons.
@@ -1298,6 +1346,13 @@ impl State {
         let index = self.navigation.page as usize;
         let page = self.pages[index].as_ref().unwrap();
         if page.text.len() != page.controls.len() {
+            if self.navigation.page == Page::Downloads {
+                let width = (self.width - self.nav_width() - 44.).max(1.);
+                let page = self.pages[index].as_mut().unwrap();
+                return self
+                    .downloads
+                    .prepare(page, &self.engine, width, self.level);
+            }
             let text = page
                 .controls
                 .iter()
@@ -1778,6 +1833,17 @@ impl State {
     }
     fn commit_edit(&mut self, page: Page, index: usize, text: String) {
         let start = Instant::now();
+        if page == Page::Downloads {
+            let id = self.pages[page as usize]
+                .as_ref()
+                .and_then(|p| p.controls.get(index))
+                .map(|c| c.id.as_str());
+            if let Some(id @ (download_page::PROGRAM_PORT | download_page::PROGRAM_SECRET)) = id {
+                let id = id.to_owned();
+                self.edit_program(&id, text);
+                return;
+            }
+        }
         if let Some(c) = self.pages[page as usize]
             .as_mut()
             .and_then(|p| p.controls.get_mut(index))
@@ -2034,6 +2100,13 @@ impl State {
                 if let Kind::Combo(c) = &mut c.kind {
                     c.open = false;
                 }
+            }
+            if self.navigation.page == Page::Downloads {
+                let target = match self.focus {
+                    Focus::Control(i) => Some(Target::Control(i)),
+                    _ => None,
+                };
+                self.leave_inline(target);
             }
         } else {
             match self.focus {
@@ -2547,6 +2620,21 @@ fn drain(hwnd: HWND) {
                     }
                 });
             }
+            Message::BrowserSetup => {
+                with(State::show_browser_setup);
+            }
+            Message::DownloadSite(host) => {
+                with(|s| s.show_download_site(host));
+            }
+            Message::Download(no, update) => {
+                with(|s| {
+                    if s.no == no {
+                        s.download_update(update)
+                    }
+                });
+            }
+            Message::DownloadProgramOpen(path) => download_page::program::open(hwnd, path),
+            Message::DownloadProgramAction => download_page::program::receive(),
             Message::PickPath { no, id } => actions::pick_path(hwnd, no, &id),
             Message::Close { force } => {
                 with(|s| s.force_close = force);
@@ -2699,6 +2787,9 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         return result;
     }
     match msg {
+        downloads::UPDATE => {
+            with(State::sync_downloads);
+        }
         WM_SETTINGS_WINDOW => drain(hwnd),
         config_backup::WM_BACKUP_DONE => {
             if let Some(no) = with(|s| s.no) {
@@ -2755,6 +2846,9 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             if frame_pump::due(hwnd).as_slice().contains(&TIMER_SCROLL) {
                 with(|s| s.scroll_frame(ScrollDriver::Pump));
             }
+        }
+        WM_TIMER if wp.0 == download_page::BROWSER_TIMER => {
+            with(State::poll_browsers);
         }
         WM_TIMER if wp.0 == TIMER_SCROLL => {
             with(|s| s.scroll_frame(ScrollDriver::Timer));
@@ -2840,6 +2934,9 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             uia::auxiliary::invalidate();
             with(|s| {
                 s.active = wp.0 & 0xffff != WA_INACTIVE as usize;
+                if s.active && s.navigation.page == Page::Advanced {
+                    s.refresh_key_helper(None);
+                }
                 if !s.active {
                     s.stop_recording_search_shortcut();
                 }
@@ -2865,6 +2962,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
             });
         }
+        WM_COMMAND => native_edit::download_changed(wp, lp),
         WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
             return appearance::edit_brush_background(wp, crate::theme::palette().bg_layer2)
         }
@@ -2879,6 +2977,9 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
             // SAFETY: read modifier state only.
             let alt = unsafe { GetKeyState(VK_MENU.0 as i32) } < 0;
+            if wp.0 == VK_F2.0 as usize && !alt && with(State::inline_f2) == Some(true) {
+                return LRESULT(0);
+            }
             if let Some(key) = native_key(wp.0 as u16, shift, alt) {
                 with(|s| {
                     if !s.accent_key(key, shift) {
@@ -2962,6 +3063,7 @@ pub(super) fn message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             );
         }
         WM_DESTROY => {
+            platform::kill_timer(hwnd, download_page::BROWSER_TIMER);
             with(State::stop_scroll_timer);
             frame_pump::forget(hwnd);
             uia::destroy(hwnd);
@@ -3012,11 +3114,23 @@ fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let mut capture = false;
     let mut release = false;
     if msg == WM_SETCURSOR {
-        let hand = with(|s| s.hover.is_some() && !s.disabled_shortcut(s.hover)).unwrap_or(false);
-        if lp.0 as u16 as u32 == HTCLIENT && hand {
+        let cursor_id = with(|s| {
+            if let Some(Target::Control(i)) = s.hover {
+                if s.page()
+                    .controls
+                    .get(i)
+                    .is_some_and(|c| download_page::editable(&c.id))
+                {
+                    return Some(IDC_IBEAM);
+                }
+            }
+            (s.hover.is_some() && !s.disabled_shortcut(s.hover)).then_some(IDC_HAND)
+        })
+        .flatten();
+        if let Some(id) = cursor_id.filter(|_| lp.0 as u16 as u32 == HTCLIENT) {
             // SAFETY: load shared system cursor without changing physical pointer position.
             unsafe {
-                if let Ok(cursor) = LoadCursorW(None, IDC_HAND) {
+                if let Ok(cursor) = LoadCursorW(None, id) {
                     SetCursor(cursor);
                 }
             }
@@ -3053,6 +3167,11 @@ fn pointer(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 s.keyboard = false;
                 s.request_tooltip(None);
                 s.pressed = hit;
+                if s.navigation.page == Page::Downloads {
+                    // A blur can remove an error row. Keep the pressed id so
+                    // a different button moving under the pointer cannot fire.
+                    s.leave_inline(hit);
+                }
                 capture = true;
                 if let Some(Target::Control(i)) = s.pressed {
                     s.focus = Focus::Control(i);

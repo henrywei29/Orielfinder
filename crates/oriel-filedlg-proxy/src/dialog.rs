@@ -131,6 +131,12 @@ unsafe fn read_text(p: PCWSTR) -> Result<String> {
     // SAFETY: the caller supplies terminated UTF-16 for the duration of the setter.
     unsafe { p.to_string() }.map_err(|_| E_INVALIDARG.into())
 }
+fn on_file_ok_accepts(hr: HRESULT) -> bool {
+    // Chromium registers a sink that leaves OnFileOk unimplemented. Like the
+    // system dialog, treat that as no objection and keep asking the other sinks.
+    hr == S_OK || hr == E_NOTIMPL
+}
+
 impl Dialog {
     fn state(&self) -> Result<RefMut<'_, State>> {
         self.state.try_borrow_mut().map_err(|_| E_UNEXPECTED.into())
@@ -199,7 +205,7 @@ impl Dialog {
                             let invoke = sink.vtable().OnFileOk;
                             invoke(sink.as_raw(), public.as_raw())
                         };
-                        if hr != S_OK {
+                        if !on_file_ok_accepts(hr) {
                             let rejected = self.state()?.accepted.take();
                             drop(rejected);
                             hr.ok()?;

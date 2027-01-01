@@ -30,6 +30,8 @@ pub(super) struct Layout {
     pub jump: BoxDip,
     pub arrow: BoxDip,
     pub new_folder: BoxDip,
+    pub rename: BoxDip,
+    pub delete: BoxDip,
     pub native: BoxDip,
     pub side: BoxDip,
     pub splitter: BoxDip,
@@ -106,17 +108,20 @@ impl Layout {
         let back = nav(8., 8. + control);
         let up = nav(back[2] + 4., back[2] + 4. + control);
         let new_folder = nav(up[2] + 4., up[2] + 4. + control);
+        let rename = nav(new_folder[2] + 4., new_folder[2] + 4. + control);
+        let delete = nav(rename[2] + 4., rename[2] + 4. + control);
         let min_side = (new_folder[2] + 8.).max(136.);
         let max_side = (w - 260.).clamp(min_side, 360.);
         let side_width = side_width
             .unwrap_or_else(|| default_side_width(m))
             .clamp(min_side, max_side);
+        let address_left = side_width.max(delete[2] + 8.);
         // Keep at least 100 DIP of editable path even with a long native label.
         let native_w = (labels.native + 16.)
             .max(68.)
-            .min((w - side_width - 114.).max(0.));
+            .min((w - address_left - 114.).max(0.));
         let native = nav(w - 8. - native_w, w - 8.);
-        let address = nav(side_width, native[0] - 6.);
+        let address = nav(address_left, native[0] - 6.);
         let bottom = h - 2. * control - 16.;
         let list_top = top + 26. + z;
         let col = |a, b| [a, top, b, list_top];
@@ -151,6 +156,8 @@ impl Layout {
             jump,
             arrow,
             new_folder,
+            rename,
+            delete,
             native,
             side: [0., top, side_width, bottom],
             splitter: [side_width - 4., top, side_width + 4., bottom],

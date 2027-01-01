@@ -54,15 +54,19 @@ pub(super) fn serve_session_pipe(name: &str) -> io::Result<()> {
         return Err(invalid());
     }
     let caller = Caller::connect(name)?;
-    answer(&caller, |request| super::show(request, &caller))
+    answer(&caller, |request, reply| {
+        super::show(request, &caller, reply)
+    })
 }
+
+pub(super) type Reply<'a> = dyn FnMut(PickerResponse) -> io::Result<()> + 'a;
 
 /// Returns when the caller has read the answer.
 pub(super) fn answer(
     mut caller: &Caller,
-    show: impl FnOnce(PickerRequest) -> io::Result<PickerResponse>,
+    show: impl FnOnce(PickerRequest, &mut Reply<'_>) -> io::Result<()>,
 ) -> io::Result<()> {
-    match exchange(&mut caller, show).and_then(|()| caller.flush()) {
+    match exchange(&mut caller, show) {
         // The program was closed, so nobody waits for the answer.
         Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         answered => answered,
@@ -71,7 +75,7 @@ pub(super) fn answer(
 
 pub(super) fn exchange(
     pipe: &mut (impl Read + Write),
-    show: impl FnOnce(PickerRequest) -> io::Result<PickerResponse>,
+    show: impl FnOnce(PickerRequest, &mut Reply<'_>) -> io::Result<()>,
 ) -> io::Result<()> {
     pipe.write_all(&[PICKER_READY])?;
     let request =
@@ -81,8 +85,19 @@ pub(super) fn exchange(
         file_name: request.initial_file_name.clone(),
         file_type_index: request.file_type_index.max(1),
     };
-    let response = show(request).unwrap_or(fallback);
-    write_frame(pipe, &response.to_json_string())
+    // The proxy re-enables its owner as soon as it receives this frame. Send it
+    // while the picker is alive. Never append a fallback to a partial frame.
+    let mut sent = false;
+    let result = show(request, &mut |response| {
+        sent = true;
+        write_frame(pipe, &response.to_json_string())?;
+        pipe.flush()
+    });
+    if sent {
+        return result;
+    }
+    write_frame(pipe, &fallback.to_json_string())?;
+    pipe.flush()
 }
 
 fn user_acl() -> Result<HSTRING> {

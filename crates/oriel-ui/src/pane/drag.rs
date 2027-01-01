@@ -284,7 +284,7 @@ struct Session {
 pub(crate) struct Drag {
     pub(crate) press: Option<Press>,
     /// Paths of a drag to start (taken by the window layer).
-    pub(crate) start: Option<Vec<PathBuf>>,
+    pub(crate) start: Option<DragStart>,
     /// Our own `SHDoDragDrop` is running.
     pub(crate) source: bool,
     pub(crate) archive_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -301,6 +301,11 @@ pub(crate) struct Drag {
     /// Dev smoke: the programmatic drop to run (window layer).
     #[cfg(not(feature = "release"))]
     pub(crate) test: Option<TestDrop>,
+}
+
+pub(crate) enum DragStart {
+    Selection(Vec<PathBuf>),
+    Download(PathBuf),
 }
 /// Dev smoke: a drop driven through the registered `IDropTarget`.
 #[cfg(not(feature = "release"))]
@@ -367,7 +372,7 @@ impl Pane<'_> {
         self.hide_tooltip(ctx);
         self.cancel_miller_open(ctx);
         self.interaction_model_mut().double_click = Default::default();
-        self.w.drag.start = Some(paths);
+        self.w.drag.start = Some(DragStart::Selection(paths));
         true
     }
     /// The selection to drag (view order, nested rows included; no focus check).

@@ -240,7 +240,7 @@ fn pane_name(p: &PaneState) -> String {
 fn body(p: &PaneState, column: u32) -> ([f32; 4], f32) {
     match kind(p) {
         ViewKind::Home => (p.home_page.rect, 1.0),
-        ViewKind::Recycle => (p.recycle.rect, 1.0),
+        ViewKind::Recycle => (p.recycle.body(), 1.0),
         ViewKind::Disk => (disk(p).map(|d| d.page.layout.list).unwrap_or_default(), 1.0),
         ViewKind::Log => (p.log_page.list_rect(), 1.0),
         ViewKind::Miller => (
@@ -321,6 +321,9 @@ pub(super) fn data(app: &mut App, id: Node) -> Result<Data> {
             name,
             screen(bounds, origin, scale),
         ));
+    }
+    if matches!(id.kind, Kind::Group { .. }) {
+        return group_data(p, id, origin);
     }
     if id.kind == Kind::Header && id.view == ViewKind::Home {
         let rect = p
@@ -745,6 +748,60 @@ fn home_children(page: &crate::pane::home_page::HomePage, id: Node, keys: &[u32]
     rows
 }
 
+// A viewport can contain only headers. Realize display rows, leaving grid
+// coordinates, selection and file commands in the original item space.
+fn grouped_rows(p: &PaneState, id: Node) -> Vec<Node> {
+    use crate::views::details::RowKind;
+    let details = &p.views.details;
+    let m = &p.model;
+    let visible = details.visible_rows();
+    if visible.is_empty() {
+        return Vec::new();
+    }
+    let end = (visible.end + 2).min(m.indices.len() + m.groups.len());
+    (visible.start.saturating_sub(2)..end)
+        .filter_map(|r| match details.row_kind(r) {
+            RowKind::Header(i) => Some(Node {
+                kind: Kind::Group {
+                    index: i as u32,
+                    revision: m.text_generation,
+                },
+                ..id
+            }),
+            RowKind::Item(i) => m
+                .indices
+                .get(i)
+                .map(|&key| id.row(key, row_expands(m, key))),
+        })
+        .collect()
+}
+
+fn group_data(p: &PaneState, id: Node, origin: [f64; 2]) -> Result<Data> {
+    let Kind::Group { index, revision } = id.kind else {
+        return Err(UNAVAILABLE.into());
+    };
+    // Renames can regroup items without invalidating held file providers.
+    let m = &p.model;
+    let i = index as usize;
+    let group = m
+        .groups
+        .get(i)
+        .filter(|_| revision == m.text_generation)
+        .ok_or_else(|| Error::from_hresult(UNAVAILABLE))?;
+    let details = &p.views.details;
+    let bounds = details.body();
+    let height = details.columns.row_height;
+    let top = (bounds[1] + (group.start + i) as f32 * height - details.y.position).round();
+    let rect = clipped([bounds[0], top, bounds[2], top + height], bounds);
+    let parent = Node {
+        kind: Kind::View(id.view),
+        ..id
+    };
+    let mut d = Data::new(Some(parent), group.header(), screen(rect, origin, 1.0));
+    d.expanded = Some(!m.group_collapsed(i));
+    Ok(d)
+}
+
 pub(super) fn children(app: &mut App, id: Node) -> Result<Vec<Node>> {
     if id == Node::ROOT {
         let mut positions = chrome::roots(app);
@@ -775,11 +832,15 @@ pub(super) fn children(app: &mut App, id: Node) -> Result<Vec<Node>> {
                     ..id
                 });
             }
-            out.extend(
-                realized(p, id.column)
-                    .into_iter()
-                    .map(|key| row_node(p, id.column, key)),
-            );
+            if view == ViewKind::Details && !p.model.groups.is_empty() {
+                out.extend(grouped_rows(p, id));
+            } else {
+                out.extend(
+                    realized(p, id.column)
+                        .into_iter()
+                        .map(|key| row_node(p, id.column, key)),
+                );
+            }
             out
         }
         Kind::Header if id.view == ViewKind::Home => Vec::new(),
@@ -1242,6 +1303,31 @@ mod tests {
     use super::*;
     use oriel_fs::{Entry, FolderListing, Timings};
     #[test]
+    fn recycle_bounds_exclude_header_and_both_scrollbars() {
+        use crate::pane::{browse::StartupLoad, recycle_view::fake};
+        let load = StartupLoad {
+            loader: oriel_fs::FolderLoader::new(|_| {}).unwrap(),
+            results: std::sync::mpsc::channel().1,
+            wake: Default::default(),
+            generation: 0,
+            path: "D:/test".into(),
+            initial_error: None,
+            fallback: None,
+        };
+        let mut pane = PaneState::new(PaneId(1), None, &Default::default(), load, Arc::default());
+        pane.location = Location::RecycleBin;
+        pane.recycle.set_items(fake::items(100), vec![]);
+        pane.recycle
+            .layout([10., 20., 310., 220.], Default::default());
+        let (bounds, _) = body(&pane, 0);
+        assert_eq!(bounds, [10., 44., 296., 206.]);
+        pane.recycle.bench_scroll(5.);
+        let row = clipped(pane.recycle.row_rect(0), bounds);
+        assert_eq!(row[1], bounds[1]);
+        assert_eq!(row[2], bounds[2]);
+    }
+
+    #[test]
     fn uia_recent_heading_precedes_cards_without_reusing_favorite_id() {
         use oriel_core::{settings::SettingsStore, view_mode::Metrics};
         let store = SettingsStore::new(&Default::default(), Default::default());
@@ -1280,6 +1366,63 @@ mod tests {
         store.clear_recent_folders();
         layout(&mut page);
         assert_eq!(home_children(&page, view, &[0]), [view.row(0, false)]);
+    }
+    #[test]
+    fn details_groups_uia_reports_expansion_even_with_no_items_left() {
+        use crate::pane::browse::StartupLoad;
+        let load = StartupLoad {
+            loader: oriel_fs::FolderLoader::new(|_| {}).unwrap(),
+            results: std::sync::mpsc::channel().1,
+            wake: Default::default(),
+            generation: 0,
+            path: "D:/test".into(),
+            initial_error: None,
+            fallback: None,
+        };
+        let mut settings = oriel_core::settings::Settings::default();
+        settings.set_object_string("DetailsViewSort", "ExplicitGroupBy", "Name");
+        let mut p = PaneState::new(
+            PaneId(1),
+            Some(ViewMode::Details),
+            &settings,
+            load,
+            Arc::default(),
+        );
+        p.model.set_listing(Arc::new(FolderListing {
+            entries: ["a.txt", "b.txt"]
+                .into_iter()
+                .map(|n| Entry::new(n.encode_utf16().collect(), 0, 1, 0).unwrap())
+                .collect(),
+            directory_mtime: 0,
+            timings: Timings::default(),
+        }));
+        p.views
+            .details
+            .layout(&p.model, [20., 10., 240., 200.], 96, Default::default());
+        let id = Node {
+            view: ViewKind::Details,
+            kind: Kind::View(ViewKind::Details),
+            ..Node::ROOT
+        };
+        let before = grouped_rows(&p, id);
+        assert_eq!(before.len(), 4);
+        let first = group_data(&p, before[0], [0., 0.]).unwrap();
+        assert_eq!(first.name, "A (1)");
+        assert_eq!(first.expanded, Some(true));
+        assert!(matches!(before[1].kind, Kind::Row { key: 0, .. }));
+        for i in 0..2 {
+            assert!(p.model.toggle_group(i));
+        }
+        p.views.details.refresh(&p.model);
+        assert!(group_data(&p, before[0], [0., 0.]).is_err());
+        let after = grouped_rows(&p, id);
+        assert_eq!(after.len(), 2);
+        let a = group_data(&p, after[0], [0., 0.]).unwrap();
+        let b = group_data(&p, after[1], [0., 0.]).unwrap();
+        assert_eq!((a.expanded, b.expanded), (Some(false), Some(false)));
+        assert_eq!(a.rect[3], b.rect[1]);
+        assert_eq!(b.name, "B (1)");
+        assert!(!b.offscreen);
     }
     #[test]
     fn uia_details_inline_expansion_is_only_for_folder_rows() {

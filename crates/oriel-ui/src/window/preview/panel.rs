@@ -12,12 +12,83 @@ const PAD: f32 = 12.0;
 const CARD: f32 = 76.0;
 const ROW: f32 = 24.0;
 const LABEL: f32 = 72.0;
+const COMMIT_ROW: usize = 9;
 fn label_column_width(measured: f32, inner: f32) -> f32 {
     (measured + 12.).min(inner * 0.45)
 }
 
 #[cfg(test)]
 mod localisation_tests {
+    use super::*;
+
+    #[test]
+    fn git_display_preview_matches_path_and_current_language() {
+        let mut state = State::new(&Settings::default());
+        state.git_commit_path = Some("current".into());
+        state.git_commit = Some(oriel_fs::git::LastCommit {
+            when: "4102444800".into(),
+            subject: "a|b".into(),
+            author: "fixture".into(),
+        });
+        let current = std::path::Path::new("current");
+        assert_eq!(
+            state.commit_value(current, &crate::strings::EN),
+            "just now · a|b · fixture"
+        );
+        assert_eq!(
+            state.commit_value(current, &crate::strings::ZH),
+            "刚刚 · a|b · fixture"
+        );
+        assert!(state
+            .commit_value(std::path::Path::new("old"), &crate::strings::ZH)
+            .is_empty());
+    }
+
+    #[test]
+    fn git_display_only_overflowing_commit_values_get_a_wrapped_tip() {
+        let engine = TextEngine::new().unwrap();
+        let mut state = State::new(&Settings::default());
+        state.rect = Some([100., 0., 260., 500.]);
+        state.prepare(&engine, &crate::strings::EN);
+        state.scroll = 10.;
+        let y = state.rows_top() - state.scroll + 2.;
+        let text = "3 days ago · a|b · fixture ".repeat(20);
+        let layout = |s: &str| {
+            engine
+                .layout(
+                    &s.encode_utf16().collect::<Vec<_>>(),
+                    32767.,
+                    ROW,
+                    TextStyle::Name,
+                    false,
+                )
+                .unwrap()
+        };
+        let layouts = state.layouts.as_mut().unwrap();
+        layouts.label_width = 60.;
+        layouts.rows[0] = Some((layout("Type"), layout(&text)));
+        layouts.rows[COMMIT_ROW] = Some((layout("Last commit"), layout(&text)));
+        let width = layouts.rows[COMMIT_ROW].as_ref().unwrap().1.width();
+        layouts.prepare_commit_tip(&engine, &text, 76., 1.);
+        assert!(layouts.commit_tip.as_ref().unwrap().height() > 4. * 20.);
+        assert!(!state.hover_metadata([180., y]));
+        assert!(state.hover_metadata([180., y + ROW]));
+        assert_eq!(
+            state.layouts.as_ref().unwrap().hovered,
+            Some(MetadataTip::Commit)
+        );
+        assert!(state.hover_metadata([248., y + ROW]));
+        let layouts = state.layouts.as_mut().unwrap();
+        layouts.prepare_commit_tip(&engine, &text, width, 1.);
+        assert!(layouts.commit_tip.is_none());
+        assert!(!state.hover_metadata([180., y + ROW]));
+        assert!(state.hover_metadata([120., y + ROW]));
+        assert_eq!(
+            state.layouts.as_ref().unwrap().hovered,
+            Some(MetadataTip::Label(COMMIT_ROW))
+        );
+    }
+
     #[test]
     fn l10n_metadata_labels_grow_but_leave_room_for_values() {
         assert_eq!(super::label_column_width(120., 400.), 132.);
@@ -49,6 +120,12 @@ pub(in crate::window) struct ScrollDrag {
     grab: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MetadataTip {
+    Label(usize),
+    Commit,
+}
+
 pub(super) struct Layouts {
     width: f32,
     name: Option<TextLayout>,
@@ -60,10 +137,31 @@ pub(super) struct Layouts {
     widest_label: f32,
     label_width: f32,
     label_tips: [Option<TextLayout>; 10],
-    hovered_label: Option<usize>,
+    commit_tip: Option<TextLayout>,
+    hovered: Option<MetadataTip>,
     hash: Option<(TextLayout, TextLayout)>,
     hash_icons: Option<(TextLayout, TextLayout)>,
     office: Option<office::Card>,
+}
+
+impl Layouts {
+    fn prepare_commit_tip(&mut self, engine: &TextEngine, text: &str, available: f32, scale: f32) {
+        self.commit_tip = self.rows[COMMIT_ROW]
+            .as_ref()
+            .filter(|(_, value)| value.width() > available)
+            .and_then(|_| {
+                // A commit can be longer than the four lines used for a label.
+                engine
+                    .preview_layout_scaled(
+                        &text.encode_utf16().collect::<Vec<_>>(),
+                        400.,
+                        false,
+                        true,
+                        scale,
+                    )
+                    .ok()
+            });
+    }
 }
 
 pub(super) struct AccessibleMetadata {
@@ -74,11 +172,11 @@ pub(super) struct AccessibleMetadata {
 }
 
 impl State {
-    fn hover_metadata_label(&mut self, point: [f32; 2]) -> bool {
+    fn hover_metadata(&mut self, point: [f32; 2]) -> bool {
         let next = self.rect.and_then(|[left, top, right, bottom]| {
             let layouts = self.layouts.as_ref()?;
             if point[0] < left + PAD
-                || point[0] >= (left + PAD + layouts.label_width).min(right - PAD)
+                || point[0] >= right - PAD
                 || point[1] < top
                 || point[1] >= bottom
             {
@@ -87,11 +185,13 @@ impl State {
             let mut y = top - self.scroll + self.rows_top();
             for (index, row) in layouts.rows.iter().enumerate() {
                 if let Some((label, _)) = row {
-                    if point[1] >= y
-                        && point[1] < y + ROW
-                        && label.width() > layouts.label_width - 12.
-                    {
-                        return Some(index);
+                    if point[1] >= y && point[1] < y + ROW {
+                        if point[0] < left + PAD + layouts.label_width {
+                            return (label.width() > layouts.label_width - 12.)
+                                .then_some(MetadataTip::Label(index));
+                        }
+                        return (index == COMMIT_ROW && layouts.commit_tip.is_some())
+                            .then_some(MetadataTip::Commit);
                     }
                     y += ROW;
                 }
@@ -101,8 +201,8 @@ impl State {
         let Some(layouts) = &mut self.layouts else {
             return false;
         };
-        let changed = layouts.hovered_label != next;
-        layouts.hovered_label = next;
+        let changed = layouts.hovered != next;
+        layouts.hovered = next;
         changed
     }
     fn metadata_label_width(&self) -> f32 {
@@ -479,17 +579,20 @@ impl State {
         ]
     }
 
+    fn commit_value(&self, path: &std::path::Path, strings: &Strings) -> String {
+        self.git_commit
+            .as_ref()
+            .filter(|_| self.git_commit_path.as_deref() == Some(path))
+            .map(|commit| commit.text(strings.lang()))
+            .unwrap_or_default()
+    }
+
     pub(super) fn prepare(&mut self, engine: &TextEngine, strings: &Strings) {
-        if let Some(result) = &mut self.result {
-            let value = self
-                .git_commit
-                .as_ref()
-                .filter(|_| self.git_commit_path.as_ref() == Some(&result.request.target.path))
-                .map(|c| format!("{} · {} · {}", c.when, c.subject, c.author))
-                .unwrap_or_default();
-            if result.values[9] != value {
-                result.values[9] = value;
-                self.layouts = None;
+        // A new preview, commit or language invalidates the layouts.
+        if let (None, Some(result)) = (&self.layouts, &self.result) {
+            let value = self.commit_value(&result.request.target.path, strings);
+            if let Some(result) = &mut self.result {
+                result.values[COMMIT_ROW] = value;
             }
         }
         let Some([left, _, right, _]) = self.rect else {
@@ -533,12 +636,14 @@ impl State {
             widest_label: 0.0,
             label_width: 0.0,
             label_tips: std::array::from_fn(|_| None),
-            hovered_label: None,
+            commit_tip: None,
+            hovered: None,
             hash: None,
             hash_icons: None,
             office: None,
         });
         layouts.width = width;
+        layouts.hovered = None;
         layouts.office = self.office.and_then(|status| {
             office::Card::new(
                 engine,
@@ -709,6 +814,12 @@ impl State {
                 }
             }
             layouts.label_width = label_column_width(layouts.widest_label, inner);
+            layouts.prepare_commit_tip(
+                engine,
+                &result.values[COMMIT_ROW],
+                inner - layouts.label_width,
+                reading,
+            );
             for (label, _) in layouts.rows.iter().flatten() {
                 let _ = label.set_width((layouts.label_width - 12.).max(1.));
             }
@@ -963,14 +1074,19 @@ impl State {
         }
         frame.unclip();
         if let Some(layouts) = &self.layouts {
-            if let Some(index) = layouts.hovered_label {
-                if let Some(text) = &layouts.label_tips[index] {
+            if let Some(tip) = layouts.hovered {
+                let split = left + PAD + layouts.label_width;
+                let (index, text, start, end) = match tip {
+                    MetadataTip::Label(i) => (i, &layouts.label_tips[i], left + PAD, split),
+                    MetadataTip::Commit => (COMMIT_ROW, &layouts.commit_tip, split, right - PAD),
+                };
+                if let Some(text) = text {
                     let rows_before = layouts.rows[..index].iter().filter(|r| r.is_some()).count();
                     let y = top - self.scroll + self.rows_top() + rows_before as f32 * ROW;
                     super::super::tooltip::draw(
                         frame,
                         text,
-                        [left + PAD, y, left + PAD + layouts.label_width, y + ROW],
+                        [start, y, end, y + ROW],
                         [right, bottom],
                         false,
                     );
@@ -2067,7 +2183,7 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
             with_app(|a| {
                 let mut dirty = false;
                 for pane in a.win.panes.iter_mut() {
-                    dirty |= pane.preview.hover_metadata_label([-1., -1.]);
+                    dirty |= pane.preview.hover_metadata([-1., -1.]);
                 }
                 changed(a, dirty);
             });
@@ -2084,7 +2200,7 @@ pub(in crate::window) fn message(hwnd: HWND, msg: u32, lp: LPARAM) -> Option<LRE
                     };
                 let mut dirty = false;
                 for pane in a.win.panes.iter_mut() {
-                    dirty |= pane.preview.hover_metadata_label(point);
+                    dirty |= pane.preview.hover_metadata(point);
                 }
                 changed(a, dirty);
             });

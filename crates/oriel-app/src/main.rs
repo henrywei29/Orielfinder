@@ -30,6 +30,9 @@ fn run() -> io::Result<ExitCode> {
     let clock = ProcessClock::new()?;
     let main_entered = clock.elapsed();
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if matches!(args.as_slice(), [op] if op == "--remove-key-helper") {
+        return Ok(window::uninstall_key_helper().into());
+    }
     if let Some(code) = window::run_crash_dump_helper(&args) {
         return Ok(ExitCode::from(code));
     }
@@ -179,6 +182,14 @@ fn run() -> io::Result<ExitCode> {
         Launch::ThisPc => Request {
             kind: RequestKind::Open,
             path: wide(oriel_core::launch::THIS_PC_CLSID),
+        },
+        Launch::None if cli.download_site.is_some() => Request {
+            kind: RequestKind::Open,
+            path: wide(&format!(
+                "{}:{}",
+                oriel_core::cli::OPEN_DOWNLOADS,
+                cli.download_site.as_deref().unwrap_or_default()
+            )),
         },
         Launch::None | Launch::Delegate(_) => Request::activate(),
     };

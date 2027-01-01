@@ -438,6 +438,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn imp070_sidebar_gaps_follow_the_panel_and_protect_its_controls() {
+        use crate::window::caption::Rows;
+        let mut side = SidebarState::new(&Settings::default());
+        let mut rows = Rows::default();
+        rows.update(
+            &Demo::new((960, 600), 144),
+            crate::command_bar::BarLayout::compute(
+                [0.; 4],
+                crate::command_bar::BarMode::FolderOrHome,
+                false,
+            ),
+        );
+        let mut check = |s: &SidebarState| {
+            let cols = s.hit_columns(960, 600, 144);
+            let x = cols.sidebar.right - 2;
+            let splitter = cols.splitter;
+            rows.update_sidebar(s, cols);
+            assert_eq!(rows.hit(Hit::Client, x, 13, false), Hit::Caption);
+            assert_eq!(rows.hit(Hit::Client, x, 13, true), Hit::Client);
+            assert_eq!(rows.hit(Hit::Top, x, 1, false), Hit::Top);
+            assert_eq!(rows.hit(Hit::Maximize, x, 13, false), Hit::Maximize);
+            assert_eq!(rows.hit(Hit::Client, x, 130, false), Hit::Client);
+            if splitter.right > splitter.left {
+                assert_eq!(
+                    rows.hit(Hit::Caption, splitter.left, 13, false),
+                    Hit::Client
+                );
+            }
+            let layout = s.layout(400.);
+            for button in [SideHit::Toggle, SideHit::Home, SideHit::TagDot(2)] {
+                if let Some([l, t, r, b]) = layout.visible_rect(button) {
+                    let x = ((l + r) * 0.75) as i32;
+                    let y = ((t + b) * 0.75) as i32;
+                    assert_eq!(rows.hit(Hit::Caption, x, y, false), Hit::Client);
+                }
+            }
+        };
+        check(&side);
+        side.reveal.state.configure(true, true, false);
+        check(&side);
+        side.reveal.state.keyboard();
+        check(&side);
+        side.reveal.state.escape(0.);
+        side.reveal.state.tick(75., true);
+        check(&side);
+    }
+
+    #[test]
     fn sidebar_overlay_claims_hits_without_moving_the_file_list() {
         let mut s = SidebarState::new(&Settings::default());
         assert!(s.pinned() && !s.collapsed() && !s.icons_only() && !s.overlay());

@@ -77,7 +77,7 @@ if (Test-Path -LiteralPath $payload) {
     Remove-Item -LiteralPath $payload -Recurse -Force
 }
 [IO.Directory]::CreateDirectory($payload) | Out-Null
-foreach ($file in @($identityMap.bins.Dev) + @($identityMap.proxy.Dev, 'pdfium.dll', 'otterzip_ffi.dll')) {
+foreach ($file in @($identityMap.bins.Dev) + @($identityMap.keyHelper.Dev, $identityMap.proxy.Dev, 'pdfium.dll', 'otterzip_ffi.dll')) {
     Copy-Item -LiteralPath (Join-Path $binDir $file) -Destination $payload
 }
 $proxy32 = Join-Path $binDir $identityMap.proxy32.Dev
@@ -127,6 +127,7 @@ $defines = @(
     "/DHubClass=$($dev.hub_class)", "/DExitMessage=$($dev.exit_for_update)",
     "/DThumbsExe=$($identityMap.bins[1].Dev)", "/DPdfExe=$($identityMap.bins[2].Dev)",
     "/DOfficeExe=$($identityMap.bins[3].Dev)", "/DDataRoot=$DataRoot", "/DTempRoot=$TempRoot",
+    "/DBrowserExe=$($identityMap.bins[4].Dev)",
     "/DArchivePrefix=$($dev.archive_staging_prefix)", "/DArchiveOpen=$($dev.archive_open_dir)",
     "/DArchivePreview=$($dev.archive_preview_dir)"
 )

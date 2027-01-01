@@ -193,6 +193,11 @@ impl App {
             .and_then(|wake| wake.result.lock().ok()?.take());
         if let Some((totals, elapsed)) = result {
             self.sidebar.bin_running = false;
+            // An older query may have sampled the bin before it was emptied.
+            if std::mem::take(&mut self.sidebar.bin_again) {
+                self.request_sidebar_totals();
+                return;
+            }
             let ms = elapsed.as_secs_f64() * 1000.0;
             match totals {
                 Ok(totals) => {
@@ -218,9 +223,6 @@ impl App {
                     );
                     error(&self.diag, &format!("sidebar bin totals: {e:?}"));
                 }
-            }
-            if std::mem::take(&mut self.sidebar.bin_again) {
-                self.request_sidebar_totals();
             }
         }
     }

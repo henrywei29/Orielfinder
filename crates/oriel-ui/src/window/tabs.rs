@@ -232,6 +232,17 @@ impl Pane<'_> {
     }
 }
 
+fn strip_bounds(g: &CaptionGeometry, scale: f32, fullscreen: bool) -> (f32, f32) {
+    use crate::workspace::geometry::{MIN_TAB_WIDTH, NEW_TAB_RESERVE};
+
+    let left = g.caption.left as f32 / scale + 8.0;
+    let right = g.buttons[0].left as f32 / scale;
+    // Give up the drag space before clipping the last visible tab or the +.
+    let spare = right - left - (MIN_TAB_WIDTH + NEW_TAB_RESERVE) as f32;
+    let gap = if fullscreen { 0. } else { spare.clamp(0., 60.) };
+    (left, right - gap)
+}
+
 impl App {
     pub(super) fn layout_tabs(&mut self, reveal_active: bool) {
         uia::chrome::invalidate_surface(uia::chrome::Surface::Tabs);
@@ -244,10 +255,10 @@ impl App {
             return;
         }
         let scale = self.g.dpi().max(96.0) / 96.0;
-        let right = self.geometry.buttons[0].left as f32 / scale;
+        let (left, right) = strip_bounds(&self.geometry, scale, FULLSCREEN.get());
         let compute = |scroll| {
             StripLayout::compute(
-                self.geometry.caption.left as f32 / scale + 8.0,
+                left,
                 right,
                 self.win.panes.tabs.len(),
                 self.win.panes.active_tab,
@@ -1355,6 +1366,36 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imp070_reserves_caption_space_without_hiding_the_last_tab_or_plus() {
+        for dpi in [96, 120, 144, 192] {
+            let scale = dpi as f32 / 96.;
+            let g = caption_geometry(1400, 720, dpi, 210);
+            let (left, right) = strip_bounds(&g, scale, false);
+            assert_eq!(right, g.buttons[0].left as f32 / scale - 60.);
+            let layout = StripLayout::compute(left, right, 50, 49, f32::MAX, dpi);
+            assert!(layout.tabs[49][2] <= layout.tab_viewport()[2] + 0.001);
+            assert_eq!(layout.hit(right - 19., 20.), Some(StripHit::New));
+            for dragging in [false, true] {
+                let rects = layout.physical_rects(dragging);
+                let x = g.buttons[0].left - (59. * scale) as i32;
+                assert_eq!(hit_test(&g, x, 20, false, &rects), Hit::Caption);
+            }
+            let full = caption_geometry_with(1400, 720, dpi, 210, true);
+            assert_eq!(strip_bounds(&full, scale, true).1, 1400. / scale);
+        }
+    }
+
+    #[test]
+    fn imp070_narrow_strip_yields_to_one_tab_and_plus() {
+        for (available, expected) in [(50, 50), (98, 98), (135, 98), (158, 98), (300, 240)] {
+            let g = caption_geometry(8 + available + 138, 600, 96, 0);
+            let (left, right) = strip_bounds(&g, 1., false);
+            assert_eq!(right - left, expected as f32);
+        }
+    }
+
     fn pane(path: &str) -> PaneState {
         let (_, results) = mpsc::channel();
         let loader = oriel_fs::FolderLoader::new(|_| {}).unwrap();

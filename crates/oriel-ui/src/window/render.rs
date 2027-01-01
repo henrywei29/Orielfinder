@@ -313,6 +313,7 @@ impl App {
             inject,
         ) {
             Ok(()) => {
+                caption::publish(self, bar);
                 self.nav_popup.painted(&self.diag);
                 if self.theme_painted_generation != self.appearance.generation {
                     self.theme_painted_generation = self.appearance.generation;

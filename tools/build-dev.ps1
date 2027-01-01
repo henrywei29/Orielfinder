@@ -52,13 +52,21 @@ try {
     if ($entry.Count -ne 1 -or (Get-FileHash -LiteralPath $otter.FullName -Algorithm SHA256).Hash -ne $entry[0].Substring(0, 64)) {
         throw 'Vendored OtterZip DLL failed SHA256SUMS verification.'
     }
-    & cargo build --release --locked --offline -p oriel-app -p oriel-thumbhost -p oriel-pdfhost -p oriel-officehost -p oriel-filedlg-proxy
-    if ($LASTEXITCODE -ne 0) { throw 'Dev build failed.' }
+    & cargo build --release --locked --offline -p oriel-keyhelper
+    if ($LASTEXITCODE -ne 0) { throw 'Dev keyboard helper build failed.' }
     $metadata = & cargo metadata --format-version 1 --no-deps --locked --offline
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed.' }
     $targetDir = ($metadata | ConvertFrom-Json).target_directory
     . (Join-Path $PSScriptRoot 'build-support\identity-map.ps1')
-    $bins = $identityMap.bins + @($identityMap.proxy)
+    $helper = Join-Path $targetDir "release\$($identityMap.keyHelper.Cargo)"
+    $oldHelperHash = $env:ORIEL_KEYHELPER_SHA256
+    try {
+        $helperHash = (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash
+        $env:ORIEL_KEYHELPER_SHA256 = $helperHash
+        & cargo build --release --locked --offline -p oriel-app -p oriel-thumbhost -p oriel-browserhost -p oriel-pdfhost -p oriel-officehost -p oriel-filedlg-proxy
+        if ($LASTEXITCODE -ne 0) { throw 'Dev build failed.' }
+    } finally { $env:ORIEL_KEYHELPER_SHA256 = $oldHelperHash }
+    $bins = $identityMap.bins + @($identityMap.keyHelper, $identityMap.proxy)
     $target32 = 'i686-pc-windows-msvc'
     $lib32 = & rustc --print target-libdir --target $target32
     if ($LASTEXITCODE -ne 0) { throw 'Cannot locate the x86 Rust target.' }
@@ -112,6 +120,7 @@ try {
             }
         }
     }
+    Assert-KeyHelperPair $exe.FullName (Join-Path $binDir $identityMap.keyHelper.Dev) $helperHash
     # M10 packaging must verify and copy PDFium beside the release host as well.
     $pdfiumCopy = Join-Path $targetDir 'release/pdfium.dll'
     Copy-Item -LiteralPath $pdfium.FullName -Destination $pdfiumCopy -Force

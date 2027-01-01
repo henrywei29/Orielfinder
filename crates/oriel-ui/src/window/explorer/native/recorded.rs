@@ -23,7 +23,7 @@ impl Recorded {
         let claimed = Arc::new(AtomicBool::new(false));
         let (send, page) = mpsc::channel();
         let (theirs, lease) = (claimed.clone(), candidate.lease.clone());
-        let opened = SystemTime::now() - candidate.age - BEFORE_SHOW;
+        let opened = SystemTime::now() - candidate.shown.elapsed() - BEFORE_SHOW;
         // Without the thread the channel closes and the normal path carries on.
         let _ = thread::Builder::new()
             .name("oriel-explorer-recent".into())

@@ -167,8 +167,10 @@ fn handles_of(process: &Child) -> u32 {
 
 #[test]
 fn the_running_program_goes_on_and_keeps_nothing_of_the_dialogs() {
-    const FIRST_DIALOGS: usize = 3;
-    const MORE_DIALOGS: u32 = 10;
+    // Three dialogs can finish in a second, while the app is still starting.
+    // Allow time for both app startup and Windows' first-use loading to finish.
+    const WARMUP_DIALOGS: u32 = 30;
+    const MEASURED_DIALOGS: u32 = 40;
     let fixture = Fixture::new();
     let scope = new_scope();
     let mut run = fixture.start_in_scope(&scope, "tab:state");
@@ -179,13 +181,12 @@ fn the_running_program_goes_on_and_keeps_nothing_of_the_dialogs() {
         dialog.wait_until_closed();
     };
 
-    // The first ones load what Windows then keeps for the whole process.
-    (0..FIRST_DIALOGS).for_each(|_| open_and_end_caller());
+    (0..WARMUP_DIALOGS).for_each(|_| open_and_end_caller());
     let before = handles_of(&run.child);
-    (0..MORE_DIALOGS).for_each(|_| open_and_end_caller());
-    // Threads that are just ending still have a few. One per dialog would be too many.
+    (0..MEASURED_DIALOGS).for_each(|_| open_and_end_caller());
+    // Let exiting threads release their handles. One leak per dialog must still fail.
     wait("the handles are closed", || {
-        handles_of(&run.child) < before + MORE_DIALOGS
+        handles_of(&run.child) < before + MEASURED_DIALOGS
     });
     assert!(exists(run.hwnd()), "the main window is still there");
     run.close();

@@ -1,0 +1,53 @@
+{
+  "title": {
+    "message": "OrielFolder · Downloads"
+  },
+  "choose": {
+    "message": "Escolher pasta para este site"
+  },
+  "downloadWithOriel": {
+    "message": "Baixar com OrielFolder"
+  },
+  "allowTakeover": {
+    "message": "Permitir que o OrielFolder assuma os downloads"
+  },
+  "offline": {
+    "message": "Sem conexão com o OrielFolder"
+  },
+  "change": {
+    "message": "Alterar"
+  },
+  "empty": {
+    "message": "Sem histórico"
+  },
+  "downloadsFolder": {
+    "message": "Pasta “Downloads”"
+  },
+  "allowAllQuestion": {
+    "message": "Permitir que o OrielFolder assuma os downloads de todos os sites?"
+  },
+  "allowAll": {
+    "message": "Permitir todos"
+  },
+  "later": {
+    "message": "Agora não"
+  },
+  "stopTakeover": {
+    "message": "Não assumir este site"
+  },
+  "pauseOnce": {
+    "message": "Pausar desta vez"
+  },
+  "pauseAlways": {
+    "message": "Pausar sempre"
+  },
+  "notTakenOver": {
+    "message": "Não assumido"
+  },
+  "resumeTakeover": {
+    "message": "Voltar a assumir"
+  },
+  "clickAgain": {
+    "message": "Um arquivo ainda em download só passa para o navegador se você clicar nele de novo na página."
+  }
+}

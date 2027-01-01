@@ -1,0 +1,53 @@
+{
+  "title": {
+    "message": "OrielFolder · ダウンロード"
+  },
+  "choose": {
+    "message": "このサイトのフォルダーを選択"
+  },
+  "downloadWithOriel": {
+    "message": "OrielFolder でダウンロード"
+  },
+  "allowTakeover": {
+    "message": "ダウンロードの引き継ぎを許可"
+  },
+  "offline": {
+    "message": "OrielFolder に接続できません"
+  },
+  "change": {
+    "message": "変更"
+  },
+  "empty": {
+    "message": "履歴はありません"
+  },
+  "downloadsFolder": {
+    "message": "「ダウンロード」フォルダー"
+  },
+  "allowAllQuestion": {
+    "message": "すべてのサイトのダウンロードを OrielFolder に引き継ぎますか？"
+  },
+  "allowAll": {
+    "message": "すべて許可"
+  },
+  "later": {
+    "message": "後で"
+  },
+  "stopTakeover": {
+    "message": "このサイトの引き継ぎを停止"
+  },
+  "pauseOnce": {
+    "message": "今回だけ停止"
+  },
+  "pauseAlways": {
+    "message": "今後も停止"
+  },
+  "notTakenOver": {
+    "message": "引き継がない"
+  },
+  "resumeTakeover": {
+    "message": "引き継ぎを再開"
+  },
+  "clickAgain": {
+    "message": "ダウンロード中のファイルをブラウザーに移すには、ページでもう一度クリックしてください。"
+  }
+}

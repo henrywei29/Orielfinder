@@ -251,6 +251,12 @@ pub static REGISTRY: &[CommandEntry] = &[
         &["Ctrl+`", "Ctrl+'"]
     ),
     entry!(
+        "span.window.downloadLink",
+        Window,
+        Command::DownloadLink,
+        &[]
+    ),
+    entry!(
         "span.window.settings",
         Window,
         Command::OpenSettings(None),
@@ -667,6 +673,12 @@ pub static REGISTRY: &[CommandEntry] = &[
         "span.settings.open.search",
         SettingsSection,
         Command::OpenSettings(Some(crate::controls::Page::Search)),
+        &[]
+    ),
+    entry!(
+        "span.settings.open.downloads",
+        SettingsSection,
+        Command::OpenSettings(Some(crate::controls::Page::Downloads)),
         &[]
     ),
     entry!(

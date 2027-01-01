@@ -1,0 +1,64 @@
+:root {
+  color-scheme: light dark;
+  --back: light-dark(#ffffff, #2b2b2b);
+  --text: light-dark(#1b1b1b, #ffffff);
+  --soft: light-dark(#5f5f5f, #c5c5c5);
+  --line: light-dark(#e5e5e5, #444444);
+  --edge: light-dark(#d8d8d8, #555555);
+  --hover: light-dark(#0000000f, #ffffff1a);
+  --bar: light-dark(#1668dc, #4ea1ff);
+  --good: light-dark(#0f7b0f, #6ccb5f);
+  --bad: light-dark(#c42b1c, #ff99a4);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  width: 360px; margin: 0; padding: 12px 16px; background: var(--back); color: var(--text);
+  font: 14px/20px "Segoe UI Variable Text", "Microsoft YaHei UI", system-ui, sans-serif;
+}
+/* The browser cuts the bubble off at 600 pixels. */
+#downloads { max-height: 440px; margin: 0 -16px; padding: 0 16px; overflow-y: auto }
+#note { color: var(--soft) }
+#note:not(:empty) { padding: 4px 0 }
+
+.row + .row { margin-top: 14px }
+.row.can-drag { user-select: none }
+.top { display: flex; align-items: center; gap: 2px; min-height: 28px }
+.name { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px }
+.gone .name { color: var(--soft); text-decoration: line-through }
+.detail { color: var(--soft); font-size: 13px }
+.good { color: var(--good) }
+.bad { color: var(--bad) }
+.track { height: 4px; margin-top: 8px; border-radius: 2px; background: var(--line); overflow: hidden }
+.bar { height: 100%; border-radius: 2px; background: var(--bar) }
+.unknown .bar { width: 30%; animation: travel 1.5s linear infinite }
+@keyframes travel { from { transform: translateX(-100%) } to { transform: translateX(334%) } }
+@media (prefers-reduced-motion: reduce) { .unknown .bar { animation: none } }
+
+button { border: 0; border-radius: 5px; background: none; color: inherit; font: inherit }
+button:hover:enabled { background: var(--hover) }
+button:disabled { opacity: .5 }
+.glyph { font: 15px/28px "Segoe Fluent Icons", "Segoe MDL2 Assets"; text-align: center }
+button.glyph { flex: none; width: 30px; height: 28px; padding: 0 }
+.text { flex: none; padding: 3px 12px; border: 1px solid var(--edge); font-size: 13px }
+
+#site { display: flex; align-items: center; gap: 8px; margin: 12px -16px 0; padding: 10px 16px 0; border-top: 1px solid var(--line); font-size: 13px }
+#place { flex: 1; min-width: 0; overflow-wrap: anywhere }
+#folders { display: inline-block; color: var(--soft); white-space: pre-line }
+#stop { anchor-name: --stop; font-size: 11px }
+/* It floats over the bubble, above the cross. Where that has no room, it opens below. */
+#stop-menu {
+  position-anchor: --stop; position-area: top span-left; position-try-fallbacks: flip-block;
+  inset: auto; margin: 4px 0; padding: 4px; border: 1px solid var(--edge); border-radius: 7px;
+  background: var(--back); color: inherit; box-shadow: 0 4px 14px #00000038;
+}
+/* Without downloads the bubble is too low for the menu, so it grows downwards while the menu is open. */
+body:has(#note:not(:empty)) #stop-menu { position-area: bottom span-left; position-try-fallbacks: none }
+body:has(#note:not(:empty)):has(#stop-menu:popover-open) { padding-bottom: 90px }
+#stop-menu button { display: block; width: 100%; padding: 5px 12px; font-size: 13px; text-align: left }
+#site-note { color: var(--soft); font-size: 13px }
+#site-note:not(:empty) { margin-top: 6px }
+.answers { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px }
+.main { border-color: transparent; background: light-dark(#1668dc, #4ea1ff); color: light-dark(#ffffff, #101010) }
+.main:hover:enabled { background: light-dark(#1259bd, #6bb1ff) }
+#allow-takeover { width: 100%; margin-top: 12px }

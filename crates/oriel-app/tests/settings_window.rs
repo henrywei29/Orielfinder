@@ -30,13 +30,47 @@ use windows::Win32::{
 // Take the guard before creating Run so its child is reaped before the guard is dropped.
 static DEV_RUNS: RwLock<()> = RwLock::new(());
 
+fn assert_licence_text(display: &str, source: &str) {
+    // Each original line must consume at least one display line, even when
+    // empty. Only continuations may start with extra indentation.
+    let mut lines = display.split("\r\n");
+    for (index, original) in source.split("\r\n").enumerate() {
+        let mut remaining = original;
+        let mut part = lines.next().expect("missing licence line");
+        if part == original {
+            continue;
+        }
+        // Numbered clauses in this licence wrap under the first word.
+        let body = original.trim_start_matches(' ');
+        let first_word = body
+            .split_once(". ")
+            .filter(|(number, _)| number.parse::<u32>().is_ok())
+            .map_or(body, |(_, clause)| clause);
+        let padding = " ".repeat(original.len() - first_word.len());
+        while part != remaining {
+            assert!(!part.is_empty(), "unexpected break on line {}", index + 1);
+            remaining = remaining
+                .strip_prefix(part)
+                .unwrap_or_else(|| panic!("licence text changed on line {}", index + 1));
+            part = lines
+                .next()
+                .expect("truncated licence text")
+                .strip_prefix(&padding)
+                .expect("wrong continuation indent");
+        }
+    }
+    assert!(lines.next().is_none(), "extra licence text");
+}
+
 #[test]
 fn licence_edit_is_prepared_hidden_and_reused_on_first_visit() {
     use windows::Win32::{
         Foundation::RECT,
         UI::{
             Controls::{EM_GETFIRSTVISIBLELINE, EM_GETSEL, EM_LINESCROLL, EM_SETSEL},
-            WindowsAndMessaging::{GetGUIThreadInfo, GetWindowRect, GUITHREADINFO, WM_GETTEXT},
+            WindowsAndMessaging::{
+                GetGUIThreadInfo, GetWindowRect, GUITHREADINFO, WM_GETTEXT, WM_GETTEXTLENGTH,
+            },
         },
     };
     let _guard = DEV_RUNS.read().unwrap_or_else(|e| e.into_inner());
@@ -91,7 +125,6 @@ fn licence_edit_is_prepared_hidden_and_reused_on_first_visit() {
     let manifest = oriel_core::third_party::Manifest::load(&root).unwrap();
     assert_eq!(source["selected"], manifest.entries[0].component);
     let expected = manifest.text(&root, 0).unwrap();
-    let mut text = vec![0u16; expected.encode_utf16().count() + 1];
     let mut info = GUITHREADINFO {
         cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
         ..Default::default()
@@ -104,14 +137,17 @@ fn licence_edit_is_prepared_hidden_and_reused_on_first_visit() {
         assert!(IsWindowVisible(edit).as_bool());
         GetGUIThreadInfo(GetWindowThreadProcessId(tool, None), &mut info).unwrap();
         assert_eq!(info.hwndFocus, edit);
-        // WM_GETTEXT is marshalled by User32 and the buffer outlives the call.
+        // Display-only breaks and indents make the EDIT longer than the source.
+        let length = SendMessageW(edit, WM_GETTEXTLENGTH, WPARAM(0), LPARAM(0)).0 as usize;
+        let mut text = vec![0u16; length + 1];
         let n = SendMessageW(
             edit,
             WM_GETTEXT,
             WPARAM(text.len()),
             LPARAM(text.as_mut_ptr() as _),
         );
-        assert_eq!(String::from_utf16(&text[..n.0 as usize]).unwrap(), expected);
+        assert_eq!(n.0 as usize, length);
+        assert_licence_text(&String::from_utf16(&text[..length]).unwrap(), &expected);
         assert_eq!(line(), 0);
         SendMessageW(edit, EM_SETSEL, WPARAM(1), LPARAM(4));
         SendMessageW(edit, EM_LINESCROLL, WPARAM(0), LPARAM(3));

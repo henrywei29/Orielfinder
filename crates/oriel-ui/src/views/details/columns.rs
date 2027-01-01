@@ -19,6 +19,27 @@ pub const AUTOFIT_MAX: f32 = 800.0;
 /// Half width of the divider grab zone (DIP, the spec's 8 px drag area).
 const GRAB: f32 = 4.0;
 
+// The first four priorities are user-specified, independent of display order.
+pub(super) const SHRINK_ORDER: [Column; COUNT] = [
+    Column::Name,
+    Column::Size,
+    Column::Type,
+    Column::Modified,
+    Column::Location,
+    Column::ColorTag,
+    Column::CloudStatus,
+    Column::Git,
+];
+
+#[derive(Clone, Copy)]
+pub(super) enum WidthMode {
+    /// Normal layout fits preferred widths in this pane's current shrink order.
+    Fit([Column; COUNT]),
+    /// During a divider drag, use the physical pixel widths on screen at press
+    /// time, updated only for the column following the pointer.
+    Resize([f32; COUNT]),
+}
+
 /// Discriminants index every per-column array (`Layout::widths`, row caches).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Column {
@@ -220,8 +241,9 @@ impl Preferences {
         }
     }
     pub fn layout(&self, viewport: f32, dpi: u32, row_dip: f32) -> Layout {
-        let scale = dpi.max(96) as f32 / 96.0;
-        let gap = (2.0 * scale).round();
+        self.layout_with(viewport, dpi, row_dip, WidthMode::Fit(SHRINK_ORDER))
+    }
+    pub(super) fn visible_columns(&self) -> Vec<Column> {
         let mut visible: Vec<Column> = self
             .order
             .iter()
@@ -232,18 +254,46 @@ impl Preferences {
         if visible.is_empty() {
             visible.push(Column::Name);
         }
+        visible
+    }
+    fn preferred_widths(&self, visible: &[Column], scale: f32) -> [f32; COUNT] {
         let mut widths = [0.0; COUNT];
-        let mut fixed = 0.0;
-        for &c in &visible {
-            if let Some(w) = self.width(c) {
-                widths[c.index()] = (w.max(c.min_width()) * scale).round();
-                fixed += widths[c.index()];
+        for &c in visible {
+            let dip = self.width(c).unwrap_or(c.min_width());
+            widths[c.index()] = (dip.max(c.min_width()) * scale).round();
+        }
+        widths
+    }
+    pub(super) fn layout_with(
+        &self,
+        viewport: f32,
+        dpi: u32,
+        row_dip: f32,
+        mode: WidthMode,
+    ) -> Layout {
+        let scale = dpi.max(96) as f32 / 96.0;
+        let gap = (2.0 * scale).round();
+        let visible = self.visible_columns();
+        let gaps = gap * (visible.len() - 1) as f32;
+        let (widths, total, shrunk) = match mode {
+            WidthMode::Resize(widths) => (widths, widths.iter().sum::<f32>() + gaps, false),
+            WidthMode::Fit(order) => {
+                let mut widths = self.preferred_widths(&visible, scale);
+                let mut total = widths.iter().sum::<f32>() + gaps;
+                let shrunk = total > viewport;
+                if shrunk {
+                    let minima = order
+                        .into_iter()
+                        .map(|c| (c.index(), (c.min_width() * scale).round()));
+                    total = shrink_to_fit(&mut widths, total, viewport, minima);
+                } else if self.name_width.is_none() && visible.contains(&Column::Name) {
+                    widths[Column::Name.index()] += viewport - total;
+                    total = viewport;
+                }
+                (widths, total, shrunk)
             }
-        }
-        let gaps = gap * visible.len().saturating_sub(1) as f32;
-        if visible.contains(&Column::Name) && self.name_width.is_none() {
-            widths[0] = (viewport - fixed - gaps).max((Column::Name.min_width() * scale).round());
-        }
+        };
+
         let mut starts = [0.0; COUNT];
         let mut x = 0.0;
         for &c in &visible {
@@ -251,7 +301,8 @@ impl Preferences {
             x += widths[c.index()] + gap;
         }
         Layout {
-            total: (x - gap).max(0.0),
+            total,
+            shrunk,
             visible,
             widths,
             starts,
@@ -273,12 +324,10 @@ impl Preferences {
             return false;
         }
         let width = dip.max(column.min_width()).round();
-        let slot = if column == Column::Name {
-            self.name_width.get_or_insert(width)
-        } else {
-            &mut self.widths[column.index()]
-        };
-        std::mem::replace(slot, width) != width
+        if column == Column::Name {
+            return self.name_width.replace(width) != Some(width);
+        }
+        std::mem::replace(&mut self.widths[column.index()], width) != width
     }
     /// Moves `source` before / after `target` (03 §5.4); false when nothing changes.
     pub fn move_column(&mut self, source: Column, target: Column, after: bool) -> bool {
@@ -423,6 +472,31 @@ pub fn parse_widths(text: &str) -> Vec<(Column, f32)> {
         .collect()
 }
 
+/// Narrow columns in order until they fit or reach their minima. Return the final total including gaps.
+pub(crate) fn shrink_to_fit(
+    widths: &mut [f32],
+    mut total: f32,
+    viewport: f32,
+    minima: impl Iterator<Item = (usize, f32)>,
+) -> f32 {
+    for (index, minimum) in minima {
+        let width = &mut widths[index];
+        if *width <= minimum {
+            continue;
+        }
+        let other = total - *width;
+        if other + minimum <= viewport {
+            // Keep the exact viewport edge. Re-summing a fractional width and
+            // a trailing gap can round up and create a spurious scrollbar.
+            *width = viewport - other;
+            return viewport;
+        }
+        *width = minimum;
+        total = other + minimum;
+    }
+    total
+}
+
 /// Physical pixel layout of the visible columns; arrays are indexed by `Column`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
@@ -432,6 +506,8 @@ pub struct Layout {
     pub starts: [f32; COUNT],
     /// Right edge of the last visible column (the filler takes the rest).
     pub total: f32,
+    /// Preferred widths exceeded the viewport, even with a stretching Name at minimum.
+    pub(super) shrunk: bool,
     pub row_height: f32,
     pub gap: f32,
     pub scale: f32,
@@ -503,6 +579,60 @@ pub fn shared(prefs: Preferences) -> Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shrink_one_pixel_at_a_time_in_priority_order() {
+        use Column::*;
+        let order = [
+            Name,
+            Size,
+            Type,
+            Modified,
+            Location,
+            ColorTag,
+            CloudStatus,
+            Git,
+        ];
+        for dpi in [96, 120, 144, 192] {
+            let scale = dpi as f32 / 96.;
+            for search_results in [false, true] {
+                for frozen in [false, true] {
+                    let mut prefs = Preferences {
+                        search_results,
+                        cloud_folder: true,
+                        ..Default::default()
+                    };
+                    prefs.toggle(Git);
+                    if frozen {
+                        prefs.set_width(Name, 320.);
+                    }
+                    let wide = prefs.layout(1400. * scale, dpi, 28.);
+                    let mut expected = wide.widths;
+                    let mut total = wide.total;
+                    for viewport in (0..total as u32).rev() {
+                        for column in order {
+                            let width = &mut expected[column.index()];
+                            if *width > (column.min_width() * scale).round() {
+                                *width -= 1.;
+                                total -= 1.;
+                                break;
+                            }
+                        }
+                        let layout = prefs.layout(viewport as f32, dpi, 28.);
+                        assert_eq!(layout.widths, expected, "dpi={dpi}, viewport={viewport}");
+                        assert_eq!(layout.total, total);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fractional_viewport_does_not_round_up_at_the_trailing_gap() {
+        let width = 512_f32.next_down();
+        let layout = Preferences::default().layout(width, 96, 28.);
+        assert_eq!(layout.total, width);
+    }
 
     #[test]
     fn cloud_status_layout_preserves_menu_and_saved_preferences() {

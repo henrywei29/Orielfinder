@@ -100,7 +100,7 @@ Disk_Failed	Error de análisis ({0})
 Disk_Files	Archivos: {0}
 Disk_Link	Enlace
 Disk_Map	Mapa de uso del disco
-HomeSearch	Buscar en Inicio
+HomeSearch	Buscar en este equipo
 Host	Host
 Icons	Iconos
 InvertSelection	Invertir selección
@@ -173,6 +173,7 @@ QuickLook_Title	Vista rápida
 RecycleBin_Emptied	Papelera vaciada
 RecycleBin_Empty	Vaciar papelera
 RecycleBin_EmptyState	La papelera está vacía
+RecycleBin_Emptying	Vaciando la papelera
 Refresh	Actualizar
 Register	Registrar
 RemotePath	Ruta remota
@@ -335,13 +336,29 @@ Ui_menu_cmd_9	Descendente
 Ui_menu_color_labels_1	Etiquetas de color
 Ui_menu_plain_path_copied_1	Ruta copiada
 Ui_menu_shell_action_failed_1	La acción ha fallado: {0}
-Ui_menu_shell_menu_busy_1	No se puede abrir el menú de Windows
+Ui_menu_shell_menu_busy_1	El menú de Windows aún se está cargando. Inténtelo de nuevo en unos instantes
 Ui_menu_shell_menu_failed_1	El menú de Windows ha fallado
+Ui_menu_shell_menu_loading_1	Cargando el menú de Windows…
 Ui_menu_sub_1	Ordenar por
 Ui_menu_sub_2	Etiquetas de color
 Ui_menu_terminal_failed_1	No se puede abrir el terminal ({0})
 Ui_mod_flyout_1	Repositorio
 Ui_mod_flyout_2	{0} archivos más
+GitJustNow	ahora mismo
+GitMinuteOne	hace {0} minuto
+GitMinuteFew	hace {0} minutos
+GitMinuteOther	hace {0} minutos
+GitHourOne	hace {0} hora
+GitHourFew	hace {0} horas
+GitHourOther	hace {0} horas
+GitDayOne	hace {0} día
+GitDayOther	hace {0} días
+GitMonthOne	hace {0} mes
+GitMonthFew	hace {0} meses
+GitMonthOther	hace {0} meses
+GitYearOne	hace {0} año
+GitYearFew	hace {0} años
+GitYearOther	hace {0} años
 Ui_mod_flyout_4	\n… +{0} más
 Ui_mod_text_1	Sin cambios
 Ui_mod_text_2	{0} cambios
@@ -782,6 +799,10 @@ Settings_ThemeLight	Claro
 Settings_ThemeDark	Oscuro
 Settings_KeysShelf	Bandeja
 Settings_ExplorerTakeover	Gestionar nuevas ventanas del Explorador
+Settings_KeyHelper	Usar atajos en ventanas de administrador
+Settings_KeyHelperCancelled	Se canceló la autorización del administrador.
+Settings_KeyHelperMismatch	Falta el asistente de atajos o no se pudo verificar.
+Settings_KeyHelperFailed	No se pudo cambiar el asistente. Autorice el cambio con su cuenta de administrador actual.
 Settings_ExplorerTakeoverNote	Establece OrielFolder como administrador de archivos predeterminado y regístralo para abrir archivos comprimidos. Gestiona los diálogos de abrir y guardar y las ventanas del Explorador que abren otras aplicaciones, conservando la selección. Al activarlo, elige OrielFolder para .zip, .rar y .7z en Aplicaciones predeterminadas de Windows. Al cerrar la ventana principal sigue en la bandeja del sistema. Al salir deja de gestionar ventanas.
 Settings_ExplorerTakeoverPartial	Solo se ha activado una parte. Pulsa «Reparar» en «Avanzado» para activar el resto.
 Settings_DefaultFMDevDisabled	Dev no puede cambiar las asociaciones de archivos predeterminadas.
@@ -1028,6 +1049,12 @@ Settings_ModifierShift	Shift
 Settings_ShelfSave	Guardar elementos de la bandeja
 Settings_NextExit	Guarda los elementos en la próxima salida y los restaura en el siguiente inicio.
 Settings_SkipOfficeTemporary	Omitir archivos temporales de Office al copiar
+Settings_VerifyAfterCopy	Verificar tras copiar
+Op_Verifying	Verificando
+Op_ContentMismatch	El contenido no coincide
+Op_VerifyReadFailed	No se puede leer el archivo para verificarlo
+Op_CopySourceChanged	El original cambió durante la copia
+Op_CopyFlushFailed	No se puede escribir la copia en el disco
 Settings_NextCopy	Se aplica a la próxima operación de copia.
 Settings_AutostartDescription	Iniciar {0} al iniciar sesión en Windows.
 Settings_AutostartReading	Leyendo estado de inicio automático…
@@ -1054,7 +1081,7 @@ Settings_BackupLater	Preferencias portátiles y espacios de trabajo con nombre. 
 Backup_Ready	Listo para exportar o importar un archivo de configuración.
 Backup_Working	Procesando…
 Backup_Exported	Exportado a {0}
-Backup_Imported	Se importaron {0} preferencias. Copia de seguridad: {1}
+Backup_Imported	Ajustes modificados: {0}. Espacios de trabajo añadidos: {1}, actualizados: {2}. Copia de seguridad: {3}
 Backup_Failed	Error: {0}
 Backup_TooLarge	El archivo de configuración supera los 8 MiB.
 Backup_NotJson	El archivo no es JSON UTF-8 válido.
@@ -1067,7 +1094,8 @@ Backup_SafetyFailed	No se pudo crear la copia de seguridad. No se importó nada.
 Backup_DialogFailed	No se pudo abrir el cuadro de archivo o de confirmación.
 Backup_JsonFilter	Archivos de configuración JSON (*.json)
 Backup_ConfirmHeading	Revisar importación de configuración
-Backup_ConfirmBody	Importar {0} preferencias y {1} espacios de trabajo. Las preferencias incluidas se sobrescribirán; los espacios solo se combinarán.
+Backup_ConfirmBody	Ajustes que cambiarán: {0}. Espacios de trabajo que se añadirán: {1}, que se actualizarán: {2}.
+Backup_NoChanges	No cambiarán los ajustes ni los espacios de trabajo.
 Backup_ConfirmImport	Importar
 Backup_Ignored	Ignorado (ya no compatible): {0}
 Backup_Adjusted	Ajustado: {0}
@@ -1100,9 +1128,9 @@ Settings_IndexRebuild	Reconstruir ahora
 Settings_IndexRebuildNote	Volver a examinar todas las carpetas raíz.
 Settings_IndexIdle	Índice: inactivo
 Settings_SearchWindow	Abrir la ventana de búsqueda con un atajo
-Settings_SearchWindowShortcut	Atajo
+Settings_SearchWindowShortcut	Combinación de teclas
 Settings_SearchWindowDoubleCtrl	Pulsar Ctrl dos veces
-Settings_SearchWindowFullScreen	No responder si hay una aplicación a pantalla completa
+Settings_SearchWindowFullScreen	No responder durante juegos a pantalla completa
 Settings_SearchWindowResetPosition	Restaurar posición predeterminada
 Settings_SearchWindowIgnoredPrograms	Programas ignorados
 Settings_SearchWindowAddProgram	Añadir programa…
@@ -1189,6 +1217,8 @@ Settings_NextPreview	Se aplica al abrir una vista previa de nuevo.
 Settings_IsolatedThumbs	Miniaturas aisladas (recomendado)
 Settings_IsolatedThumbsHybrid	El aislamiento de miniaturas se administra automáticamente.
 Settings_AdvancedLogs	Registros
+Settings_RecentStalls	Bloqueos recientes de la interfaz
+Settings_StallDuration	aprox. {0} ms
 Settings_AdvancedDumps	Volcados de error
 Settings_OpenLogs	Abrir carpeta de registros
 Settings_OpenDumps	Abrir carpeta de volcados de error
@@ -1415,3 +1445,108 @@ IconName_Sun	Sol
 IconName_Moon	Luna
 IconName_Fire	Llama
 IconName_Earth	Tierra
+Downloads_History	Historial de descargas
+Downloads_Organize	Organizar descargas por sitio
+Downloads_Takeover	Gestionar descargas del navegador
+Downloads_LeftToBrowser	Sitios que descarga el navegador
+Downloads_Sites	Reglas de sitios
+Downloads_Retention	Conservar historial
+Downloads_Attention	Hay descargas que requieren atención
+Downloads_Count	Descargas organizadas: {0}
+Downloads_Full	El historial está lleno
+Downloads_Storage	No se puede guardar el historial
+Downloads_Missing	No se encuentra la carpeta de descargas
+Downloads_Offline	Esperando unidad
+Downloads_Copy	Copiando
+Downloads_Waiting	En espera
+Downloads_Paused	En pausa
+Downloads_Done	Completado
+Downloads_Failed	Error
+Downloads_Cancelled	Cancelado
+Downloads_Recycling	Moviendo a la papelera
+Downloads_Recycled	En la papelera
+Downloads_Returned	Devuelto
+Downloads_Kept	Conservado
+Downloads_Unmarked	Falta la marca de seguridad de Windows. Puede que no se avise al abrir.
+Downloads_Busy	Archivo en uso. Inténtalo más tarde.
+Downloads_Space	Espacio insuficiente
+Downloads_Source	Original modificado o ausente
+Downloads_Changed	Copia modificada
+Downloads_Drive	No se reconoce la unidad original
+Downloads_Folder	Carpeta no disponible
+Downloads_Verify	No se puede verificar la copia
+Downloads_Restore	No se puede devolver
+Downloads_Recycle	No se puede enviar a la papelera
+Downloads_Write	No se puede escribir el archivo
+Downloads_Empty	No hay historial
+Downloads_Add	Añadir sitio
+Downloads_Site	Sitio web
+Downloads_Invalid	Escribe el nombre completo, como portal.test
+Downloads_Network	Elige una carpeta en un disco local o externo
+Downloads_Absent	Carpeta no encontrada
+Downloads_UseDrive	Usar esta unidad
+Downloads_Older	Organizar descargas anteriores
+Downloads_Select	Elegir archivos
+Downloads_Apply	Organizar selección
+Downloads_NoMatch	No hay archivos coincidentes
+Downloads_Rejected	No se pudo organizar
+Downloads_Days	{0} días
+Downloads_Folders	{0} carpetas
+Downloads_Up	Subir
+Downloads_Down	Bajar
+Downloads_Expand	Expandir
+Downloads_Collapse	Contraer
+Downloads_Monitor	No se puede supervisar la carpeta de descargas
+Downloads_Original	Original conservado
+
+Browser_Title	Extensiones del navegador
+Browser_Connected	Conectado
+Browser_CopyUrl	Copiar URL
+Browser_Copied	Copiada
+Browser_Copy	Copiar ubicación
+Browser_EdgeMode	Pega la URL en la barra de direcciones de Edge y activa «Modo para desarrolladores»
+Browser_ChromeMode	Pega la URL en la barra de direcciones de Chrome y activa «Modo Desarrollador»
+Browser_EdgeLoad	Pulsa «Cargar desempaquetado» y pega esta ubicación
+Browser_ChromeLoad	Pulsa «Cargar descomprimida» y pega esta ubicación
+Browser_SiteDataAccess	El acceso a los datos del sitio web solo se usa para descargar archivos que requieren iniciar sesión.
+Browser_Removed	Pega la URL en la barra de direcciones y quita la extensión
+Browser_PrepareFailed	No se pudieron preparar los archivos o registrar el conector
+Browser_RemoveFailed	No se pudo quitar el registro del navegador
+Downloader_Link	Descargar enlace
+Downloader_Concurrent	Descargas simultáneas
+Downloader_Program	Gestor de descargas
+Downloader_AddProgram	Añadir…
+Downloader_Executable	Programa
+Downloader_Arguments	Argumentos
+Downloader_ChooseExe	Selecciona un archivo .exe local.
+Downloader_ArgumentError	Escribe un argumento por línea e incluye {url}.
+Downloader_ProgramMissing	Programa no encontrado
+Downloader_Secret	Clave secreta
+Downloader_SecretRequired	Introduce la clave
+Downloader_NoProgress	Puedes descargar sin clave. El progreso no se muestra.
+Downloader_NotRunning	{0} no está abierto
+Downloader_WrongSecret	Clave incorrecta
+Downloader_Uncertain	No se pudo confirmar si {0} la recibió
+Downloader_HandedOff	Enviado a {0}
+Downloader_LikelyComplete	Posiblemente completado
+Downloader_MarkDone	Completado
+Downloader_FileNotFound	Archivo aún no encontrado
+Downloader_UseBuiltIn	Usar el integrado
+Downloader_SwitchWarning	Puede que {0} ya esté descargando el archivo. Usar el gestor integrado podría crear una copia adicional.
+Downloader_Limit	Límite de velocidad
+Downloader_Unlimited	Sin límite
+Downloader_Invalid	Introduce un enlace HTTP o HTTPS válido
+Downloader_Replace	Cambiar enlace
+Downloader_Expired	Enlace caducado
+Downloader_Queued	{0} en cola
+Downloader_Browser	Descarga en el navegador
+Downloader_BrowserWait	Esperando el inicio de sesión del navegador
+Downloader_ClickAgain	Vuelve a hacer clic en la descarga en el navegador
+Downloader_AttachmentBlocked	Windows ha bloqueado este archivo
+Downloader_Changed	El archivo cambió. ¿Descargar desde el principio?
+Downloader_Response	Respuesta no válida del servidor
+Downloader_Active	Descargando
+Downloader_Single	Cambia un enlace cada vez
+Downloader_Downloaded	Descargado
+Downloader_FileMissing	Archivo no encontrado
+Downloader_AlreadyThere	Ya está en la carpeta «{0}»

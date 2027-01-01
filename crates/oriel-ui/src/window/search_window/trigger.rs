@@ -7,12 +7,13 @@ use super::{
     double_ctrl::{DoubleCtrl, Input},
     full_screen,
     raw_input::{self, Device},
-    shortcut::{hot_key_modifiers, Shortcut},
+    shortcut::{hot_key_modifiers, Shortcut, Shortcuts},
 };
 use crate::{
     command::KeyChord,
     window::{
         hub::{self, hub_event},
+        key_helper::{self, Action},
         platform,
         settings_window::Message,
     },
@@ -42,6 +43,8 @@ use windows::{
 pub(in crate::window) const WM_SHORTCUT_CHANGED: u32 = WM_APP + 109;
 /// Ends a gesture that nobody finished.
 pub(in crate::window) const GESTURE_TIMER: usize = 0x5C01;
+pub(in crate::window) const GAMES_TIMER: usize = 0x5C10;
+const GAMES_REFRESH_MS: u32 = 5 * 60 * 1000;
 const HOT_KEY: i32 = 0x5C01;
 
 /// Nothing is registered before the first window is on the screen.
@@ -54,7 +57,6 @@ static TAKEN: AtomicBool = AtomicBool::new(false);
 enum Listening {
     #[default]
     Nothing,
-    Keyboard,
     HotKey(KeyChord),
     /// Leave the keys to the foreground program without clearing a conflict notice.
     Suspended,
@@ -81,7 +83,9 @@ impl Listening {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Wanted {
+    keyboard: bool,
     listening: Listening,
+    refresh_games: bool,
     /// Whether to notice that another program comes to the front.
     watch: bool,
 }
@@ -107,22 +111,23 @@ fn wanted(
     if !started || paused || !settings.search_window_enabled() {
         return Wanted::default();
     }
-    match Shortcut::from_setting(settings.search_window_shortcut()) {
-        Shortcut::DoubleCtrl => Wanted {
-            listening: Listening::Keyboard,
-            watch: false,
-        },
-        Shortcut::Keys(keys) => {
-            let programs = ignored_programs(settings, open);
-            let watch = !programs.is_empty();
-            let listening = if watch && in_front(&programs) {
-                Listening::Suspended
-            } else {
-                Listening::HotKey(keys)
-            };
-            Wanted { listening, watch }
-        }
+    let shortcuts = Shortcuts::read(settings);
+    let mut plan = Wanted {
+        keyboard: shortcuts.double_ctrl,
+        refresh_games: settings.search_window_ignore_fullscreen()
+            && (shortcuts.double_ctrl || shortcuts.keys.is_some()),
+        ..Wanted::default()
+    };
+    if let Some(keys) = shortcuts.keys {
+        let programs = ignored_programs(settings, open);
+        plan.watch = !programs.is_empty();
+        plan.listening = if plan.watch && in_front(&programs) {
+            Listening::Suspended
+        } else {
+            Listening::HotKey(keys)
+        };
     }
+    plan
 }
 
 /// The first window is on the screen, so this no longer slows down the start.
@@ -175,14 +180,29 @@ pub(in crate::window) fn follow_settings(hwnd: HWND) {
             ignored_in_front,
         )
     });
-    let result = TRIGGER.with_borrow_mut(|trigger| trigger.listen(hwnd, plan));
+    key_helper::listen(Action::Ctrl, plan.keyboard);
+    let result = TRIGGER.with_borrow_mut(|trigger| {
+        trigger.watch_games(hwnd, plan.refresh_games);
+        trigger.listen(hwnd, plan)
+    });
     if let Some(result) = result {
         report(plan.listening, result);
     }
 }
 
 pub(in crate::window) fn stop(hwnd: HWND) {
-    TRIGGER.with_borrow_mut(|trigger| trigger.listen(hwnd, Wanted::default()));
+    TRIGGER.with_borrow_mut(|trigger| {
+        trigger.watch_games(hwnd, false);
+        trigger.listen(hwnd, Wanted::default());
+    });
+}
+
+pub(in crate::window) fn on_games_timer() {
+    TRIGGER.with_borrow_mut(|trigger| {
+        if trigger.games_timer {
+            trigger.refresh_games();
+        }
+    });
 }
 
 pub(in crate::window) fn on_raw_input(hwnd: HWND, lparam: LPARAM) {
@@ -191,8 +211,31 @@ pub(in crate::window) fn on_raw_input(hwnd: HWND, lparam: LPARAM) {
     };
     // SAFETY: queries about the current message and a setting of Windows.
     let (at, limit) = unsafe { (GetMessageTime() as u32, GetDoubleClickTime()) };
+    if key_helper::skip_local_ctrl(at) {
+        return;
+    }
     let is_double = TRIGGER.with_borrow_mut(|trigger| trigger.input(hwnd, input, at, limit));
-    if is_double && !raw_input::another_key_is_down() {
+    if is_double && !raw_input::another_key_is_down() && key_helper::local(Action::Ctrl) {
+        handle_shortcut();
+    }
+}
+
+pub(in crate::window) fn reset_gesture(hwnd: HWND) {
+    TRIGGER.with_borrow_mut(|trigger| {
+        trigger.gesture = DoubleCtrl::default();
+        trigger.follow_gesture(hwnd, 0);
+    });
+}
+
+pub(in crate::window) fn helper_shortcut() {
+    if !hub::is_owner() || hub::process_exiting() || !STARTED.load(Ordering::SeqCst) {
+        return;
+    }
+    if hub::shared().is_some_and(|shared| {
+        let settings = shared.store.snapshot();
+        settings.search_window_enabled() && Shortcuts::read(&settings).double_ctrl
+    }) && !raw_input::another_key_is_down()
+    {
         handle_shortcut();
     }
 }
@@ -205,12 +248,17 @@ pub(in crate::window) fn on_gesture_timer(hwnd: HWND) {
 }
 
 pub(in crate::window) fn on_hot_key(id: usize) {
-    if id == HOT_KEY as usize {
+    if id == HOT_KEY as usize
+        && TRIGGER.with_borrow(|trigger| matches!(trigger.listening, Listening::HotKey(_)))
+    {
         handle_shortcut();
     }
 }
 
 fn handle_shortcut() {
+    if PAUSED.load(Ordering::SeqCst) {
+        return;
+    }
     let open = control::is_open();
     let reason = hub::shared().and_then(|shared| {
         let settings = shared.store.snapshot();
@@ -269,6 +317,9 @@ unsafe extern "system" fn foreground_changed(
 
 #[derive(Default)]
 struct Trigger {
+    games_timer: bool,
+    games_job: Option<std::thread::JoinHandle<()>>,
+    keyboard: bool,
     listening: Listening,
     hook: Option<HWINEVENTHOOK>,
     gesture: DoubleCtrl,
@@ -277,15 +328,49 @@ struct Trigger {
 }
 
 impl Trigger {
-    /// Does nothing without a change. After an error it listens to nothing, so that the next
-    /// change of a setting or of the program in front tries again.
+    fn watch_games(&mut self, hwnd: HWND, enabled: bool) {
+        // Settings and foreground changes must not postpone the next refresh.
+        if self.games_timer == enabled {
+            return;
+        }
+        if enabled {
+            self.games_timer = platform::set_timer(hwnd, GAMES_TIMER, GAMES_REFRESH_MS) != 0;
+            self.refresh_games();
+        } else {
+            platform::kill_timer(hwnd, GAMES_TIMER);
+            self.games_timer = false;
+        }
+    }
+
+    fn refresh_games(&mut self) {
+        if self
+            .games_job
+            .as_ref()
+            .is_some_and(|job| !job.is_finished())
+        {
+            return;
+        }
+        self.games_job = std::thread::Builder::new()
+            .name("oriel-search-games".into())
+            .spawn(full_screen::refresh_games)
+            .ok();
+    }
+
+    /// Retry failed registrations independently on the next change.
     fn listen(&mut self, hwnd: HWND, plan: Wanted) -> Option<Result<()>> {
+        if self.keyboard != plan.keyboard {
+            self.listen_for_ctrl(hwnd, plan.keyboard);
+        }
         self.watch_foreground(plan.watch);
         let previous = self.listening.switch_to(plan.listening)?;
-        self.stop(hwnd, previous);
+        if matches!(previous, Listening::HotKey(_)) {
+            // SAFETY: this thread has registered the key for its own window.
+            unsafe {
+                let _ = UnregisterHotKey(hwnd, HOT_KEY);
+            }
+        }
         let result = match plan.listening {
             Listening::Nothing | Listening::Suspended => Ok(()),
-            Listening::Keyboard => Device::Keyboard.listen(hwnd),
             Listening::HotKey(keys) => register_hot_key(hwnd, keys),
         };
         if result.is_err() {
@@ -326,23 +411,25 @@ impl Trigger {
         }
     }
 
-    fn stop(&mut self, hwnd: HWND, previous: Listening) {
-        match previous {
-            Listening::Nothing | Listening::Suspended => {}
-            Listening::Keyboard => {
-                let _ = Device::Keyboard.stop();
-                self.gesture = DoubleCtrl::default();
-                self.follow_gesture(hwnd, 0);
+    fn listen_for_ctrl(&mut self, hwnd: HWND, enabled: bool) {
+        if enabled {
+            if let Err(error) = Device::Keyboard.listen(hwnd) {
+                super::report_failure(&error.to_string());
+                return;
             }
-            // SAFETY: this thread has registered the key for its own window.
-            Listening::HotKey(_) => unsafe {
-                let _ = UnregisterHotKey(hwnd, HOT_KEY);
-            },
+        } else {
+            let _ = Device::Keyboard.stop();
+            self.gesture = DoubleCtrl::default();
+            self.follow_gesture(hwnd, 0);
         }
+        self.keyboard = enabled;
     }
 
     /// True if the user has pressed Ctrl twice.
     fn input(&mut self, hwnd: HWND, input: Input, at: u32, limit: u32) -> bool {
+        if !self.keyboard {
+            return false;
+        }
         let is_double = self.gesture.input(input, at, limit);
         self.follow_gesture(hwnd, limit);
         is_double
@@ -419,6 +506,28 @@ mod tests {
     }
 
     #[test]
+    fn refresh_the_game_list_only_when_shortcuts_can_use_it() {
+        for shortcut in ["DoubleCtrl", "Ctrl+Alt+K"] {
+            let mut settings = settings(true, shortcut);
+            let plan = |settings: &Settings| wanted(settings, true, false, false, |_| false);
+            assert!(plan(&settings).refresh_games);
+            settings.set_bool("SearchWindowIgnoreFullscreen", false);
+            assert!(!plan(&settings).refresh_games);
+        }
+    }
+
+    #[test]
+    fn both_off_leaves_search_enabled_without_any_listener() {
+        let mut settings = settings(true, "DoubleCtrl");
+        settings.set_string("SearchWindowShortcutMode", "None");
+        assert_eq!(
+            wanted(&settings, true, false, false, |_| false),
+            Wanted::default()
+        );
+        assert!(settings.search_window_enabled());
+    }
+
+    #[test]
     fn an_ignored_foreground_only_blocks_the_combination_while_search_is_closed() {
         let mut settings = settings(true, "Ctrl+Alt+K");
         settings.set_string("SearchWindowIgnoredProgramsJson", r#"["OrielFolder.exe"]"#);
@@ -439,7 +548,8 @@ mod tests {
             let plan = wanted(&settings, true, false, false, |_| {
                 panic!("unexpected lookup")
             });
-            assert_eq!(plan.listening, Listening::Keyboard);
+            assert!(plan.keyboard);
+            assert_eq!(plan.listening, Listening::Nothing);
             assert!(!plan.watch);
         }
     }
@@ -449,6 +559,7 @@ mod tests {
         for has_list in [false, true] {
             for ignored in [false, true] {
                 let plan = active("Ctrl+Alt+K", has_list, ignored);
+                assert!(!plan.keyboard);
                 assert_eq!(plan.watch, has_list);
                 let listening = if has_list && ignored {
                     Listening::Suspended
@@ -491,6 +602,39 @@ mod tests {
             changes,
             [(keys, Listening::Suspended), (Listening::Suspended, keys)]
         );
+    }
+
+    #[test]
+    fn both_listeners_survive_ignored_programs_and_only_the_failed_key_retries() {
+        let mut settings = configured(true, "Ctrl+Alt+K", true);
+        settings.set_string("SearchWindowShortcutMode", "Both");
+        let plan = |ignored| wanted(&settings, true, false, false, |_| ignored);
+        assert!(plan(true).keyboard);
+        assert_eq!(plan(true).listening, Listening::Suspended);
+        assert!(plan(false).keyboard);
+        assert!(matches!(plan(false).listening, Listening::HotKey(_)));
+        assert_eq!(
+            wanted(&settings, true, true, false, |_| false),
+            Wanted::default()
+        );
+
+        // Simulate an already registered keyboard. The invalid HWND takes no real keys.
+        let mut trigger = Trigger {
+            keyboard: true,
+            ..Trigger::default()
+        };
+        for _ in 0..2 {
+            let result = trigger.listen(
+                HWND(-2isize as _),
+                Wanted {
+                    watch: false,
+                    ..plan(false)
+                },
+            );
+            assert!(result.unwrap().is_err());
+            assert!(trigger.keyboard);
+            assert_eq!(trigger.listening, Listening::Nothing);
+        }
     }
 
     #[test]

@@ -183,6 +183,14 @@ impl Toast {
         self.kind?;
         Some(self.anim.map_or((1.0, 0.0), |a| a.value(now)))
     }
+    /// Fades out the toast if it still shows `text`; a newer one stays.
+    pub fn dismiss(&mut self, text: &str, now: Instant) -> bool {
+        let showing = self.kind.is_some() && self.text == text;
+        if showing {
+            self.hide_at = Some(now);
+        }
+        showing
+    }
     /// Advances the state machine; returns when the deadline timer is needed
     /// (`None` = no deadline pending). Starts the hide animation at the deadline;
     /// the animation frames themselves come from the window's animation clock.
@@ -432,6 +440,20 @@ mod tests {
         assert_eq!(toast.action, Some(ToastAction::Update(notice)));
         toast.set_update(None);
         assert_eq!(toast.visual(ms(now, 61000)), None);
+    }
+    #[test]
+    fn dismissing_a_notice_leaves_a_newer_one_alone() {
+        let now = Instant::now();
+        let mut toast = Toast::default();
+        assert!(!toast.dismiss("loading", now));
+        toast.show("loading", ToastKind::Info, Duration::from_secs(120), now);
+        assert!(toast.dismiss("loading", ms(now, 500)));
+        toast.tick(ms(now, 500));
+        toast.frame(ms(now, 900));
+        assert_eq!(toast.text(), None);
+        toast.show("copied", ToastKind::Success, Duration::from_secs(3), now);
+        assert!(!toast.dismiss("loading", now));
+        assert_eq!(toast.text(), Some(("copied", ToastKind::Success)));
     }
     #[test]
     fn show_fades_in_then_waits_then_fades_out_and_clears() {

@@ -52,6 +52,8 @@ struct Lease {
     displayed: Arc<OnceLock<Target>>,
 }
 impl Lease {
+    // How long Explorer may stay hidden before it has to be given back.
+    const TAKEOVER: Duration = Duration::from_secs(4);
     // A large archive can keep Explorer busy for many seconds before it reports
     // its path. By then nobody is waiting for the hidden window any more.
     const CLOSE_LATER: Duration = Duration::from_secs(60);
@@ -118,16 +120,23 @@ impl Reshow {
             .is_ok()
     }
 
+    // Explorer shows a new window once while building it and again when done.
+    // That took 0.3 s on a quick system and 1.7 s on a busy one, so accept it
+    // for as long as the takeover itself may last.
     fn notify(&self, tick: u32) -> bool {
-        tick.wrapping_sub(self.first_tick) < 1000 && self.advance(Self::ARMED, Self::NOTIFIED)
+        let since_first = Duration::from_millis(tick.wrapping_sub(self.first_tick).into());
+        since_first < Lease::TAKEOVER && self.advance(Self::ARMED, Self::NOTIFIED)
+    }
+
+    /// Any further SHOW is a new use of the window. False: one has already been
+    /// accepted, so what was read before it needs another check.
+    fn stop(&self) -> bool {
+        self.advance(Self::ARMED, Self::CLOSED)
     }
 
     // Wait for the matching event before issuing another HIDE. This also
     // ensures the hook has already consumed the first expected HIDE.
-    fn take(&self, tick: u32) -> Result<bool, &'static str> {
-        if tick.wrapping_sub(self.first_tick) >= 1000 {
-            return Err("reshow_late");
-        }
+    fn take(&self) -> Result<bool, &'static str> {
         if self.state.load(Ordering::Acquire) == Self::ARMED {
             return Ok(false);
         }

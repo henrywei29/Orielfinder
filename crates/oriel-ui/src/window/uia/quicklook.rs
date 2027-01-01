@@ -34,6 +34,7 @@ pub(in crate::window) fn accessibility_ready(hwnd: HWND) -> bool {
 }
 fn button_id(button: paint::Button) -> u32 {
     match button {
+        paint::Button::Reader(control) => pdf_control_id(control),
         paint::Button::Close => 1,
         paint::Button::Previous => 2,
         paint::Button::Next => 3,
@@ -46,6 +47,7 @@ fn pdf_controls() -> [(pdf::Control, oriel_core::catalogue::Key); 9] {
     use oriel_core::catalogue::Key as K;
     use pdf::Control::*;
     [
+        (Thumbs, K::Uia_PageThumbnails),
         (Previous, K::Uia_PreviousPage),
         (Page, K::Uia_Page),
         (Next, K::Uia_NextPage),
@@ -54,8 +56,13 @@ fn pdf_controls() -> [(pdf::Control, oriel_core::catalogue::Key); 9] {
         (In, K::Uia_ZoomIn),
         (Fit, K::Uia_FitPage),
         (Actual, K::Uia_ActualSize),
-        (Thumbs, K::Uia_PageThumbnails),
     ]
+}
+pub(super) fn reader_key(control: pdf::Control) -> Option<oriel_core::catalogue::Key> {
+    pdf_controls()
+        .into_iter()
+        .find(|(c, _)| *c == control && *c != pdf::Control::Page)
+        .map(|(_, key)| key)
 }
 fn pdf_control_id(control: pdf::Control) -> u32 {
     if control == pdf::Control::Page {
@@ -104,52 +111,8 @@ impl SurfaceState for Window {
             0,
             UIA_ToolBarControlTypeId,
             self.strings.t(K::Uia_CommandBar).into(),
-            [0., size[1] - 36., size[0], size[1]],
+            self.toolbar_rect(),
         )];
-        for button in self.buttons() {
-            if button == paint::Button::Close
-                || matches!(button, paint::Button::Previous | paint::Button::Next)
-                    && !self.selection.siblings.show_buttons()
-            {
-                continue;
-            }
-            let name = match button {
-                paint::Button::Action(a) => a.tip(self.strings),
-                paint::Button::Previous => {
-                    self.strings.t(oriel_core::catalogue::Key::Uia_PreviousItem)
-                }
-                paint::Button::Next => self.strings.t(oriel_core::catalogue::Key::Uia_NextItem),
-                paint::Button::RetryOffice => self.strings.retry,
-                paint::Button::Reveal => self.strings.ink_reveal(),
-                paint::Button::Close => unreachable!(),
-            };
-            let mut e = make(
-                2,
-                button_id(button),
-                UIA_ButtonControlTypeId,
-                name.into(),
-                self.button_rect(button),
-            )
-            .parent(Surface::QuickLook, 1, 0);
-            e.invoke = true;
-            e.enabled = self.enabled(button);
-            let vk = match button {
-                paint::Button::Previous => Some(37),
-                paint::Button::Next => Some(39),
-                paint::Button::Action(actions::Act::Rotate) => Some(82),
-                _ => None,
-            };
-            if let Some(vk) = vk {
-                e.accel = crate::command::KeyChord {
-                    vk,
-                    ctrl: false,
-                    alt: false,
-                    shift: false,
-                }
-                .to_string();
-            }
-            elements.push(e);
-        }
         let ty = match self.state.result.as_ref().map(|r| &r.payload) {
             Some(Payload::Image(_)) => UIA_ImageControlTypeId,
             Some(Payload::Neutral | Payload::Blank) => UIA_TextControlTypeId,
@@ -234,8 +197,9 @@ impl SurfaceState for Window {
                     ("visible_pages", &reader.page_rects().len().to_string()),
                     (
                         "page_control",
-                        &reader
-                            .control_rect(pdf::Control::Page)
+                        &self
+                            .dock()
+                            .and_then(|d| d.rect_of(pdf::Control::Page))
                             .is_some()
                             .to_string(),
                     ),
@@ -258,31 +222,96 @@ impl SurfaceState for Window {
                 reader.pages(),
                 reader.page_rects(),
             ));
+        }
+        // UIA hit testing walks the snapshot backwards. The arrows and card
+        // actions are now inside the preview, so place them above its content.
+        for button in self.buttons() {
+            if button == paint::Button::Close
+                || matches!(button, paint::Button::Previous | paint::Button::Next)
+                    && !self.selection.siblings.show_buttons()
+            {
+                continue;
+            }
+            let name = match button {
+                paint::Button::Action(a) => a.tip(self.strings),
+                paint::Button::Previous => {
+                    self.strings.t(oriel_core::catalogue::Key::Uia_PreviousItem)
+                }
+                paint::Button::Next => self.strings.t(oriel_core::catalogue::Key::Uia_NextItem),
+                paint::Button::RetryOffice => self.strings.retry,
+                paint::Button::Reveal => self.strings.ink_reveal(),
+                paint::Button::Close | paint::Button::Reader(_) => unreachable!(),
+            };
+            let mut e = make(
+                2,
+                button_id(button),
+                UIA_ButtonControlTypeId,
+                name.into(),
+                self.button_rect(button),
+            )
+            .parent(Surface::QuickLook, 1, 0);
+            e.invoke = true;
+            e.enabled = self.enabled(button);
+            let vk = match button {
+                paint::Button::Previous => Some(37),
+                paint::Button::Next => Some(39),
+                paint::Button::Action(actions::Act::Rotate) => Some(82),
+                _ => None,
+            };
+            if let Some(vk) = vk {
+                e.accel = crate::command::KeyChord {
+                    vk,
+                    ctrl: false,
+                    alt: false,
+                    shift: false,
+                }
+                .to_string();
+            }
+            elements.push(e);
+        }
+        if let Some(dock) = self.dock() {
             for (control, key) in pdf_controls() {
-                let Some(rect) = reader.control_rect(control) else {
+                let Some(rect) = dock.rect_of(control) else {
                     continue;
                 };
                 let mut e = make(
                     2,
                     pdf_control_id(control),
                     UIA_ButtonControlTypeId,
-                    if control == pdf::Control::Page {
-                        self.strings
-                            .fmt(key, &[&(reader.page() + 1), &reader.pages()])
-                    } else {
-                        self.strings.t(key).into()
-                    },
+                    self.strings.t(key).into(),
                     rect,
                 )
                 .parent(Surface::QuickLook, 1, 0);
-                if control == pdf::Control::Page {
-                    e.value = Some((reader.page() + 1).to_string());
-                }
-                if control == pdf::Control::Thumbs {
-                    e.toggle = Some(reader.thumbs_open());
+                if let Some(reader) = &self.state.pdf {
+                    if control == pdf::Control::Page {
+                        e.name = self
+                            .strings
+                            .fmt(key, &[&(reader.page() + 1), &reader.pages()]);
+                        e.value = Some((reader.page() + 1).to_string());
+                    }
+                    if control == pdf::Control::Thumbs {
+                        e.toggle = Some(reader.thumbs_open());
+                    }
                 }
                 e.invoke = true;
                 elements.push(e);
+                if let (pdf::Control::Out, Some(rect)) = (control, dock.slider) {
+                    let mut slider = make(
+                        2,
+                        35,
+                        UIA_SliderControlTypeId,
+                        oriel_preview::pdf::percent(dock.zoom),
+                        rect,
+                    )
+                    .parent(Surface::QuickLook, 1, 0);
+                    slider.range = Some(f64::from(dock.zoom * 100.));
+                    slider.range_read_only = false;
+                    slider.range_min = 0.1;
+                    slider.range_small = 0.1;
+                    slider.range_large = 10.;
+                    slider.range_max = f64::from(dock.max_zoom() * 100.);
+                    elements.push(slider);
+                }
             }
         }
         WindowSnapshot {
@@ -301,6 +330,20 @@ pub(in crate::window) fn accessibility_action(
     sub: u32,
     action: UiaAction,
 ) -> Result<()> {
+    if let (2, 35, UiaAction::Range(percent)) = (index, sub, &action) {
+        let applied = native::window(hwnd, |w| {
+            let max = w.dock().filter(|d| d.slider.is_some())?.max_zoom();
+            if !(0.1..=f64::from(max * 100.)).contains(percent) {
+                return None;
+            }
+            w.set_reader_zoom(*percent as f32 / 100.);
+            Some(())
+        })
+        .flatten();
+        applied.ok_or_else(|| Error::from_hresult(windows::Win32::Foundation::E_INVALIDARG))?;
+        auxiliary::changed(hwnd);
+        return Ok(());
+    }
     if !matches!(action, UiaAction::Invoke | UiaAction::Select) {
         return Err(windows::Win32::Foundation::E_INVALIDARG.into());
     }
@@ -319,10 +362,8 @@ pub(in crate::window) fn accessibility_action(
         });
     } else if sub == 32 {
         let point = native::window(hwnd, |w| {
-            w.state
-                .pdf
-                .as_ref()
-                .and_then(|r| r.control_rect(pdf::Control::Page))
+            w.dock()
+                .and_then(|d| d.rect_of(pdf::Control::Page))
                 .map(|r| [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5])
         })
         .flatten()
@@ -334,10 +375,9 @@ pub(in crate::window) fn accessibility_action(
         .find(|c| pdf_control_id(*c) == sub)
     {
         native::window(hwnd, |w| {
-            if let Some(reader) = &mut w.state.pdf {
-                reader.control(control);
+            if w.dock().is_some_and(|d| d.rect_of(control).is_some()) {
+                w.reader_control(control);
             }
-            invalidate(hwnd);
         });
     } else {
         let button = native::window(hwnd, |w| {
@@ -366,6 +406,7 @@ pub(in crate::window) fn accessibility_action(
             paint::Button::Reveal => {
                 with_app(App::quick_look_reveal_export);
             }
+            paint::Button::Reader(_) => unreachable!(),
             paint::Button::Close => close(),
         }
     }

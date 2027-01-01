@@ -1,8 +1,8 @@
 //! Win+E bypasses the registered shell verb on some Windows builds.
 mod keys;
 
-use super::{hub, platform};
-use keys::{Keys, Modifiers};
+use super::{hub, key_helper, platform};
+use keys::{modifiers, Keys};
 use std::{
     cell::Cell,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -15,7 +15,7 @@ use windows::Win32::{
         LibraryLoader::GetModuleHandleW,
         Threading::{CreateEventW, SetEvent, INFINITE},
     },
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::WindowsAndMessaging::*,
 };
 
 pub(super) const WM_ACTIVATE_MAIN: u32 = WM_APP + 112;
@@ -124,7 +124,7 @@ fn run(stop: HANDLE) {
             // Mask immediately after the callback, without waiting for the hub.
             let posted = PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool();
             if MASK_PENDING.replace(false) {
-                mask_start_menu();
+                keys::mask_start_menu();
             }
             if posted {
                 if msg.message == WM_QUIT {
@@ -143,9 +143,23 @@ unsafe extern "system" fn keyboard(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT
         let key = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
         let target = TARGET.load(Ordering::Acquire);
         let live = target != 0 && !EXITING.load(Ordering::Acquire);
-        if keys::is_candidate(key.vkCode, key.dwExtraInfo, live) {
+        let up = key.flags.contains(LLKHF_UP);
+        let win_down = keys::is_win_down(key.vkCode, up);
+        if (live && win_down) || keys::is_candidate(key.vkCode, key.dwExtraInfo, live) {
+            match key_helper::win_e_source() {
+                key_helper::WinESource::Helper => {
+                    KEYS.set(Keys::Idle);
+                    // SAFETY: pass through in either hook order.
+                    return unsafe { CallNextHookEx(None, code, wp, lp) };
+                }
+                key_helper::WinESource::Handoff => KEYS.set(Keys::Handoff),
+                key_helper::WinESource::Local => {}
+            }
             let mut keys = KEYS.get();
-            let swallow = if key.flags.contains(LLKHF_UP) {
+            let swallow = if win_down {
+                keys.win_down();
+                false
+            } else if up {
                 keys.e_up()
             } else {
                 keys.e_down(modifiers(), || post_activation(HWND(target as _)))
@@ -166,37 +180,6 @@ fn post_activation(target: HWND) -> bool {
     }
     MASK_PENDING.set(true);
     true
-}
-
-fn modifiers() -> Modifiers {
-    // E itself has not yet changed asynchronous state. Only query OTHER keys.
-    // SAFETY: no pointers. A missing/inaccessible Win key reads as up.
-    let down = |vk: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0;
-    Modifiers {
-        left_win: down(VK_LWIN),
-        right_win: down(VK_RWIN),
-        ctrl: down(VK_CONTROL),
-        alt: down(VK_MENU),
-        shift: down(VK_SHIFT),
-    }
-}
-
-fn mask_start_menu() {
-    // PowerToys HotkeyManager uses a single unmapped key-up. No Ctrl gesture
-    // and no matching release to lose if the foreground changes.
-    let mask = INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(0xff),
-                dwFlags: KEYEVENTF_KEYUP,
-                dwExtraInfo: keys::MASK_TAG,
-                ..Default::default()
-            },
-        },
-    };
-    // SAFETY: Windows copies this one stack input during the call.
-    unsafe { SendInput(&[mask], size_of::<INPUT>() as i32) };
 }
 
 #[cfg(test)]

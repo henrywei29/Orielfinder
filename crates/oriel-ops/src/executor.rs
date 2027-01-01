@@ -1,5 +1,6 @@
 //! Worker-only execution. No retries and no implicit overwrite.
 pub(crate) mod archive;
+mod verify;
 use crate::{
     action_log::{LogEntry, Timestamp},
     jobs::*,
@@ -45,6 +46,9 @@ pub fn execute(
         start: Instant::now(),
         paused_at_start: control.paused_time(),
         bytes: 0,
+        verifying: false,
+        verification_started: false,
+        unverified: 0,
         index: 0,
         current: PathBuf::new(),
         affected: vec![],
@@ -166,7 +170,10 @@ pub fn execute(
             _ => work.transfer(&p, answers),
         }
     }
-    work.emit((!control.cancelled()).then_some(100.0), true);
+    work.emit(
+        (!control.cancelled() && work.unverified == 0).then_some(100.0),
+        true,
+    );
     let cancelled = control.cancelled();
     if cancelled && matches!(spec, JobSpec::Compress { .. } | JobSpec::Extract { .. }) {
         for change in std::mem::take(&mut work.changes) {
@@ -182,7 +189,7 @@ pub fn execute(
         }
         work.affected.clear();
     }
-    let success = !work.affected.is_empty() || (!cancelled && work.errors.is_empty());
+    let success = work.succeeded(cancelled);
     let partial_failure = if matches!(spec, JobSpec::Compress { .. } | JobSpec::Extract { .. })
         && !work.errors.is_empty()
     {
@@ -190,7 +197,7 @@ pub fn execute(
     } else {
         texts.partial_failure.clone()
     };
-    let error_summary = summarize(&work.errors, !work.affected.is_empty(), &partial_failure);
+    let error_summary = summarize(&work.errors, success, &partial_failure);
     let created_count = work
         .changes
         .iter()
@@ -199,19 +206,11 @@ pub fn execute(
     let item_count = match &spec {
         JobSpec::Rename { .. } => usize::from(!work.affected.is_empty()),
         JobSpec::BatchRename { .. } => work.affected.len() / 2,
-        JobSpec::Copy { sources, .. } | JobSpec::Move { sources, .. } => sources.len().min(
-            work.changes
-                .iter()
-                .filter(|c| {
-                    matches!(
-                        c,
-                        Change::Created { .. }
-                            | Change::Moved { .. }
-                            | Change::RemovedDirectory { .. }
-                    )
-                })
-                .count(),
-        ),
+        JobSpec::Copy { sources, .. }
+        | JobSpec::Move { sources, .. }
+        | JobSpec::Duplicate { paths: sources, .. } => sources
+            .len()
+            .min(work.completed_transfers(success, created_count)),
         JobSpec::Extract { .. } => work
             .changes
             .iter()
@@ -220,7 +219,6 @@ pub fn execute(
                 _ => 0,
             })
             .sum(),
-        JobSpec::Duplicate { paths, .. } => paths.len().min(created_count),
         JobSpec::NewFolder { .. } | JobSpec::NewFile { .. } | JobSpec::Shortcut { .. } => {
             created_count
         }
@@ -294,6 +292,9 @@ struct Work<'a> {
     start: Instant,
     paused_at_start: Duration,
     bytes: u64,
+    verifying: bool,
+    verification_started: bool,
+    unverified: usize,
     index: usize,
     current: PathBuf,
     affected: Vec<PathBuf>,
@@ -301,8 +302,54 @@ struct Work<'a> {
     errors: Vec<OpError>,
 }
 impl Work<'_> {
+    fn succeeded(&self, cancelled: bool) -> bool {
+        if self.unverified == 0 {
+            return !self.affected.is_empty() || (!cancelled && self.errors.is_empty());
+        }
+        // Failed verification leaves undoable copies. Only real moves or
+        // successfully copied files count as partial success.
+        if matches!(self.spec, JobSpec::Move { .. }) {
+            return self.changes.iter().any(|change| {
+                matches!(
+                    change,
+                    Change::Moved { .. } | Change::RemovedDirectory { .. }
+                )
+            });
+        }
+        self.changes
+            .iter()
+            .filter(|change| matches!(change, Change::Created { stamp, .. } if !stamp.is_dir))
+            .count()
+            > self.unverified
+    }
+
+    fn completed_transfers(&self, success: bool, created_count: usize) -> usize {
+        if !success {
+            return 0;
+        }
+        if !matches!(self.spec, JobSpec::Move { .. }) {
+            return created_count.saturating_sub(self.unverified);
+        }
+        self.changes
+            .iter()
+            .filter(|change| {
+                matches!(
+                    change,
+                    Change::Moved { .. }
+                        | Change::RemovedDirectory { .. }
+                        | Change::Created {
+                            empty_only: true,
+                            ..
+                        }
+                )
+            })
+            .count()
+    }
+
     fn emit(&mut self, explicit: Option<f64>, final_event: bool) {
-        if let Some(p) = self.meter.update(
+        let first_check = self.verifying && !self.verification_started;
+        self.verification_started |= self.verifying;
+        if let Some(mut p) = self.meter.update(
             Sample {
                 now: self.start.elapsed(),
                 paused: self
@@ -314,8 +361,15 @@ impl Work<'_> {
                 index: self.index,
                 explicit_percent: explicit,
             },
-            final_event,
+            final_event || first_check,
         ) {
+            p.verifying = self.verifying;
+            if self.options.verify_after_copy && explicit.is_none() {
+                p.percent = p.percent.min(99.0);
+            }
+            if first_check {
+                p.remaining = None;
+            }
             (self.progress)(p);
         }
     }
@@ -423,6 +477,74 @@ impl Work<'_> {
         }
         self.created(&path, false)
     }
+    fn copy_one(
+        &mut self,
+        item: &crate::planner::Item,
+        target: &Path,
+        verify: bool,
+        moving: bool,
+        buffers: &mut verify::Buffers,
+        made: &mut Vec<(PathBuf, bool)>,
+    ) -> Result<Option<Stamp>, OpError> {
+        self.index += 1;
+        let before = self.bytes;
+        self.emit(None, false);
+        let source = &item.source;
+        let stamp = if verify {
+            verify::prepare(source, target)?
+        } else {
+            None
+        };
+        let checking = stamp.is_some();
+        let move_stamp = if moving {
+            Some(match &stamp {
+                Some(s) => s.clone(),
+                None => Stamp::read(source)?,
+            })
+        } else {
+            None
+        };
+        let size = item.stamp.size;
+        let control = self.control;
+        let flushed = native::copy_file(
+            source,
+            target,
+            control,
+            &mut |bytes| {
+                let done = if checking { bytes.min(size) / 2 } else { bytes };
+                self.bytes = before.saturating_add(done);
+                self.emit(None, false);
+            },
+            checking,
+        )
+        .inspect_err(|_| self.bytes = before)?;
+        if let Some(stamp) = stamp {
+            // Account for both passes without doubling the displayed file size.
+            self.verifying = true;
+            self.bytes = before.saturating_add(size / 2);
+            self.emit(None, false);
+            let result = buffers.check(source, target, &stamp, flushed, control, |bytes| {
+                self.bytes = before.saturating_add(size / 2 + bytes.min(size) / 2);
+                self.emit(None, false);
+            });
+            self.verifying = false;
+            if let Err(error) = result {
+                if error.kind == ErrorKind::Cancelled {
+                    self.bytes = before;
+                    if let Err(remove_err) = native::remove_owned(target) {
+                        self.errors.push(remove_err);
+                    }
+                } else {
+                    made.push((target.into(), false));
+                    self.unverified += 1;
+                }
+                return Err(error);
+            }
+        }
+        made.push((target.into(), false));
+        self.bytes = before.saturating_add(size);
+        Ok(move_stamp)
+    }
     fn transfer(&mut self, p: &Plan, answers: &[Answer]) {
         let mut resolved = match p.resolve(answers) {
             Ok(r) => r,
@@ -452,6 +574,22 @@ impl Work<'_> {
             }
         }
         let moving = matches!(self.spec, JobSpec::Move { .. });
+        let mut buffers = verify::Buffers::default();
+        let archive_sources = match &self.spec {
+            JobSpec::Copy { sources, .. }
+                if self.options.verify_after_copy
+                    && oriel_fs::archive::staging::contains_archive(sources) =>
+            {
+                Some(
+                    sources
+                        .iter()
+                        .filter(|p| oriel_core::location::archive_location(p).is_none())
+                        .cloned()
+                        .collect::<HashSet<_>>(),
+                )
+            }
+            _ => None,
+        };
         for (root_index, root) in p
             .items
             .iter()
@@ -502,6 +640,12 @@ impl Work<'_> {
                 continue;
             }
             let target_existed = target.exists();
+            // Archive entries were materialized to temporary local paths by the planner.
+            let verify_root = self.options.verify_after_copy
+                && archive_sources
+                    .as_ref()
+                    .is_none_or(|sources| sources.contains(&root.source));
+            let mut keep_copies = false;
             let mut made: Vec<(PathBuf, bool)> = vec![];
             let mut copied = vec![];
             // Cross-volume move: each source file's stamp read through a handle right
@@ -539,31 +683,22 @@ impl Work<'_> {
                             .map(|_| made.push((r.target.clone(), true)))
                     }
                 } else {
-                    self.index += 1;
-                    let before = self.bytes;
-                    self.emit(None, false);
-                    if moving {
-                        if let Ok(stamp) = Stamp::read(&item.source) {
+                    let prior_failures = self.unverified;
+                    let result = self.copy_one(
+                        item,
+                        &r.target,
+                        verify_root,
+                        moving,
+                        &mut buffers,
+                        &mut made,
+                    );
+                    keep_copies |= self.unverified != prior_failures;
+                    result.map(|stamp| {
+                        if let Some(stamp) = stamp {
                             copied_stamps.insert(item.source.clone(), stamp);
                         }
-                    }
-                    let control = self.control;
-                    let result = native::copy(&item.source, &r.target, control, &mut |bytes| {
-                        self.bytes = before.saturating_add(bytes);
-                        self.emit(None, false);
-                    });
-                    match result {
-                        Ok(()) => {
-                            made.push((r.target.clone(), false));
-                            self.bytes = before.saturating_add(item.stamp.size);
-                            copied.push((item.source.clone(), r.target.clone()));
-                            Ok(())
-                        }
-                        Err(e) => {
-                            self.bytes = before;
-                            Err(e)
-                        }
-                    }
+                        copied.push((item.source.clone(), r.target.clone()));
+                    })
                 };
                 if let Err(e) = result {
                     self.errors.push(e);
@@ -589,6 +724,13 @@ impl Work<'_> {
                         break;
                     }
                     if Stamp::read(src).ok().as_ref() != copied_stamps.get(src) {
+                        if verify_root {
+                            self.errors.push(verify::changed(src));
+                            keep_copies = true;
+                            self.unverified += 1;
+                            failed = true;
+                            break;
+                        }
                         let mut e = OpError::new(1, src, &self.texts.modified);
                         e.kind = ErrorKind::Modified;
                         self.errors.push(e);
@@ -657,7 +799,9 @@ impl Work<'_> {
                     self.affected.extend([root.source.clone(), target.clone()]);
                 }
             }
-            if failed {
+            // A verification failure leaves both sides intact. Register the
+            // new files as copies, never as moves over the retained originals.
+            if failed && !keep_copies {
                 for (path, _) in made.iter().rev() {
                     if retained.iter().any(|(_, dst)| dst.starts_with(path)) {
                         continue;
@@ -673,12 +817,11 @@ impl Work<'_> {
                         }
                     }
                 }
-                for (from, to) in retained {
-                    self.affected.extend([from.clone(), to.clone()]);
-                    self.changes.push(Change::Moved { from, to });
-                }
-            } else if !moving {
+            } else if !moving || keep_copies {
                 for (path, is_dir) in made {
+                    if retained.iter().any(|(_, dst)| *dst == path) {
+                        continue;
+                    }
                     if let Err(e) = self.created(&path, false) {
                         self.errors.push(e);
                     }
@@ -686,6 +829,10 @@ impl Work<'_> {
                         self.current = path;
                     }
                 }
+            }
+            for (from, to) in retained {
+                self.affected.extend([from.clone(), to.clone()]);
+                self.changes.push(Change::Moved { from, to });
             }
             self.emit(None, false);
         }

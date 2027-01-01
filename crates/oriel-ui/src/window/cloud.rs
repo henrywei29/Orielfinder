@@ -563,6 +563,11 @@ mod tests {
         assert!(pane.v.columns.shows(Column::CloudStatus));
         assert_eq!(pane.v.columns.width(Column::CloudStatus), 72.);
         assert_eq!(pane.m.cloud_state(0), Some(CloudState::Synced));
+        assert!(!pane.v.bars.iter().any(|b| b.horizontal));
+        // The minimum is 388 px locally and 430 px with the cloud column.
+        for d in [&mut pane, &mut other] {
+            d.layout([0., 0., 410., 400.], 96);
+        }
         assert!(pane.v.bars.iter().any(|b| b.horizontal));
         assert!(!other.v.columns.shows(Column::CloudStatus));
         assert!(!other.v.bars.iter().any(|b| b.horizontal));

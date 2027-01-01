@@ -42,6 +42,55 @@ fn sample() -> Vec<BinItem> {
 }
 
 #[test]
+fn user_sort_returns_to_top_and_preserves_selection_identity() {
+    for select in [false, true] {
+        let mut p = page(
+            (0..100)
+                .map(|i| item(i, &format!("file{i}"), r"D:\synthetic", Some(i), Some(i)))
+                .collect(),
+        );
+        let old_first = p.view[0];
+        p.selection.focus = Some(old_first);
+        if select {
+            p.selection.click(&p.view, old_first, false, false);
+        }
+        p.bench_scroll(300.);
+        assert!(p.scroll > 0.);
+        p.sort_by(Column::Name);
+        assert_ne!(p.view[0], old_first);
+        assert_eq!(p.scroll, 0.);
+        if select {
+            assert_eq!(p.selection.selected, [old_first].into());
+            assert_eq!(p.selection.focus, Some(old_first));
+            assert_eq!(p.selection.anchor, Some(old_first));
+        } else {
+            assert!(p.selection.selected.is_empty());
+            assert_eq!(p.selection.focus, Some(p.view[0]));
+        }
+    }
+}
+
+#[test]
+fn unchanged_order_from_recycle_header_keeps_scroll() {
+    let mut p = page(
+        (0..100)
+            .map(|i| {
+                item(
+                    i,
+                    &format!("file{i}"),
+                    r"D:\synthetic",
+                    Some(100 - i),
+                    Some(1),
+                )
+            })
+            .collect(),
+    );
+    p.bench_scroll(300.);
+    assert!(!p.sort_by(Column::Name));
+    assert_eq!(p.scroll, 300.);
+}
+
+#[test]
 fn toolbar_search_is_literal_and_composes_with_inline_filter() {
     let mut p = page(sample());
     p.set_search_filter("ext:txt");
@@ -228,6 +277,137 @@ fn marquee_starts_only_on_empty_space_and_selects_the_rows_it_spans() {
     // Header presses never start a marquee.
     assert!(!p.press(300.0, 5.0, false, false));
     assert!(!p.marquee_active());
+}
+
+#[test]
+fn scrollbar_takes_the_press_instead_of_the_row_and_drags_outside() {
+    let mut p = page(fake::items(100));
+    assert!(p.press(988.0, HEADER_H + 8.0, false, false));
+    assert!(!p.marquee_active());
+    assert!(p.selection.selected.is_empty());
+    assert!(p.pointer(-100.0, 800.0));
+    assert_eq!(p.scroll, p.max_scroll());
+    p.cancel_drag();
+    p.pointer(988.0, HEADER_H);
+    assert_eq!(p.scroll, p.max_scroll());
+}
+
+#[test]
+fn narrow_columns_fit_before_horizontal_scrolling() {
+    let mut p = page(sample());
+    p.layout([20.0, 10.0, 720.0, 610.0], p.metrics);
+    assert_eq!(p.columns()[Column::Location.index()], (152.0, 118.0));
+    assert_eq!(p.columns()[Column::Type.index()], (570.0, 150.0));
+    assert_eq!(p.body(), [20.0, 34.0, 720.0, 610.0]);
+    assert_eq!(p.hit(270.0, 15.0), Hit::Divider(Column::Location));
+}
+
+#[test]
+fn tracks_page_without_selection_and_disappear_after_filtering() {
+    let mut p = page(fake::items(500));
+    for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+        p.layout_scaled([12.0, 8.0, 712.0, 332.0], p.metrics, scale);
+        let right = 712.0 - (14.0 * scale).round() / scale;
+        assert_eq!(p.body(), [12.0, 32.0, right, 332.0]);
+        assert_eq!(p.row_rect(0)[2], right);
+        let (left, width) = p.columns()[Column::Type.index()];
+        assert_eq!(left + width, right);
+        assert_eq!(p.hit(right, 40.0), Hit::Empty);
+        assert_eq!(p.hit(right, 10.0), Hit::Empty);
+        let bar = p.bars().next().unwrap();
+        assert_eq!(bar.thumb, [right, 32.0, 712.0, 56.0]);
+        assert!(!p.press(right, 300.0, false, false));
+        assert_eq!(p.scroll, 300.0);
+        assert!(!p.press(right, 33.0, false, false));
+        assert_eq!(p.scroll, 0.0);
+        assert!(p.selection.selected.is_empty());
+    }
+    p.set_filter("no-matches-here");
+    assert_eq!(p.bars().count(), 0);
+    assert_eq!(p.body()[2], 712.0);
+}
+
+#[test]
+fn shrink_order_and_horizontal_drag_keep_headers_and_hits_aligned() {
+    let mut p = page(sample());
+    for (width, expected) in [
+        (850., [32., 168., 200., 200., 100., 150.]),
+        (662., [32., 100., 80., 200., 100., 150.]),
+        (632., [32., 100., 80., 200., 70., 150.]),
+        (580., [32., 100., 80., 200., 50., 118.]),
+        (470., [32., 100., 80., 158., 50., 50.]),
+        (392., [32., 100., 80., 80., 50., 50.]),
+    ] {
+        p.layout([0., 0., width, 500.], p.metrics);
+        assert_eq!(p.columns().map(|c| c.1), expected);
+        assert_eq!(p.bars().count(), 0);
+    }
+    p.layout([0., 0., 250., 500.], p.metrics);
+    assert_eq!(p.body()[3], 486.);
+    assert!(!p.press(240., 490., false, false));
+    assert!(!p.marquee_active());
+    assert_eq!(p.columns()[Column::Type.index()], (200., 50.));
+    assert_eq!(p.hit(225., 12.), Hit::Header(Column::Type));
+    assert_eq!(p.hit(200., 12.), Hit::Divider(Column::Size));
+    assert!(p.press(230., 490., false, false));
+    assert!(!p.marquee_active());
+    p.pointer(-20., -100.);
+    assert_eq!(p.scroll_x, 0.);
+    p.release();
+    p.pointer(400., 490.);
+    assert_eq!(p.scroll_x, 0.);
+    assert!(p.wheel_axis(-120, u32::MAX, true));
+    assert_eq!(p.scroll_x, 142.);
+    assert!(p.press(200., 460., false, false));
+    p.pointer(100., HEADER_H + 1.);
+    assert_eq!(p.selection.selected.len(), 5);
+    assert_eq!(p.marquee_rect(), Some([100., HEADER_H + 1., 200., 460.]));
+    p.release();
+    p.layout([0., 0., 500., 500.], p.metrics);
+    assert_eq!(p.scroll_x, 0.);
+}
+
+#[test]
+fn either_bar_can_force_the_other_and_the_corner_never_selects() {
+    let mut p = page(sample());
+    let bottom = HEADER_H + 5.0 * p.row_height();
+    p.layout([0., 0., 392., bottom], p.metrics);
+    assert_eq!(p.bars().count(), 0);
+    for (w, h) in [(391., bottom), (392., bottom - 1.)] {
+        p.layout([0., 0., w, h], p.metrics);
+        assert_eq!(p.bars().count(), 2);
+        assert_eq!(p.body(), [0., HEADER_H, w - 14., h - 14.]);
+        let before = p.selection.clone();
+        assert!(!p.press(w - 1., h - 1., false, false));
+        assert!(!p.marquee_active());
+        assert_eq!(p.selection, before);
+        p.move_key(0x23, false, false);
+        assert_eq!(p.row_rect(4)[3], h - 14.);
+    }
+}
+
+#[test]
+fn compressed_divider_starts_at_drawn_width_and_only_saves_its_own_change() {
+    let mut p = page(sample());
+    p.layout([0., 0., 700., 600.], p.metrics);
+    assert!(p.press(250., 10., false, false));
+    assert!(!p.pointer(250., 10.));
+    p.release();
+    assert_eq!(p.widths[Column::Location.index()], 200.);
+    assert!(p.press(250., 10., false, false));
+    p.pointer(270., 10.);
+    assert_eq!(p.hit(270., 10.), Hit::Divider(Column::Location));
+    assert_eq!(p.columns()[Column::Size.index()].1, 100.);
+    p.cancel_drag();
+    assert_eq!(p.columns()[Column::Location.index()].1, 138.);
+    assert_eq!(p.columns()[Column::Size.index()].1, 80.);
+    assert_eq!(p.bars().count(), 0);
+    p.layout([0., 0., 400., 600.], p.metrics);
+    p.layout([0., 0., 1000., 600.], p.metrics);
+    assert_eq!(p.columns()[Column::Location.index()].1, 138.);
+    assert_eq!(p.columns()[Column::Size.index()].1, 100.);
+    p.layout([0., 0., 700., 600.], p.metrics);
+    assert_eq!(p.columns()[Column::Location.index()].1, 118.);
 }
 
 #[test]

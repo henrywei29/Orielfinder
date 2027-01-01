@@ -100,7 +100,7 @@ Disk_Failed	검사 실패(오류 {0})
 Disk_Files	파일 수: {0}
 Disk_Link	링크
 Disk_Map	디스크 사용량 트리맵
-HomeSearch	홈 검색
+HomeSearch	내 PC 검색
 Host	호스트
 Icons	아이콘
 InvertSelection	선택 반전
@@ -173,6 +173,7 @@ QuickLook_Title	훑어보기
 RecycleBin_Emptied	휴지통을 비웠습니다
 RecycleBin_Empty	휴지통 비우기
 RecycleBin_EmptyState	휴지통이 비어 있습니다
+RecycleBin_Emptying	휴지통 비우는 중
 Refresh	새로고침
 Register	등록
 RemotePath	원격 경로
@@ -335,13 +336,29 @@ Ui_menu_cmd_9	내림차순
 Ui_menu_color_labels_1	색 레이블
 Ui_menu_plain_path_copied_1	경로를 복사했습니다
 Ui_menu_shell_action_failed_1	작업 실패: {0}
-Ui_menu_shell_menu_busy_1	Windows 메뉴를 열 수 없습니다
+Ui_menu_shell_menu_busy_1	Windows 메뉴를 아직 불러오는 중입니다. 잠시 후 다시 시도하세요
 Ui_menu_shell_menu_failed_1	Windows 메뉴 오류가 발생했습니다
+Ui_menu_shell_menu_loading_1	Windows 메뉴를 불러오는 중…
 Ui_menu_sub_1	정렬 기준
 Ui_menu_sub_2	색 레이블
 Ui_menu_terminal_failed_1	터미널을 열 수 없습니다({0})
 Ui_mod_flyout_1	리포지토리
 Ui_mod_flyout_2	파일 {0}개 더 있음
+GitJustNow	방금
+GitMinuteOne	{0}분 전
+GitMinuteFew	{0}분 전
+GitMinuteOther	{0}분 전
+GitHourOne	{0}시간 전
+GitHourFew	{0}시간 전
+GitHourOther	{0}시간 전
+GitDayOne	{0}일 전
+GitDayOther	{0}일 전
+GitMonthOne	{0}개월 전
+GitMonthFew	{0}개월 전
+GitMonthOther	{0}개월 전
+GitYearOne	{0}년 전
+GitYearFew	{0}년 전
+GitYearOther	{0}년 전
 Ui_mod_flyout_4	\n…{0}개 더 있음
 Ui_mod_text_1	변경 없음
 Ui_mod_text_2	{0}개 변경
@@ -782,6 +799,10 @@ Settings_ThemeLight	라이트
 Settings_ThemeDark	다크
 Settings_KeysShelf	선반
 Settings_ExplorerTakeover	새 파일 탐색기 창 가져오기
+Settings_KeyHelper	관리자 창에서 바로 가기 키 사용
+Settings_KeyHelperCancelled	관리자 승인이 취소되었습니다.
+Settings_KeyHelperMismatch	바로 가기 키 도우미가 없거나 파일 검증에 실패했습니다.
+Settings_KeyHelperFailed	도우미를 변경할 수 없습니다. 현재 로그인한 관리자 계정으로 승인하세요.
 Settings_ExplorerTakeoverNote	OrielFolder를 기본 파일 관리자로 설정하고 압축 파일을 여는 앱으로 등록합니다. 시스템 열기 및 저장 대화 상자와 다른 앱에서 여는 새 파일 탐색기 창을 가져오고 선택 항목을 유지합니다. 켜면 Windows 기본 앱이 열립니다. .zip, .rar, .7z에 OrielFolder를 선택하세요. 기본 창을 닫아도 시스템 트레이에서 실행되며 앱을 종료하면 창을 가져오지 않습니다.
 Settings_ExplorerTakeoverPartial	일부만 켜져 있습니다. 고급 설정에서 ‘복구’를 눌러 나머지도 켜세요.
 Settings_DefaultFMDevDisabled	Dev에서는 기본 파일 연결을 변경할 수 없습니다.
@@ -995,6 +1016,12 @@ Settings_ModifierShift	Shift
 Settings_ShelfSave	선반 항목 저장
 Settings_NextExit	다음 종료 시 항목을 저장하고 다음 시작 시 복원합니다.
 Settings_SkipOfficeTemporary	복사 시 Office 임시 파일 제외
+Settings_VerifyAfterCopy	복사 후 검증
+Op_Verifying	검증 중
+Op_ContentMismatch	내용이 일치하지 않습니다
+Op_VerifyReadFailed	검증할 파일을 읽을 수 없습니다
+Op_CopySourceChanged	복사 중 원본이 변경되었습니다
+Op_CopyFlushFailed	사본을 디스크에 쓸 수 없습니다
 Settings_NextCopy	다음 복사 작업에 적용됩니다.
 Settings_AutostartDescription	Windows 로그인 시 {0}를 시작합니다.
 Settings_AutostartReading	시작 상태 읽는 중…
@@ -1021,7 +1048,7 @@ Settings_BackupLater	이동 가능한 환경 설정과 이름이 있는 작업 �
 Backup_Ready	구성 파일을 내보내거나 가져올 준비가 되었습니다.
 Backup_Working	처리 중…
 Backup_Exported	{0}(으)로 내보냈습니다
-Backup_Imported	환경 설정 {0}개를 가져왔습니다. 안전 사본: {1}
+Backup_Imported	설정 {0}개 변경, 작업 영역 {1}개 추가 및 {2}개 업데이트 완료. 안전 사본: {3}
 Backup_Failed	실패: {0}
 Backup_TooLarge	구성 파일이 8 MiB를 초과합니다.
 Backup_NotJson	올바른 UTF-8 JSON 파일이 아닙니다.
@@ -1034,7 +1061,8 @@ Backup_SafetyFailed	안전 사본을 만들지 못했습니다. 아무것도 가
 Backup_DialogFailed	파일 또는 확인 대화 상자를 열지 못했습니다.
 Backup_JsonFilter	JSON 구성 파일(*.json)
 Backup_ConfirmHeading	구성 가져오기 검토
-Backup_ConfirmBody	환경 설정 {0}개와 작업 영역 {1}개를 가져옵니다. 포함된 환경 설정은 덮어쓰고 작업 영역은 병합만 합니다.
+Backup_ConfirmBody	설정 {0}개를 변경하고 작업 영역 {1}개를 추가하고 {2}개를 업데이트합니다.
+Backup_NoChanges	설정과 작업 영역은 변경되지 않습니다.
 Backup_ConfirmImport	가져오기
 Backup_Ignored	무시됨(더 이상 지원되지 않음): {0}
 Backup_Adjusted	조정됨: {0}
@@ -1072,9 +1100,9 @@ Settings_IndexRebuild	지금 다시 빌드
 Settings_IndexRebuildNote	모든 루트 폴더를 다시 검색합니다.
 Settings_IndexIdle	인덱스: 대기 중
 Settings_SearchWindow	단축키로 검색 창 열기
-Settings_SearchWindowShortcut	단축키
+Settings_SearchWindowShortcut	키 조합
 Settings_SearchWindowDoubleCtrl	Ctrl 두 번 누르기
-Settings_SearchWindowFullScreen	전체 화면일 때 반응하지 않음
+Settings_SearchWindowFullScreen	전체 화면 게임 중에는 반응하지 않음
 Settings_SearchWindowResetPosition	기본 위치로 복원
 Settings_SearchWindowIgnoredPrograms	응답하지 않을 프로그램
 Settings_SearchWindowAddProgram	프로그램 추가…
@@ -1187,6 +1215,8 @@ Settings_NextPreview	다음에 미리 보기를 열 때 적용됩니다.
 Settings_IsolatedThumbs	축소판 격리(권장)
 Settings_IsolatedThumbsHybrid	축소판 격리는 자동으로 관리됩니다.
 Settings_AdvancedLogs	로그
+Settings_RecentStalls	최근 화면 응답 지연
+Settings_StallDuration	약 {0}밀리초
 Settings_AdvancedDumps	크래시 덤프
 Settings_OpenLogs	로그 폴더 열기
 Settings_OpenDumps	크래시 덤프 폴더 열기
@@ -1415,3 +1445,108 @@ IconName_Sun	해
 IconName_Moon	달
 IconName_Fire	불꽃
 IconName_Earth	지구
+Downloads_History	다운로드 기록
+Downloads_Organize	사이트별로 다운로드 정리
+Downloads_Takeover	브라우저 다운로드 가져오기
+Downloads_LeftToBrowser	가져오지 않을 사이트
+Downloads_Sites	사이트 규칙
+Downloads_Retention	기록 보관
+Downloads_Attention	확인이 필요한 다운로드가 있습니다
+Downloads_Count	정리한 다운로드 수: {0}
+Downloads_Full	다운로드 기록이 가득 찼습니다
+Downloads_Storage	기록을 저장할 수 없습니다
+Downloads_Missing	다운로드 폴더를 찾을 수 없습니다
+Downloads_Offline	드라이브 연결 대기 중
+Downloads_Copy	복사 중
+Downloads_Waiting	대기 중
+Downloads_Paused	일시 중지됨
+Downloads_Done	완료됨
+Downloads_Failed	실패
+Downloads_Cancelled	취소됨
+Downloads_Recycling	휴지통으로 이동 중
+Downloads_Recycled	휴지통으로 이동함
+Downloads_Returned	원래 위치로 이동함
+Downloads_Kept	유지됨
+Downloads_Unmarked	Windows 보안 표시가 없어 열 때 경고가 없을 수 있습니다
+Downloads_Busy	사용 중입니다. 나중에 다시 시도하세요
+Downloads_Space	공간 부족
+Downloads_Source	원본이 변경되었거나 없습니다
+Downloads_Changed	복사본이 변경됨
+Downloads_Drive	원래 드라이브를 확인할 수 없음
+Downloads_Folder	사용할 수 없는 폴더
+Downloads_Verify	복사본 확인 불가
+Downloads_Restore	되돌릴 수 없음
+Downloads_Recycle	휴지통으로 이동 불가
+Downloads_Write	파일을 쓸 수 없음
+Downloads_Empty	다운로드 기록 없음
+Downloads_Add	사이트 추가
+Downloads_Site	웹사이트
+Downloads_Invalid	portal.test처럼 전체 호스트 이름을 입력하세요
+Downloads_Network	로컬 또는 외장 드라이브의 폴더를 선택하세요
+Downloads_Absent	폴더를 찾을 수 없음
+Downloads_UseDrive	이 드라이브 사용
+Downloads_Older	이전 다운로드 정리
+Downloads_Select	파일 선택
+Downloads_Apply	선택한 파일 정리
+Downloads_NoMatch	일치하는 파일 없음
+Downloads_Rejected	정리하지 못함
+Downloads_Days	{0}일
+Downloads_Folders	폴더 {0}개
+Downloads_Up	위로
+Downloads_Down	아래로
+Downloads_Expand	펼치기
+Downloads_Collapse	접기
+Downloads_Monitor	다운로드 폴더를 감시할 수 없음
+Downloads_Original	원본 유지됨
+
+Browser_Title	브라우저 확장 프로그램
+Browser_Connected	연결됨
+Browser_CopyUrl	URL 복사
+Browser_Copied	복사됨
+Browser_Copy	위치 복사
+Browser_EdgeMode	Edge 주소 표시줄에 URL을 붙여넣고 ‘개발자 모드’를 켜세요
+Browser_ChromeMode	Chrome 주소 표시줄에 URL을 붙여넣고 ‘개발자 모드’를 켜세요
+Browser_EdgeLoad	‘압축 풀린 파일 로드’를 누르고 이 위치를 붙여넣으세요
+Browser_ChromeLoad	‘압축해제된 확장 프로그램 로드’를 누르고 이 위치를 붙여넣으세요
+Browser_SiteDataAccess	웹사이트 데이터 읽기 권한은 로그인이 필요한 파일을 다운로드하는 데만 사용됩니다.
+Browser_Removed	주소 표시줄에 URL을 붙여넣고 확장 프로그램을 삭제하세요
+Browser_PrepareFailed	파일을 준비하거나 통신 프로그램을 등록할 수 없습니다
+Browser_RemoveFailed	브라우저 등록을 해제할 수 없습니다
+Downloader_Link	링크 다운로드
+Downloader_Concurrent	동시 다운로드
+Downloader_Program	다운로더
+Downloader_AddProgram	추가…
+Downloader_Executable	프로그램
+Downloader_Arguments	인수
+Downloader_ChooseExe	로컬 .exe 파일을 선택하세요.
+Downloader_ArgumentError	한 줄에 인수 하나를 입력하고 {url}을 포함하세요.
+Downloader_ProgramMissing	프로그램을 찾을 수 없음
+Downloader_Secret	비밀 키
+Downloader_SecretRequired	비밀 키를 입력하세요
+Downloader_NoProgress	키 없이 다운로드할 수 있지만 진행률은 표시되지 않습니다.
+Downloader_NotRunning	{0}이(가) 실행 중이 아님
+Downloader_WrongSecret	비밀 키가 올바르지 않음
+Downloader_Uncertain	{0}이(가) 다운로드를 받았는지 확인할 수 없음
+Downloader_HandedOff	{0}에 전달됨
+Downloader_LikelyComplete	완료되었을 수 있음
+Downloader_MarkDone	다운로드 완료
+Downloader_FileNotFound	아직 파일을 찾을 수 없음
+Downloader_UseBuiltIn	기본 다운로더 사용
+Downloader_SwitchWarning	{0}에서 이미 다운로드 중일 수 있습니다. 기본 다운로더를 사용하면 파일이 중복될 수 있습니다.
+Downloader_Limit	속도 제한
+Downloader_Unlimited	무제한
+Downloader_Invalid	올바른 HTTP 또는 HTTPS 링크를 입력하세요
+Downloader_Replace	링크 변경
+Downloader_Expired	만료된 링크
+Downloader_Queued	{0}개 대기 중
+Downloader_Browser	브라우저에서 다운로드하세요
+Downloader_BrowserWait	브라우저 로그인 정보를 기다리는 중
+Downloader_ClickAgain	브라우저에서 다운로드를 다시 클릭하세요
+Downloader_AttachmentBlocked	Windows에서 이 파일을 차단했습니다
+Downloader_Changed	파일이 변경되었습니다. 처음부터 다운로드할까요?
+Downloader_Response	잘못된 서버 응답
+Downloader_Active	다운로드 중
+Downloader_Single	한 번에 링크 하나만 변경하세요
+Downloader_Downloaded	다운로드됨
+Downloader_FileMissing	파일을 찾을 수 없음
+Downloader_AlreadyThere	이미 ‘{0}’ 폴더에 있음

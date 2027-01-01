@@ -1,6 +1,16 @@
 use super::*;
 
 #[test]
+fn download_prefix_does_not_change_button_name() {
+    let mut button = Control::new("dl.example", "Action", Kind::Button(ButtonStyle::Normal));
+    button.tooltip = "Hint".into();
+    assert_eq!(button.data().name, "Action");
+    button.id = "example".into();
+    button.spoken_name = Some("Action on item".into());
+    assert_eq!(button.data().name, "Action on item");
+}
+
+#[test]
 fn settings_wrap_zip_description_grows_card_and_moves_next_hit() {
     let engine = oriel_render::TextEngine::new().unwrap();
     let mut zip = Control::new(
@@ -379,6 +389,7 @@ fn recommended_navigation_order_and_ids_round_trip() {
         "browsing",
         "sidebar",
         "search",
+        "downloads",
         "tools",
         "shortcuts",
         "advanced",
@@ -399,7 +410,7 @@ fn recommended_navigation_order_and_ids_round_trip() {
     assert_eq!(search.glyph(), 0xe721);
     assert!(NAV_ROWS.windows(3).any(|rows| matches!(
         rows,
-        [NavRow::Header(TextKey::Settings_NavGroupAdvanced), NavRow::Page(p), NavRow::Page(Page::Tools)] if *p == search
+        [NavRow::Header(TextKey::Settings_NavGroupAdvanced), NavRow::Page(p), NavRow::Page(Page::Downloads)] if *p == search
     )));
     let mut nav = Navigation::default();
     assert_eq!(nav.move_by(-1), Page::General);

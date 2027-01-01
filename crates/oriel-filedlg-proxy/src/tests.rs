@@ -43,6 +43,62 @@ impl IFileDialogEvents_Impl for Sink_Impl {
     }
 }
 
+/// Replies to `OnFileOk` with a fixed code, like Chromium's second sink that returns E_NOTIMPL.
+#[implement(IFileDialogEvents)]
+struct Reply {
+    code: HRESULT,
+    calls: Rc<Cell<u32>>,
+}
+impl IFileDialogEvents_Impl for Reply_Impl {
+    fn OnFileOk(&self, _pfd: Option<&IFileDialog>) -> Result<()> {
+        self.calls.set(self.calls.get() + 1);
+        // HRESULT::ok() would turn S_FALSE into S_OK before the COM stub sees it.
+        if self.code == S_OK {
+            Ok(())
+        } else {
+            Err(Error::from_hresult(self.code))
+        }
+    }
+    fn OnFolderChanging(
+        &self,
+        _pfd: Option<&IFileDialog>,
+        _psifolder: Option<&IShellItem>,
+    ) -> Result<()> {
+        Ok(())
+    }
+    fn OnFolderChange(&self, _pfd: Option<&IFileDialog>) -> Result<()> {
+        Ok(())
+    }
+    fn OnSelectionChange(&self, _pfd: Option<&IFileDialog>) -> Result<()> {
+        Ok(())
+    }
+    fn OnShareViolation(
+        &self,
+        _pfd: Option<&IFileDialog>,
+        _psi: Option<&IShellItem>,
+    ) -> Result<FDE_SHAREVIOLATION_RESPONSE> {
+        Ok(FDESVR_DEFAULT)
+    }
+    fn OnTypeChange(&self, _pfd: Option<&IFileDialog>) -> Result<()> {
+        Ok(())
+    }
+    fn OnOverwrite(
+        &self,
+        _pfd: Option<&IFileDialog>,
+        _psi: Option<&IShellItem>,
+    ) -> Result<FDE_OVERWRITE_RESPONSE> {
+        Ok(FDEOR_DEFAULT)
+    }
+}
+fn reply(code: HRESULT) -> (IFileDialogEvents, Rc<Cell<u32>>) {
+    let calls = Rc::new(Cell::new(0));
+    let sink = Reply {
+        code,
+        calls: calls.clone(),
+    };
+    (sink.into(), calls)
+}
+
 struct Sta;
 impl Sta {
     fn init() -> Self {
@@ -127,9 +183,23 @@ fn nonexistent_save_result_and_callback() -> Result<()> {
 fn single_and_folder_requests_preserve_labels_and_initial_location() -> Result<()> {
     let _sta = Sta::init();
     let dir = items::item(&fixture(), false)?;
+    #[cfg(not(feature = "release"))]
+    let root = oriel_core::test_root::TestDir::new("picker-tests", "proxy");
+    #[cfg(not(feature = "release"))]
+    let hidden = {
+        use windows::Win32::Storage::FileSystem::{SetFileAttributesW, FILE_ATTRIBUTE_HIDDEN};
+        let parent = root.path().join("AppData");
+        let target = parent.join("Local").join("browser-extension");
+        std::fs::create_dir_all(&target).unwrap();
+        // SAFETY: a terminated path inside our synthetic fixture.
+        unsafe { SetFileAttributesW(&HSTRING::from(parent.as_os_str()), FILE_ATTRIBUTE_HIDDEN) }?;
+        target
+    };
     for (mode, path) in [
         (PickerMode::OpenSingle, fixture().join("Cargo.toml")),
         (PickerMode::PickFolders, fixture()),
+        #[cfg(not(feature = "release"))]
+        (PickerMode::PickFolders, hidden),
     ] {
         let dialog: IFileOpenDialog = create(&ORIEL_OPEN)?;
         // SAFETY: native objects never leave this STA and label strings have static storage.
@@ -153,6 +223,20 @@ fn single_and_folder_requests_preserve_labels_and_initial_location() -> Result<(
             assert_eq!(items::path(&dialog.GetResult()?)?, path);
             assert_eq!(items::path(&dialog.GetCurrentSelection()?)?, path);
             assert_eq!(dialog.GetSelectedItems()?.GetCount()?, 1);
+            if mode == PickerMode::PickFolders {
+                assert_ne!(request.options & FOS_PICKFOLDERS.0, 0);
+                assert_eq!(items::path(&dialog.GetFolder()?)?, path.parent().unwrap());
+                assert_eq!(
+                    items::take_string(dialog.GetFileName()?),
+                    path.file_name().unwrap()
+                );
+                for array in [dialog.GetResults()?, dialog.GetSelectedItems()?] {
+                    assert_eq!(array.GetCount()?, 1);
+                    let item = array.GetItemAt(0)?;
+                    let display = items::take_string(item.GetDisplayName(SIGDN_FILESYSPATH)?);
+                    assert_eq!(PathBuf::from(display), path);
+                }
+            }
         }
     }
     Ok(())
@@ -171,6 +255,89 @@ fn failed_transport_or_invalid_selection_delegates() -> Result<()> {
         });
         assert_eq!(dialog.Show(None).unwrap_err().code(), E_NOTIMPL);
         assert!(dialog.GetResult().is_err());
+    }
+    Ok(())
+}
+
+/// Shows one dialog of `mode` with the given `OnFileOk` replies registered in this order.
+/// Check both the return code and the results visible to the caller.
+fn show_with_replies(
+    mode: PickerMode,
+    codes: &[HRESULT],
+    path: &Path,
+    expected: HRESULT,
+) -> Result<()> {
+    let sinks: Vec<_> = codes.iter().map(|&code| reply(code)).collect();
+    // SAFETY: all shell objects stay on the test STA. The test transport opens no window.
+    unsafe {
+        let (dialog, open): (IFileDialog, Option<IFileOpenDialog>) = if mode == PickerMode::Save {
+            (create::<IFileSaveDialog>(&ORIEL_SAVE)?.cast()?, None)
+        } else {
+            let open: IFileOpenDialog = create(&ORIEL_OPEN)?;
+            if mode == PickerMode::PickFolders {
+                open.SetOptions(open.GetOptions()? | FOS_PICKFOLDERS)?;
+            }
+            (open.cast()?, Some(open))
+        };
+        for (sink, _) in &sinks {
+            dialog.Advise(sink)?;
+        }
+        answer(PickerResponse::Accepted {
+            paths: vec![path.to_owned()],
+            file_type_index: 1,
+        });
+        let shown = dialog.Show(None);
+        let request = transport::REQUEST.with(Cell::take).unwrap();
+        assert_eq!(request.mode, mode);
+        assert_eq!(shown, expected.ok(), "{mode:?} {codes:?}");
+        if shown.is_err() {
+            assert!(dialog.GetResult().is_err());
+            if let Some(open) = &open {
+                assert!(open.GetResults().is_err());
+            }
+            return Ok(());
+        }
+        for (_, calls) in sinks {
+            assert_eq!(calls.get(), 1, "every sink is asked once");
+        }
+        assert_eq!(items::path(&dialog.GetResult()?)?, path);
+        if let Some(open) = &open {
+            let array = open.GetResults()?;
+            assert_eq!(array.GetCount()?, 1);
+            assert_eq!(items::path(&array.GetItemAt(0)?)?, path);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn not_implemented_on_file_ok_accepts_like_the_system_dialog() -> Result<()> {
+    let _sta = Sta::init();
+    for (mode, path) in [
+        (PickerMode::PickFolders, fixture()),
+        (PickerMode::OpenSingle, fixture().join("Cargo.toml")),
+        (PickerMode::Save, fixture().join("未创建.txt")),
+    ] {
+        for codes in [[E_NOTIMPL, S_OK], [S_OK, E_NOTIMPL]] {
+            show_with_replies(mode, &codes, &path, S_OK)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn other_on_file_ok_replies_still_reject_the_result() -> Result<()> {
+    let _sta = Sta::init();
+    for (mode, path) in [
+        (PickerMode::PickFolders, fixture()),
+        (PickerMode::OpenSingle, fixture().join("Cargo.toml")),
+        (PickerMode::Save, fixture().join("未创建.txt")),
+    ] {
+        for (code, error) in [(S_FALSE, ERROR_CANCELLED.to_hresult()), (E_FAIL, E_FAIL)] {
+            for codes in [&[code][..], &[S_OK, code], &[E_NOTIMPL, code]] {
+                show_with_replies(mode, codes, &path, error)?;
+            }
+        }
     }
     Ok(())
 }

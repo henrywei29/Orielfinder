@@ -128,11 +128,11 @@ impl PaneState {
             return false;
         }
         match self.location {
-            Location::RecycleBin => true,
+            Location::Home | Location::RecycleBin => true,
             Location::Folder => {
                 self.search.is_whole_computer() || searchable_root(&self.navigation.current)
             }
-            Location::Home | Location::DiskUsage => false,
+            Location::DiskUsage => false,
         }
     }
 }
@@ -265,6 +265,10 @@ impl Pane<'_> {
         {
             return;
         }
+        if self.s.location == special::Location::Home && !text.trim().is_empty() {
+            self.search_computer(ctx, text, started);
+            return;
+        }
         self.s.search.text = text.to_owned();
         if self.in_bin() {
             if self.s.recycle.set_search_filter(text) {
@@ -289,6 +293,8 @@ impl Pane<'_> {
         text: &str,
         started: Instant,
     ) {
+        // Typing and Forward both supersede any pending Home card navigation.
+        self.s.home.cancel_navigation();
         self.s.search.text = text.to_owned();
         self.search_in(ctx, SearchScope::Computer, false, started);
     }
@@ -393,6 +399,7 @@ impl Pane<'_> {
             self.s.search.status = self.s.model.strings.search_status(false, 0, 0, false);
             self.s.search.done = false;
             if scope.is_computer() {
+                self.sync_navigation_buttons(ctx);
                 // Takes the free space of the tab before out of the status bar.
                 self.request_disk(ctx, self.s.navigation.current.clone());
             }
@@ -401,6 +408,9 @@ impl Pane<'_> {
                 "search_start",
                 &[("root", &scope.diagnostic_label())],
             );
+        } else if scope.is_computer() {
+            // Reusing the index walk still needs a snapshot for the new text.
+            self.s.search.done = false;
         }
         self.s.search.content = content;
         self.s.search.generation = self.w.search.next_generation();
@@ -449,7 +459,7 @@ impl Pane<'_> {
             self.s.views.miller.refresh_cloud();
             self.s.navigation.current = saved.path;
             if saved.location != special::Location::Folder {
-                self.enter_special(ctx, saved.location);
+                self.show_special(ctx, saved.location);
             } else if restore {
                 self.schedule_watch(ctx);
                 self.layout(ctx);
@@ -714,6 +724,62 @@ mod tests {
         let current = p.s.navigation.current.clone();
         assert!(!current.as_os_str().is_empty());
         assert_eq!(p.as_pane().folder_for_commands(), current);
+    }
+
+    #[test]
+    fn search_location_header_resets_scroll_and_reselecting_name_leaves_location_order() {
+        use crate::views::details::columns::Column;
+        use oriel_fs::SortColumn;
+
+        with_pane(|p, ctx| {
+            let listing = p.s.model.listing.as_ref().unwrap().clone();
+            let count = listing.entries.len();
+            let path = p.s.navigation.current.clone();
+            p.s.search.save_once(
+                &mut p.s.model,
+                &mut p.s.views,
+                &path,
+                p.s.location,
+                FolderModel::new(&crate::strings::EN),
+                crate::views::Views::new(ViewMode::Details, &crate::strings::EN),
+            );
+            let locations: Vec<_> = (0..count)
+                .map(|i| format!("D:/synthetic/{:03}", count - i))
+                .collect();
+            let paths = locations
+                .iter()
+                .map(|dir| PathBuf::from(dir).join("file"))
+                .collect();
+            p.s.model
+                .set_search_snapshot(listing, paths, locations, true, None);
+            let mut pane = p.as_pane();
+            pane.layout(ctx);
+            pane.s.views.details.set_scroll(&pane.s.model, 300.);
+            assert!(pane.s.views.details.scroll() > 0.);
+
+            let body = pane.s.views.details.body();
+            let prefs = pane.s.views.details.prefs();
+            let mut columns = prefs.borrow().prefs.clone();
+            columns.search_results = true;
+            let layout = columns.layout(body[2] - body[0], 96, pane.s.metrics.row);
+            let point = POINT {
+                x: (body[0] + layout.start(Column::Location) + 20.) as i32,
+                y: (body[1] - pane.s.metrics.row / 2.) as i32,
+            };
+            pane.pointer_down(ctx, point, 0, false);
+            pane.pointer_up(ctx, point);
+            assert_eq!(pane.s.model.search_location_desc, Some(false));
+            assert_eq!(pane.s.views.details.scroll(), 0.);
+            assert_eq!(pane.s.model.selection.focus, Some((count - 1) as u32));
+
+            pane.s.views.details.set_scroll(&pane.s.model, 300.);
+            let order = pane.s.model.effective_order();
+            assert_eq!(order.column, SortColumn::Name);
+            pane.apply_user_sort(ctx, super::super::view_ops::UserSort::Order(order));
+            assert!(pane.s.model.search_location_desc.is_none());
+            assert_eq!(pane.s.views.details.scroll(), 0.);
+            assert_eq!(pane.s.model.selection.focus, Some(0));
+        });
     }
     use super::*;
     use crate::views::{View, ViewMode};

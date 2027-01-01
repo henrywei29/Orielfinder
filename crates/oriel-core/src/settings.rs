@@ -13,7 +13,7 @@ use crate::{
     web_search::{searches_from_json, usual_searches, WebSearch},
 };
 pub use changes::ChangeRecord;
-pub use import::ImportOutcome;
+pub use import::{ImportAttempt, ImportOutcome, ImportPreview};
 pub use index_paths::{index_folders, is_network_folder, valid_index_path, IndexFolders};
 use serde_json::{Map, Value};
 use std::{
@@ -54,6 +54,10 @@ pub const KEY_SEARCH_WINDOW_SUGGESTIONS: &str = "SearchWindowSuggestions";
 pub const KEY_SEARCH_WINDOW_WEB_JSON: &str = "SearchWindowWebJson";
 pub const KEY_SEARCH_WINDOW_COMMANDS_JSON: &str = "SearchWindowCommandsJson";
 pub const KEY_SEARCH_WINDOW_ACTIONS_JSON: &str = "SearchWindowActionsJson";
+pub const KEY_DOWNLOAD_RULES_JSON: &str = "DownloadRulesJson";
+pub const KEY_DOWNLOAD_RULES_ENABLED: &str = "DownloadRulesEnabled";
+pub const KEY_DOWNLOAD_TAKEOVER: &str = "DownloadTakeover";
+pub const KEY_DOWNLOAD_EXCLUDED_JSON: &str = "DownloadTakeoverExcludedJson";
 pub const KEY_SEARCH_FILTERS_JSON: &str = "SearchFiltersJson";
 
 impl Settings {
@@ -138,6 +142,19 @@ impl Settings {
     pub fn custom_actions(&self) -> Vec<CustomAction> {
         self.string_value(KEY_SEARCH_WINDOW_ACTIONS_JSON)
             .and_then(actions_from_json)
+            .unwrap_or_default()
+    }
+
+    pub fn download_rules(&self) -> crate::download_rules::Rules {
+        crate::download_rules::Rules::from_json(
+            self.string_value(KEY_DOWNLOAD_RULES_JSON)
+                .unwrap_or_default(),
+        )
+    }
+
+    pub fn download_excluded_sites(&self) -> crate::download_rules::ExcludedSites {
+        self.json(KEY_DOWNLOAD_EXCLUDED_JSON)
+            .map(crate::download_rules::ExcludedSites::from_value)
             .unwrap_or_default()
     }
 
@@ -1982,6 +1999,54 @@ mod search_window_settings_tests {
         let json = crate::search_filter::filters_to_json(&filters);
         assert_eq!(filters_from_json(&json), Some(filters));
         assert_eq!(filters_from_json(""), None);
+    }
+
+    #[test]
+    fn download_settings_round_trip_through_backup_and_import() {
+        let dir = crate::test_root::TestDir::new("downloads", "settings");
+        let file = dir.path().join("settings.json");
+        let defaults = Settings::default();
+        assert_eq!(defaults.get("DownloadRulesEnabled"), Some(false.into()));
+        assert_eq!(defaults.get("DownloadTakeover"), Some(false.into()));
+        assert_eq!(
+            defaults.get("DownloadTakeoverExcludedJson"),
+            Some("[]".into())
+        );
+        assert_eq!(defaults.get("DownloadHistoryDays"), Some(7.into()));
+        assert_eq!(defaults.get("DownloaderMaxActive"), Some(10.into()));
+        assert_eq!(defaults.get("DownloaderSpeedLimit"), Some(0.into()));
+        let active = schema::find("DownloaderMaxActive").unwrap();
+        assert_eq!(active.normalize(0.into()), 1);
+        assert_eq!(active.normalize(11.into()), 10);
+        let days = schema::find("DownloadHistoryDays").unwrap();
+        assert_eq!(days.normalize(91.into()), 90);
+        assert_eq!(days.normalize(0.into()), 1);
+        assert_eq!(days.normalize(90.into()), 90);
+        let store = SettingsStore::new(&defaults, file.clone());
+        let mut settings = Settings::default();
+        settings.set_bool("DownloadRulesEnabled", true);
+        settings.set_bool("DownloadTakeover", true);
+        settings.set_number("DownloadHistoryDays", 25.);
+        let rows = r#"[["portal.test",["D:\\one"],true]]"#;
+        settings.set_string("DownloadRulesJson", rows);
+        settings.set_string(
+            "DownloadTakeoverExcludedJson",
+            r#"["https://www.portal.test/private?key"]"#,
+        );
+        let doc = crate::config_backup::export_document(&settings, &[]);
+        let plan = crate::config_backup::parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
+        store.import_batch(&plan.prefs, &[]).unwrap();
+        store.close().unwrap();
+        let (saved, _) = Settings::load(&file).unwrap();
+        assert_eq!(saved.bool_value("DownloadRulesEnabled"), Some(true));
+        assert_eq!(saved.bool_value("DownloadTakeover"), Some(true));
+        assert_eq!(
+            saved.string_value("DownloadTakeoverExcludedJson"),
+            Some(r#"["portal.test"]"#)
+        );
+        assert_eq!(saved.number_value("DownloadHistoryDays"), Some(25.));
+        assert_eq!(saved.string_value("DownloadRulesJson"), Some(rows));
+        assert_eq!(saved.download_rules().entries()[0].host(), "portal.test");
     }
 
     #[test]

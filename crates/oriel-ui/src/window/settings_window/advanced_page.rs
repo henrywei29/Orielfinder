@@ -72,6 +72,13 @@ pub(super) struct Model {
     pub filedlg_busy: bool,
     filedlg_confirming: bool,
     pub message: Option<TextKey>,
+    pub helper_on: bool,
+    helper_busy: bool,
+    helper_query: bool,
+    helper_revision: u64,
+    pub helper_error: Option<TextKey>,
+    pub stalls: Vec<stall_watch::Stall>,
+    pub stalls_expanded: bool,
 }
 impl Model {
     pub fn new(paths: AppPaths) -> Self {
@@ -93,8 +100,39 @@ impl Model {
             filedlg_busy: false,
             filedlg_confirming: false,
             message: None,
+            helper_on: false,
+            helper_busy: false,
+            helper_query: false,
+            helper_revision: 0,
+            helper_error: None,
+            stalls: Vec::new(),
+            stalls_expanded: false,
         }
     }
+    pub fn begin_helper(&mut self, requested: bool) -> Option<u64> {
+        if self.helper_busy || (self.helper_query && !requested) {
+            return None;
+        }
+        // A click supersedes a pending activation query, even if its reply arrives last.
+        self.helper_revision = self.helper_revision.wrapping_add(1);
+        self.helper_busy = requested;
+        self.helper_query = !requested;
+        if requested {
+            self.helper_error = None;
+        }
+        Some(self.helper_revision)
+    }
+
+    pub fn finish_helper(&mut self, revision: u64, active: bool) -> bool {
+        if revision != self.helper_revision {
+            return false;
+        }
+        self.helper_busy = false;
+        self.helper_query = false;
+        self.helper_on = active;
+        true
+    }
+
     pub fn filedlg_enabled(&self) -> bool {
         !self.filedlg_isolated
             && !self.filedlg_busy
@@ -323,6 +361,76 @@ pub(super) fn prepare_text(
     level: f32,
 ) -> Result<ControlText> {
     let mut text = ControlText::new(engine, c, width, level)?;
+    if c.id.starts_with("dl.browser.remove.") {
+        let units: Vec<_> = c
+            .row_label
+            .as_deref()
+            .unwrap_or_default()
+            .encode_utf16()
+            .collect();
+        text.name = engine.layout_sized(
+            &units,
+            280.,
+            36. + level,
+            TextStyle::Name,
+            false,
+            Some(14. + level),
+        )?;
+    }
+    let instruction = c.id.starts_with("dl.browser.open.")
+        || c.id.starts_with("dl.browser.copy.")
+        || c.id.starts_with("dl.browser.cleanup.");
+    if c.id == "dl.preview"
+        || instruction
+        || c.id == "dl.browserAccess"
+        || c.id.starts_with("dl.browserError.")
+        || (c.id.starts_with("dl.path.") && matches!(c.kind, Kind::Button(_)))
+        || c.id == "dl.inlineError"
+        || c.id == "dl.error"
+        || c.id == "dl.folderError"
+    {
+        let reserve = if c.id == "dl.preview" || instruction {
+            text.value.width() + 72.
+        } else {
+            32.
+        };
+        let units: Vec<_> = c
+            .row_label
+            .as_deref()
+            .unwrap_or(&c.name)
+            .encode_utf16()
+            .collect();
+        let available = (width - reserve).max(1.);
+        if c.id == "dl.preview" {
+            let label = engine.layout_sized(
+                &units,
+                32767.,
+                36. + level,
+                TextStyle::Strong,
+                false,
+                Some(14. + level),
+            )?;
+            if label.width() <= available {
+                label.set_width(available)?;
+                text.name = label;
+                return Ok(text);
+            }
+        }
+        let lines = if instruction { units.len().max(1) } else { 3 };
+        text.name = engine.layout_wrapped(
+            &units,
+            available,
+            28. * lines as f32,
+            14. + level,
+            lines,
+            false,
+        )?;
+        if c.id == "dl.preview" {
+            text.name
+                .style_span(0..units.len(), true, false, false, false, false)?;
+            text.name.reflow(available, 1.)?;
+        }
+    }
     if c.id == "advanced.fileDialog.confirmPrompt" {
         text.name = engine.layout_wrapped(
             &c.name.encode_utf16().collect::<Vec<_>>(),
@@ -340,6 +448,12 @@ pub(super) fn isolated_thumbs_enabled() -> bool {
 }
 
 pub(in crate::window) enum Update {
+    KeyHelper {
+        revision: u64,
+        active: bool,
+        failure: Option<key_helper::control::Failure>,
+        requested: bool,
+    },
     Git {
         state: Git,
         ms: f64,
@@ -414,6 +528,12 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
         "ExplorerTakeover",
         false,
     );
+    let mut helper = Control::new(
+        "advanced.keyHelper",
+        s.t(TextKey::Settings_KeyHelper),
+        Kind::Toggle(model.helper_on),
+    );
+    helper.enabled = !model.helper_busy && key_helper::control::available();
     let open = button(
         "advanced.explorerTakeover.openDefaults",
         TextKey::Settings_ArchiveAssocOpen,
@@ -461,7 +581,19 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
         ),
         thumbs,
         takeover,
+        helper,
     ];
+    if let Some(reason) = model.helper_error {
+        c.push(Control::new(
+            "advanced.keyHelper.error",
+            s.t(reason),
+            Kind::Info {
+                warning: true,
+                closable: false,
+                closed: false,
+            },
+        ));
+    }
     if let Some(owner) = model.filedlg_owner() {
         if model.filedlg_confirming {
             let prompt = format_pattern(
@@ -503,6 +635,31 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
         }
     }
     c.extend(takeover_controls);
+    if let Some((latest, older)) = model.stalls.split_first() {
+        c.push(control(
+            "advanced.stalls",
+            TextKey::Settings_RecentStalls,
+            &stall_text(latest),
+            Kind::Text,
+        ));
+        if !older.is_empty() {
+            let label = if model.stalls_expanded {
+                TextKey::Backup_HideDetails
+            } else {
+                TextKey::Backup_ShowDetails
+            };
+            c.push(button("advanced.stalls.toggle", label));
+            if model.stalls_expanded {
+                for (i, event) in older.iter().enumerate() {
+                    c.push(Control::new(
+                        &format!("advanced.stalls.row.{}.{i}", event.window),
+                        &stall_text(event),
+                        Kind::Text,
+                    ));
+                }
+            }
+        }
+    }
     c.extend([
         control(
             "advanced.logs",
@@ -543,6 +700,18 @@ pub(super) fn build(model: &Model) -> Vec<Control> {
     }
     c
 }
+fn stall_text(event: &stall_watch::Stall) -> String {
+    let time = crate::pane::dialog::local_time(event.at);
+    let time = time
+        .rsplit_once(' ')
+        .map_or(time.as_str(), |(_, clock)| clock);
+    let duration = language::strings().fmt(
+        TextKey::Settings_StallDuration,
+        &[&event.duration.as_millis()],
+    );
+    format!("{time}  {duration}")
+}
+
 pub(super) fn cards(controls: &[Control]) -> Vec<Card> {
     let index = |id: &str| controls.iter().position(|c| c.id == id).unwrap();
     let mut takeover = Card::new(index("advanced.explorerTakeover"));
@@ -573,6 +742,19 @@ pub(super) fn cards(controls: &[Control]) -> Vec<Card> {
             index("advanced.explorerTakeover.exportRestore"),
         ]));
     let mut cards = vec![takeover];
+    if let Some(header) = controls.iter().position(|c| c.id == "advanced.stalls") {
+        let mut card = Card::new(header);
+        for (i, control) in controls.iter().enumerate().skip(header + 1) {
+            if control.id == "advanced.stalls.toggle" {
+                card = card.row(CardRow::buttons(vec![i]));
+            } else if control.id.starts_with("advanced.stalls.row.") {
+                card = card.row(CardRow::new(vec![i]));
+            } else {
+                break;
+            }
+        }
+        cards.push(card);
+    }
     for target in ["logs", "dumps"] {
         cards.push(
             Card::new(index(&format!("advanced.{target}"))).row(CardRow::buttons(vec![
@@ -591,6 +773,77 @@ pub(super) fn cards(controls: &[Control]) -> Vec<Card> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn key_helper_first_click_supersedes_pending_query() {
+        let mut model = loaded(false, false);
+        let query = model.begin_helper(false).unwrap();
+        assert!(!model.helper_busy);
+        assert!(model.begin_helper(false).is_none());
+        let click = model.begin_helper(true).unwrap();
+        assert!(model.helper_busy);
+        assert!(model.begin_helper(true).is_none());
+        assert!(!model.finish_helper(query, false));
+        assert!(model.helper_busy);
+        assert!(model.finish_helper(click, true));
+        assert!(!model.finish_helper(query, false));
+        assert!(model.helper_on && !model.helper_busy);
+        let next = model.begin_helper(false).unwrap();
+        assert!(model.finish_helper(next, false));
+        assert!(!model.helper_on);
+    }
+
+    #[test]
+    fn key_helper_is_off_and_never_bound_to_imported_settings() {
+        let controls = build(&loaded(false, false));
+        let index = controls
+            .iter()
+            .position(|c| c.id == "advanced.keyHelper")
+            .unwrap();
+        let c = &controls[index];
+        assert_eq!(c.binding, None);
+        assert_eq!(
+            c.enabled,
+            hub::is_owner() && oriel_core::identity::instance_scope().is_none()
+        );
+        assert!(matches!(c.kind, Kind::Toggle(false)));
+        assert!(c.description.is_empty());
+        assert_eq!(controls[index - 1].id, "advanced.explorerTakeover");
+    }
+
+    #[test]
+    fn recent_stalls_use_existing_rows_and_hide_empty_history() {
+        let mut model = loaded(false, false);
+        assert!(!build(&model)
+            .iter()
+            .any(|c| c.id.starts_with("advanced.stalls")));
+        let event = stall_watch::Stall {
+            at: std::time::SystemTime::UNIX_EPOCH,
+            window: 1,
+            duration: Duration::from_millis(175),
+        };
+        model.stalls = vec![event];
+        let controls = build(&model);
+        let header = controls.iter().find(|c| c.id == "advanced.stalls").unwrap();
+        assert!(header.description.contains("175"));
+        assert!(header.description.contains(':'));
+        assert!(!controls.iter().any(|c| c.id == "advanced.stalls.toggle"));
+        model.stalls.push(event);
+        for expanded in [false, true] {
+            model.stalls_expanded = expanded;
+            let controls = build(&model);
+            let groups = cards(&controls);
+            let card = groups
+                .iter()
+                .find(|g| controls[g.header].id == "advanced.stalls")
+                .unwrap();
+            assert_eq!(card.rows.len(), 1 + usize::from(expanded));
+            assert_eq!(
+                controls[card.rows[0].controls[0]].id,
+                "advanced.stalls.toggle"
+            );
+        }
+    }
+
     #[test]
     fn imp014_takeover_is_opt_in() {
         let model = loaded(false, false);

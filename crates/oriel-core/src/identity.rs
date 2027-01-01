@@ -16,6 +16,10 @@ pub struct Identity {
     pub filedlg_proxy32_dll_name: &'static str,
     pub filedlg_pipe_name: &'static str,
     pub thumbs_exe_name: &'static str,
+    pub browserhost_exe_name: &'static str,
+    pub browser_host: &'static str,
+    pub browser_pipe_name: &'static str,
+    pub extension_id: &'static str,
     pub pdfhost_exe_name: &'static str,
     pub officehost_exe_name: &'static str,
     pub archive_staging_prefix: &'static str,
@@ -56,6 +60,10 @@ pub const DEV: Identity = Identity {
     filedlg_proxy32_dll_name: "OrielFolderDev.FileDialogProxy32.dll",
     filedlg_pipe_name: "OrielFolderDev.FileDialog.v1",
     thumbs_exe_name: "OrielFolderDev.Thumbs.exe",
+    browserhost_exe_name: "OrielFolderDev.BrowserHost.exe",
+    browser_host: "com.orielfolder.downloads_dev",
+    browser_pipe_name: "OrielFolderDev.Browser.v1",
+    extension_id: "hhhlambfmdlcpffmdbcelnjhccpjjgbl",
     pdfhost_exe_name: "OrielFolderDev.PdfHost.exe",
     officehost_exe_name: "OrielFolderDev.OfficeHost.exe",
     preview_cache_dir_name: "preview-cache-v2",
@@ -91,6 +99,10 @@ pub const RELEASE: Identity = Identity {
     filedlg_proxy32_dll_name: "OrielFolder.FileDialogProxy32.dll",
     filedlg_pipe_name: "OrielFolder.FileDialog.v1",
     thumbs_exe_name: "OrielFolder.Thumbs.exe",
+    browserhost_exe_name: "OrielFolder.BrowserHost.exe",
+    browser_host: "com.orielfolder.downloads",
+    browser_pipe_name: "OrielFolder.Browser.v1",
+    extension_id: "kfchmangjffafhlpapahinahggfokmml",
     pdfhost_exe_name: "OrielFolder.PdfHost.exe",
     officehost_exe_name: "OrielFolder.OfficeHost.exe",
     preview_cache_dir_name: "preview-cache-v2",
@@ -122,6 +134,7 @@ pub const CURRENT: &Identity = &RELEASE;
 
 // Cargo's bin targets have fixed names even with the release feature.
 pub const CARGO_THUMBS: &str = "OrielFolderDev-Thumbs.exe";
+pub const CARGO_BROWSERHOST: &str = "OrielFolderDev-BrowserHost.exe";
 pub const CARGO_PDFHOST: &str = "OrielFolderDev-PdfHost.exe";
 pub const CARGO_OFFICEHOST: &str = "OrielFolderDev-OfficeHost.exe";
 
@@ -129,12 +142,13 @@ pub const CARGO_FILEDLG_PROXY_DLL: &str = "oriel_filedlg_proxy.dll";
 
 impl Identity {
     /// Cargo artifact -> filename beside the installed application.
-    pub const fn exe_mapping(&self) -> [(&'static str, &'static str); 4] {
+    pub const fn exe_mapping(&self) -> [(&'static str, &'static str); 5] {
         [
             ("OrielFolderDev.exe", self.exe_name),
             (CARGO_THUMBS, self.thumbs_exe_name),
             (CARGO_PDFHOST, self.pdfhost_exe_name),
             (CARGO_OFFICEHOST, self.officehost_exe_name),
+            (CARGO_BROWSERHOST, self.browserhost_exe_name),
         ]
     }
 
@@ -272,6 +286,10 @@ mod tests {
                     "OrielFolderDev-OfficeHost.exe",
                     "OrielFolderDev.OfficeHost.exe"
                 ),
+                (
+                    "OrielFolderDev-BrowserHost.exe",
+                    "OrielFolderDev.BrowserHost.exe"
+                ),
             ]
         );
     }
@@ -287,6 +305,10 @@ mod tests {
                 (
                     "OrielFolderDev-OfficeHost.exe",
                     "OrielFolder.OfficeHost.exe"
+                ),
+                (
+                    "OrielFolderDev-BrowserHost.exe",
+                    "OrielFolder.BrowserHost.exe"
                 ),
             ]
         );
@@ -304,6 +326,7 @@ mod tests {
         assert_ne!(DEV.product_id, RELEASE.product_id);
         assert_ne!(DEV.hub_class, DEV.window_class);
         assert_ne!(DEV.current_folder_message, RELEASE.current_folder_message);
+        assert_ne!(DEV.browser_pipe_name, RELEASE.browser_pipe_name);
         assert_ne!(DEV.pdfhost_exe_name, RELEASE.pdfhost_exe_name);
         assert_ne!(DEV.officehost_exe_name, RELEASE.officehost_exe_name);
         assert_eq!(DEV.preview_cache_dir_name, RELEASE.preview_cache_dir_name);

@@ -11,11 +11,20 @@ mod document;
 pub(super) use document::Document;
 
 const CAPTION: f32 = 32.0;
-const INFO_BAR: f32 = 70.0;
+const INFO_BAR: f32 = 46.0;
 const ACTION_SIZE: f32 = 30.0;
-const ACTION_STEP: f32 = 34.0;
+const ACTION_STEP: f32 = 32.0;
 const TOAST_WIDTH: f32 = 360.0;
 const BUTTON_SIDE: f32 = 36.0;
+
+fn target_glyph(target: &Target) -> &'static str {
+    if target.folder {
+        "\u{e8b7}"
+    } else {
+        let ext = target.path.extension().and_then(|s| s.to_str());
+        appearance_assets::file_glyph(ext.unwrap_or_default())
+    }
+}
 
 pub(super) use crate::theme::viewer::QuickLookPalette as Palette;
 
@@ -25,21 +34,125 @@ pub(super) enum Button {
     Previous,
     Next,
     Action(Act),
+    Reader(pdf::Control),
     RetryOffice,
     /// "Show in folder" on the export toast (PR-29).
     Reveal,
 }
 
 impl Button {
+    pub(super) fn tip(self, strings: &Strings) -> Option<&'static str> {
+        use oriel_core::catalogue::Key as K;
+        Some(match self {
+            Self::Action(act) => act.tip(strings),
+            Self::Previous => strings.t(K::Uia_PreviousItem),
+            Self::Next => strings.t(K::Uia_NextItem),
+            Self::Reader(control) => strings.t(accessibility::reader_key(control)?),
+            _ => return None,
+        })
+    }
+
     fn hit(self, enabled: bool, rect: [f32; 4], point: [f32; 2]) -> bool {
         (enabled || matches!(self, Self::Action(_))) && panel::inside(rect, point)
     }
 }
 
+fn content_rect([w, h]: [f32; 2], kind: PreviewType, thumbnail: bool) -> [f32; 4] {
+    let margin = match kind {
+        PreviewType::Image if thumbnail => 4.,
+        PreviewType::Image => 6.,
+        // The PDF layout already has a 6 DIP gap around each page.
+        PreviewType::Pdf | PreviewType::Office => 0.,
+        PreviewType::Media => 16.,
+        // The shared document viewport already insets its glyphs.
+        PreviewType::Text | PreviewType::HexBinary => 28. - viewport::INSET,
+        PreviewType::Archive => 20. - viewport::INSET,
+        PreviewType::Font => 20.,
+        _ => 0.,
+    };
+    let footer = if matches!(
+        kind,
+        PreviewType::Folder | PreviewType::Generic | PreviewType::None
+    ) {
+        0.
+    } else {
+        INFO_BAR
+    };
+    [
+        margin,
+        CAPTION + margin,
+        (w - margin).max(margin + 1.),
+        (h - footer - margin).max(CAPTION + margin + 1.),
+    ]
+}
+
+fn arrow_rect([w, h]: [f32; 2], next: bool) -> [f32; 4] {
+    let x = if next { w - 4. - BUTTON_SIDE } else { 4. };
+    [x, h * 0.5 - 30., x + BUTTON_SIDE, h * 0.5 + 30.]
+}
+
+struct ActionRow {
+    left: f32,
+    top: f32,
+    split: Option<usize>,
+}
+
+impl ActionRow {
+    fn new([w, h]: [f32; 2], actions: &[Act], info: bool) -> Self {
+        let split = actions
+            .iter()
+            .position(|a| *a == Act::CopyPath)
+            .filter(|&i| !info || i > 0);
+        let width =
+            actions.len() as f32 * ACTION_STEP - 2. + if split.is_some() { 11. } else { 0. };
+        if info {
+            let text_width = (w - 184.).clamp(width.max(0.), 360.);
+            Self {
+                left: (w + 88. - text_width) * 0.5,
+                top: (h + CAPTION) * 0.5 + 32.,
+                split,
+            }
+        } else {
+            Self {
+                left: w - 8. - width,
+                top: h - (INFO_BAR + ACTION_SIZE) * 0.5,
+                split,
+            }
+        }
+    }
+
+    fn center_card(&mut self, width: f32, fields: [&Option<TextLayout>; 4], buttons: usize) {
+        let actions = if buttons == 0 {
+            0.
+        } else {
+            self.rect(buttons - 1)[2] - self.left
+        };
+        let measured = fields
+            .into_iter()
+            .flatten()
+            .map(TextLayout::width)
+            .fold(actions, f32::max);
+        self.left = self.left.max((width + 88. - measured.ceil()) * 0.5);
+    }
+
+    fn rect(&self, index: usize) -> [f32; 4] {
+        let gap = if self.split.is_some_and(|i| index >= i) {
+            11.
+        } else {
+            0.
+        };
+        let x = self.left + index as f32 * ACTION_STEP + gap;
+        [x, self.top, x + ACTION_SIZE, self.top + ACTION_SIZE]
+    }
+}
+
 pub(super) struct Chrome {
+    dock: Option<dock::Dock>,
+    row: ActionRow,
     title: Option<TextLayout>,
     name: Option<TextLayout>,
-    metadata: Option<TextLayout>,
+    metadata: Vec<TextLayout>,
+    text_right: f32,
     count: Option<TextLayout>,
     placeholder: Option<TextLayout>,
     office: Option<office::Card>,
@@ -63,24 +176,24 @@ impl Window {
     }
 
     pub(super) fn content(&self) -> [f32; 4] {
+        content_rect(self.size(), self.kind(), thumbnail(&self.state))
+    }
+
+    pub(super) fn dock(&self) -> Option<&dock::Dock> {
+        self.chrome.as_ref()?.dock.as_ref()
+    }
+
+    pub(super) fn toolbar_rect(&self) -> [f32; 4] {
         let [w, h] = self.size();
-        let margin = if self.selection.siblings.show_buttons() {
-            BUTTON_SIDE + 8.0
+        if self.info_mode() {
+            if let Some(chrome) = &self.chrome {
+                let row = &chrome.row;
+                return [row.left, row.top, w - row.left + 88., row.top + ACTION_SIZE];
+            }
+            self.content()
         } else {
-            8.0
-        };
-        [
-            margin,
-            CAPTION + 4.0,
-            (w - margin).max(margin + 1.0),
-            (h - INFO_BAR
-                - if matches!(self.kind(), PreviewType::Pdf | PreviewType::Office) {
-                    26.0
-                } else {
-                    0.0
-                })
-            .max(CAPTION + 5.0),
-        ]
+            [0., h - INFO_BAR, w, h]
+        }
     }
 
     pub(super) fn title(&self) -> String {
@@ -99,9 +212,6 @@ impl Window {
     }
 
     pub(super) fn button_rect(&self, button: Button) -> [f32; 4] {
-        let [width, height] = self.size();
-        let content = self.content();
-        let top = (content[1] + content[3] - 60.0) * 0.5;
         match button {
             Button::Close => {
                 let (w, h) = client_size(self.hwnd);
@@ -114,44 +224,43 @@ impl Window {
                     r.bottom as f32 * dip,
                 ]
             }
-            Button::Previous => [0.0, top, BUTTON_SIDE, top + 60.0],
-            Button::Next => [width - BUTTON_SIDE, top, width, top + 60.0],
-            Button::Action(act) => self.action_rect(act, height),
+            Button::Previous | Button::Next => arrow_rect(self.size(), button == Button::Next),
+            Button::Reader(control) => self
+                .dock()
+                .and_then(|dock| dock.rect_of(control))
+                .unwrap_or_default(),
+            Button::Action(act) => {
+                if let Some(chrome) = &self.chrome {
+                    let index = chrome
+                        .glyphs
+                        .iter()
+                        .position(|(a, _)| *a == act)
+                        .unwrap_or(0);
+                    chrome.row.rect(index)
+                } else {
+                    let actions = self.actions();
+                    let index = actions.iter().position(|a| *a == act).unwrap_or(0);
+                    ActionRow::new(self.size(), &actions, self.info_mode()).rect(index)
+                }
+            }
             Button::RetryOffice => self
                 .chrome
                 .as_ref()
-                .and_then(|chrome| chrome.office.as_ref()?.retry_rect(content))
+                .and_then(|chrome| chrome.office.as_ref()?.retry_rect(self.content()))
                 .unwrap_or_default(),
             Button::Reveal => self
                 .chrome
                 .as_ref()
                 .and_then(|chrome| {
-                    toast_geometry(content, chrome.toast.as_ref()?, chrome.reveal.as_ref()).2
+                    toast_geometry(
+                        self.content(),
+                        chrome.dock.as_ref(),
+                        chrome.toast.as_ref()?,
+                        chrome.reveal.as_ref(),
+                    )
+                    .2
                 })
                 .unwrap_or_default(),
-        }
-    }
-
-    /// Info card top (icon … action row, 230 DIP tall, centred in the content area).
-    fn card_top(&self) -> f32 {
-        let [_, t, _, b] = self.content();
-        t + ((b - t - 230.0) * 0.5).max(0.0)
-    }
-
-    /// Action row: bottom bar (content mode) or centred under the info card.
-    fn action_rect(&self, act: Act, height: f32) -> [f32; 4] {
-        let actions = self.actions();
-        let i = actions.iter().position(|&a| a == act).unwrap_or(0) as f32;
-        if self.info_mode() {
-            let [l, _, r, _] = self.content();
-            let row = actions.len() as f32 * ACTION_STEP - 4.0;
-            let x = (l + r - row) * 0.5 + i * ACTION_STEP;
-            let y = self.card_top() + 194.0;
-            [x, y, x + ACTION_SIZE, y + ACTION_SIZE]
-        } else {
-            let x = 12.0 + i * ACTION_STEP;
-            let y = height - ACTION_SIZE - 3.0;
-            [x, y, x + ACTION_SIZE, y + ACTION_SIZE]
         }
     }
 
@@ -162,7 +271,11 @@ impl Window {
             buttons.push(Button::Reveal);
         }
         buttons.extend([Button::Close, Button::Previous, Button::Next]);
-        buttons.extend(self.actions().into_iter().map(Button::Action));
+        if let Some(chrome) = &self.chrome {
+            buttons.extend(chrome.glyphs.iter().map(|(act, _)| Button::Action(*act)));
+        } else {
+            buttons.extend(self.actions().into_iter().map(Button::Action));
+        }
         if self.state.office.is_some_and(office::Status::retry) {
             buttons.push(Button::RetryOffice);
         }
@@ -171,7 +284,7 @@ impl Window {
 
     pub(super) fn enabled(&self, button: Button) -> bool {
         match button {
-            Button::Close => true,
+            Button::Close | Button::Reader(_) => true,
             Button::Previous => self.selection.siblings.previous().is_some(),
             Button::Next => self.selection.siblings.next().is_some(),
             Button::Action(act) => self.act_enabled(act),
@@ -180,7 +293,25 @@ impl Window {
         }
     }
 
+    /// Even a disabled arrow must not start a pen stroke on the page beneath it.
+    pub(super) fn over_arrow(&self, point: [f32; 2]) -> bool {
+        if !self.selection.siblings.show_buttons() {
+            return false;
+        }
+        let size = self.size();
+        [false, true]
+            .into_iter()
+            .any(|next| panel::inside(arrow_rect(size, next), point))
+    }
+
     pub(super) fn button_at(&self, point: [f32; 2]) -> Option<Button> {
+        if let Some(control) = self.dock().and_then(|dock| dock.hit(point)) {
+            if self.toast_reveal.is_none()
+                || !panel::inside(self.button_rect(Button::Reveal), point)
+            {
+                return Some(Button::Reader(control));
+            }
+        }
         self.buttons()
             .into_iter()
             .filter(|&button| {
@@ -219,7 +350,7 @@ impl Window {
     }
 
     fn prepare_chrome(&self) -> Chrome {
-        let [width, _] = self.size();
+        let [width, height] = self.size();
         let [left, _, right, _] = self.content();
         let inner = right - left - 16.0;
         let result = self.state.result.as_ref();
@@ -227,14 +358,8 @@ impl Window {
         let count = format!("{} / {}", siblings.index() + 1, siblings.total());
         let info = self.info_mode();
         let values = result.map(|r| &r.values);
-        let labels = values.map_or_else(String::new, |v| {
-            [0, 1, 4, 5, 3]
-                .into_iter()
-                .map(|index| v[index].as_str())
-                .filter(|v| !v.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ")
-        });
+        let actions = self.actions();
+        let row = ActionRow::new([width, height], &actions, info);
         let details = result.map_or_else(String::new, |r| {
             let size = match r.folder_size {
                 Some(FolderSize::Exact(size)) => oriel_preview::format_size(size),
@@ -284,7 +409,31 @@ impl Window {
             self.strings.preview_type(self.kind())
         };
         let name = self.name();
-        Chrome {
+        let count = siblings
+            .show_buttons()
+            .then(|| shape(&count, 150., 20., TextStyle::Secondary, 11., false))
+            .flatten();
+        let text_right = row.left - count.as_ref().map_or(8., |s| s.width() + 24.);
+        let card_width = (width + 88. - 2. * row.left).max(1.);
+        let mut metadata = Vec::new();
+        if let Some(values) = values.filter(|_| !info) {
+            let mut space = text_right - 8.;
+            for index in [0, 1, 4, 5, 3] {
+                if space < 12. || values[index].is_empty() {
+                    continue;
+                }
+                if let Some(line) =
+                    shape(&values[index], space, 16., TextStyle::Secondary, 11., false)
+                {
+                    space -= line.width() + 12.;
+                    metadata.push(line);
+                }
+            }
+        }
+        let mut chrome = Chrome {
+            dock: None,
+            row,
+            text_right,
             office: self.state.office.and_then(|status| {
                 office::Card::new(
                     &self.text,
@@ -305,21 +454,14 @@ impl Window {
             ),
             name: shape(
                 &name,
-                if info { inner } else { width - 110.0 },
-                if info { 32.0 } else { 20.0 },
+                if info { card_width } else { text_right - 32. },
+                if info { 24. } else { 18. },
                 TextStyle::Strong,
-                if info { 20.0 } else { 13.0 },
-                info,
-            ),
-            metadata: shape(
-                &labels,
-                width - 24.0,
-                18.0,
-                TextStyle::Secondary,
-                12.0,
+                if info { 16. } else { 13. },
                 false,
             ),
-            count: shape(&count, 88.0, 20.0, TextStyle::Secondary, 12.0, true),
+            metadata,
+            count,
             placeholder: shape(
                 placeholder,
                 inner - 20.0,
@@ -329,19 +471,14 @@ impl Window {
                 false,
             ),
             icon: shape(
-                if self.selection.target.folder {
-                    "\u{e8b7}"
-                } else {
-                    "\u{e7c3}"
-                },
-                inner,
-                80.0,
+                target_glyph(&self.selection.target),
+                if info { 72. } else { 16. },
+                if info { 72. } else { 18. },
                 TextStyle::Icon,
-                60.0,
+                if info { 72. } else { 16. },
                 true,
             ),
-            glyphs: self
-                .actions()
+            glyphs: actions
                 .into_iter()
                 .map(|act| {
                     let glyph = shape(
@@ -349,7 +486,7 @@ impl Window {
                         ACTION_SIZE,
                         ACTION_SIZE,
                         TextStyle::Icon,
-                        16.0,
+                        14.0,
                         true,
                     );
                     (act, glyph)
@@ -395,12 +532,29 @@ impl Window {
                     )
                 })
                 .flatten(),
-            folder_details: shape(&details, inner, 24.0, TextStyle::Secondary, 14.0, true),
+            folder_details: info
+                .then(|| shape(&details, card_width, 18., TextStyle::Secondary, 12., false))
+                .flatten(),
             folder_type: values
-                .and_then(|v| shape(&v[0], inner, 22.0, TextStyle::Secondary, 13.0, true)),
+                .filter(|_| info)
+                .and_then(|v| shape(&v[0], card_width, 18., TextStyle::Secondary, 12., false)),
             folder_date: values
-                .and_then(|v| shape(&v[3], inner, 22.0, TextStyle::Secondary, 13.0, true)),
+                .filter(|_| info)
+                .and_then(|v| shape(&v[3], card_width, 16., TextStyle::Secondary, 11., false)),
+        };
+        if info {
+            chrome.row.center_card(
+                width,
+                [
+                    &chrome.name,
+                    &chrome.folder_details,
+                    &chrome.folder_type,
+                    &chrome.folder_date,
+                ],
+                chrome.glyphs.len(),
+            );
         }
+        chrome
     }
 
     pub(super) fn paint(&mut self) {
@@ -424,30 +578,31 @@ impl Window {
         // The first Reader prepare establishes page/control bounds after the
         // worker-ready message. That message may already have cached an empty
         // UIA Document, so publish the layout transition after preparation.
-        let uia_pdf_bounds = if crate::window::uia::window_active(self.hwnd) {
-            self.state
-                .pdf
-                .as_ref()
-                .map(|reader| (reader.body(), reader.control_rect(pdf::Control::Page)))
+        let uia_active = crate::window::uia::window_active(self.hwnd);
+        let previous_zoom = self.dock().map(|dock| dock.zoom);
+        let uia_pdf_bounds = if uia_active {
+            self.state.pdf.as_ref().map(|reader| reader.body())
         } else {
             None
         };
         if let Some(reader) = &mut self.state.pdf {
-            reader.prepare(
-                (rect, Some([l, b, r, h - INFO_BAR])),
-                1.,
-                &self.gfx,
-                &self.text,
-                self.strings,
-            );
-            if uia_pdf_bounds.is_some_and(|before| {
-                before != (reader.body(), reader.control_rect(pdf::Control::Page))
-            }) {
+            reader.prepare((rect, None), 1., &self.gfx, &self.text, self.strings);
+            if uia_pdf_bounds.is_some_and(|before| before != reader.body()) {
                 crate::window::uia::auxiliary::changed(self.hwnd);
             }
         }
         if let Some(view) = &mut self.state.image_view {
             view.set_viewport(rect);
+        }
+        dock::prepare(
+            &mut self.chrome.as_mut().unwrap().dock,
+            &self.state,
+            &self.text,
+            w,
+            h - INFO_BAR,
+        );
+        if uia_active && previous_zoom != self.dock().map(|dock| dock.zoom) {
+            crate::window::uia::auxiliary::changed(self.hwnd);
         }
         self.ink_prepare();
         if let Some(result) = &self.state.result {
@@ -489,9 +644,9 @@ impl Window {
         }
         // Explicit split borrow keeps the renderer and every retained layout
         // confined to this HWND's UI thread.
-        if let Some(Button::Action(act)) = self.hover {
+        if let Some((act, tip)) = self.hover.and_then(|b| b.tip(self.strings).map(|s| (b, s))) {
             if self.tip.as_ref().is_none_or(|(tip, _)| *tip != act) {
-                let units: Vec<u16> = act.tip(self.strings).encode_utf16().collect();
+                let units: Vec<u16> = tip.encode_utf16().collect();
                 self.tip = self
                     .text
                     .layout_sized(&units, 240.0, 24.0, TextStyle::Name, false, Some(12.0))
@@ -507,11 +662,11 @@ impl Window {
             .map(|button| (button, self.button_rect(button), self.enabled(button)))
             .collect();
         let tip = match self.hover {
-            Some(Button::Action(act)) if self.ink.tip_ready => self
+            Some(act) if self.ink.tip_ready => self
                 .tip
                 .as_ref()
                 .filter(|(tip, _)| *tip == act)
-                .map(|(_, layout)| (layout, self.button_rect(Button::Action(act)))),
+                .map(|(_, layout)| (layout, self.button_rect(act))),
             _ => None,
         };
         let image_ink = self.ink_available() && self.state.pdf.is_none();
@@ -535,7 +690,6 @@ impl Window {
             rotation: self.rotation,
             nav: self.selection.siblings.show_buttons(),
             tip,
-            card_top: self.card_top(),
             ink: &mut self.ink,
         };
         let mut content_drawn = false;
@@ -644,7 +798,6 @@ struct Visuals<'a> {
     rotation: Rotation,
     nav: bool,
     tip: Option<(&'a TextLayout, [f32; 4])>,
-    card_top: f32,
 }
 
 fn label(frame: &Frame<'_>, layout: &Option<TextLayout>, rect: [f32; 4], color: u32) {
@@ -662,13 +815,13 @@ impl Visuals<'_> {
         frame.fill([0.0, 0.0, w, h], p.background);
         frame.fill([0., 0., w, CAPTION], chrome.chrome);
         if !self.info {
-            frame.fill([0., h - INFO_BAR, w, h], chrome.chrome);
+            frame.fill([0., h - INFO_BAR, w, h], p.layer);
         }
         frame.bitmap([12.0, 9.0, 26.0, 23.0], 14, 14, 56, self.logo, 1.0);
         label(
             frame,
             &self.chrome.title,
-            [34.0, 0.0, w - 48.0, CAPTION],
+            [32.0, 0.0, w - 48.0, CAPTION],
             chrome.caption.fg.rgb,
         );
         frame.fill([0.0, CAPTION - px, w, CAPTION], chrome.border_subtle);
@@ -683,40 +836,21 @@ impl Visuals<'_> {
             self.content(frame)
         };
 
-        if self.info && self.state.result.is_some() {
-            // PR-6 (08 §9.4): the info card has no bottom bar; `n / total` sits under its action row.
-            let x = (self.rect[0] + self.rect[2]) * 0.5;
-            let y = self.card_top + 232.0;
-            label(
-                frame,
-                &self.chrome.count,
-                [x - 44.0, y, x + 44.0, y + 20.0],
-                p.subtle,
-            );
-        } else {
-            let bar = h - INFO_BAR;
-            frame.fill([0.0, bar, w, h], p.layer);
-            frame.fill([0.0, bar, w, bar + px], p.border);
-            if !self.info {
-                label(
+        if !self.info {
+            self.footer(frame);
+            if let Some(dock) = &self.chrome.dock {
+                dock.draw(
                     frame,
-                    &self.chrome.name,
-                    [12.0, bar, w - 98.0, bar + 20.0],
-                    p.ink,
-                );
-                label(
-                    frame,
-                    &self.chrome.metadata,
-                    [12.0, bar + 20.0, w - 12.0, bar + 38.0],
-                    p.subtle,
+                    p,
+                    self.hover,
+                    self.state.pdf.as_ref().is_some_and(|r| r.thumbs_open()),
                 );
             }
-            label(
-                frame,
-                &self.chrome.count,
-                [w - 92.0, bar, w - 4.0, bar + 20.0],
-                p.subtle,
-            );
+        }
+        let row = &self.chrome.row;
+        if let Some(split) = row.split {
+            let x = row.rect(split)[0] - 7.;
+            frame.line_alpha([x, row.top + 5.], [x, row.top + 25.], p.subtle, 1., 0.55);
         }
         for &(button, rect, enabled) in &self.buttons {
             if matches!(button, Button::Previous | Button::Next) && !self.nav {
@@ -742,7 +876,8 @@ impl Visuals<'_> {
         }
         if let Some(toast) = &self.chrome.toast {
             let reveal = self.chrome.reveal.as_ref();
-            let (rect, text, button) = toast_geometry(self.rect, toast, reveal);
+            let (rect, text, button) =
+                toast_geometry(self.rect, self.chrome.dock.as_ref(), toast, reveal);
             frame.rounded_fill_alpha(rect, 8.0, p.ink, 0.88);
             frame.text_layout(toast, text, p.background, 1.0);
             if let (Some(label), Some(button)) = (reveal, button) {
@@ -781,13 +916,37 @@ impl Visuals<'_> {
         drawn
     }
 
+    fn footer(&self, frame: &Frame<'_>) {
+        let p = self.palette;
+        let bar = self.height - INFO_BAR;
+        frame.fill(
+            [0., bar, self.width, bar + 1. / frame.dpi_scale()],
+            p.border,
+        );
+        let c = self.chrome;
+        let end = c.text_right;
+        label(frame, &c.icon, [8., bar + 4., 24., bar + 22.], p.link);
+        label(frame, &c.name, [32., bar + 4., end, bar + 22.], p.ink);
+        let mut x = 8.;
+        for field in &c.metadata {
+            frame.text_layout(field, [x, bar + 26., end, bar + 42.], p.subtle, 1.);
+            x += field.width() + 12.;
+        }
+        label(
+            frame,
+            &c.count,
+            [end + 12., bar + 13., c.row.left - 12., bar + 33.],
+            p.subtle,
+        );
+    }
+
     fn info_card(&mut self, frame: &Frame<'_>) -> bool {
-        let [l, _, r, _] = self.rect;
-        let x = (l + r) * 0.5;
-        let y = self.card_top;
+        let l = self.chrome.row.left;
+        let r = self.width + 88. - l;
+        let y = self.chrome.row.top - 94.;
         frame.clip(self.rect);
         let result = self.state.result.as_ref().unwrap();
-        let icon_rect = [x - 36.0, y + 4.0, x + 36.0, y + 76.0];
+        let icon_rect = [l - 88., y + 26., l - 16., y + 98.];
         let target = &result.request.target;
         let has_chosen_icon = target.folder
             && folder_icons::draw(frame, &target.path, icon_rect, self.palette.ink, 1.0).is_some();
@@ -803,32 +962,33 @@ impl Visuals<'_> {
                 1.0,
             )
         } else {
-            label(
-                frame,
-                &self.chrome.icon,
-                [l + 8.0, y, r - 8.0, y + 80.0],
-                self.palette.link,
-            );
+            label(frame, &self.chrome.icon, icon_rect, self.palette.link);
             true
         };
         label(
             frame,
             &self.chrome.name,
-            [l + 8.0, y + 80.0, r - 8.0, y + 112.0],
+            [l, y, r, y + 24.],
             self.palette.ink,
         );
         for (offset, line) in [
-            (112.0, &self.chrome.folder_details),
-            (136.0, &self.chrome.folder_type),
-            (158.0, &self.chrome.folder_date),
+            (28., &self.chrome.folder_details),
+            (50., &self.chrome.folder_type),
+            (72., &self.chrome.folder_date),
         ] {
             label(
                 frame,
                 line,
-                [l + 8.0, y + offset, r - 8.0, y + offset + 24.0],
+                [l, y + offset, r, y + offset + 18.],
                 self.palette.subtle,
             );
         }
+        label(
+            frame,
+            &self.chrome.count,
+            [l, y + 128., r, y + 148.],
+            self.palette.subtle,
+        );
         frame.unclip();
         icon_drawn
     }
@@ -937,7 +1097,7 @@ impl Visuals<'_> {
         let hover = self.hover == Some(button);
         let pressed = hover && self.pressed == Some(button);
         match button {
-            Button::RetryOffice | Button::Reveal => {}
+            Button::RetryOffice | Button::Reveal | Button::Reader(_) => {}
             Button::Close => {
                 let palette = crate::theme::palette();
                 if hover {
@@ -972,17 +1132,9 @@ impl Visuals<'_> {
                 }
                 let glyph = self.chrome.glyphs.iter().find(|(a, _)| *a == act);
                 if let Some((_, Some(glyph))) = glyph {
-                    let ink = crate::theme::palette()
-                        .disabled_ink(
-                            crate::theme::PaintColor::opaque(if enabled {
-                                p.ink
-                            } else {
-                                p.border
-                            }),
-                            enabled,
-                        )
-                        .rgb;
-                    frame.text_layout(glyph, rect, ink, 1.0);
+                    let theme = crate::theme::palette();
+                    let ink = theme.disabled_ink(theme.text_primary, enabled);
+                    frame.text_layout(glyph, rect, ink.rgb, theme.disabled_opacity(enabled, 0.38));
                 }
             }
             Button::Previous | Button::Next => {
@@ -1005,22 +1157,38 @@ impl Visuals<'_> {
                     frame.line([x + 4. * d, y], [x - 4. * d, y + 7.], p.foreground);
                     return;
                 }
-                frame.rounded_fill(
-                    rect,
-                    6.0,
-                    if pressed {
-                        p.border
-                    } else if hover {
-                        p.zebra
-                    } else {
-                        p.layer
-                    },
-                );
-                let ink = if enabled { p.ink } else { p.border };
-                frame.line([x - 4.0 * d, y - 7.0], [x + 4.0 * d, y], ink);
-                frame.line([x + 4.0 * d, y], [x - 4.0 * d, y + 7.0], ink);
+                if hover {
+                    frame.rounded_fill(rect, 6., if pressed { p.border } else { p.zebra });
+                }
+                draw_chevron(frame, p, [x, y], d, hover, enabled);
             }
         }
+    }
+}
+
+fn draw_chevron(
+    frame: &Frame<'_>,
+    p: Palette,
+    [x, y]: [f32; 2],
+    direction: f32,
+    hover: bool,
+    enabled: bool,
+) {
+    let opacity = if hover {
+        1.
+    } else if enabled {
+        0.4
+    } else {
+        0.16
+    };
+    let tip = [x + 4. * direction, y];
+    for end in [[x - 4. * direction, y - 7.], [x - 4. * direction, y + 7.]] {
+        if !hover {
+            // Keep contrast on opposite-tone images without a second visible contour.
+            let width = if enabled { 1.8 } else { 3.5 };
+            frame.line_alpha(end, tip, p.background, width, opacity);
+        }
+        frame.line_alpha(end, tip, p.ink, 1.5, opacity);
     }
 }
 
@@ -1028,10 +1196,12 @@ impl Visuals<'_> {
 /// in the content area. Shared by painting and hit-testing.
 fn toast_geometry(
     content: [f32; 4],
+    dock: Option<&dock::Dock>,
     toast: &TextLayout,
     reveal: Option<&TextLayout>,
 ) -> ([f32; 4], [f32; 4], Option<[f32; 4]>) {
     let [l, _, r, b] = content;
+    let b = dock.map_or(b, |dock| dock.rect[1]);
     let x = (l + r) * 0.5;
     let Some(label) = reveal else {
         let box_width = toast.max_width();
@@ -1071,14 +1241,5 @@ fn toast_geometry(
     (rect, text, Some(button))
 }
 
-#[test]
-fn bug088_disabled_quick_look_actions_keep_their_tooltips() {
-    let rect = [12., 80., 42., 110.];
-    for act in [Act::Rotate, Act::SaveRotation] {
-        let action = Button::Action(act);
-        assert!(action.hit(false, rect, [20., 90.]));
-        assert!(action.hit(true, rect, [20., 90.]));
-        assert!(!action.hit(false, rect, [20., 60.]));
-    }
-    assert!(!Button::Previous.hit(false, rect, [20., 90.]));
-}
+#[cfg(test)]
+mod tests;

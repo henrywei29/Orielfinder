@@ -5,7 +5,7 @@ use oriel_core::{
     catalogue::Key as TextKey,
     config_backup as core,
     json::{json, Value},
-    settings::SettingsStore,
+    settings::{ImportAttempt, ImportPreview, SettingsStore},
 };
 use std::{path::PathBuf, sync::Mutex, time::Instant};
 mod dialogs;
@@ -93,19 +93,48 @@ pub(super) struct Summary {
     safety: Option<PathBuf>,
     prefs: usize,
     workspaces: usize,
+    added: usize,
+    updated: usize,
     ignored: Vec<String>,
     adjusted: Vec<String>,
     generation: Option<u64>,
 }
 impl Summary {
+    fn new(op: Op) -> Self {
+        Self {
+            op,
+            result: "ok",
+            reason: None,
+            path: PathBuf::new(),
+            safety: None,
+            prefs: 0,
+            workspaces: 0,
+            added: 0,
+            updated: 0,
+            ignored: vec![],
+            adjusted: vec![],
+            generation: None,
+        }
+    }
+
+    fn set_import_counts(&mut self, diff: &ImportPreview) {
+        self.prefs = diff.keys.len();
+        self.added = diff.added();
+        self.updated = diff.updated();
+        self.workspaces = self.added + self.updated;
+    }
+
     #[cfg(not(feature = "release"))]
     fn value(&self) -> Value {
         json!({"op":self.op.name(),"result":self.result,"kind":self.reason.map(Reason::kind),
         "path":self.path,"safety":self.safety,"prefs":self.prefs,"workspaces":self.workspaces,
+        "added":self.added,"updated":self.updated,
         "ignored":self.ignored,"adjusted":self.adjusted,"generation":self.generation})
     }
     fn text(&self) -> String {
-        let s = language::strings();
+        self.text_for(language::strings())
+    }
+    fn text_for(&self, s: &crate::strings::Strings) -> String {
         if let Some(reason) = self.reason {
             return oriel_core::catalogue::format_pattern(
                 s.t(TextKey::Backup_Failed),
@@ -121,6 +150,8 @@ impl Summary {
                 s.t(TextKey::Backup_Imported),
                 &[
                     &self.prefs,
+                    &self.added,
+                    &self.updated,
                     &self
                         .safety
                         .as_deref()
@@ -194,18 +225,7 @@ impl Job {
             store,
             info: Info {
                 no,
-                summary: Summary {
-                    op,
-                    result: "ok",
-                    reason: None,
-                    path: PathBuf::new(),
-                    safety: None,
-                    prefs: 0,
-                    workspaces: 0,
-                    ignored: vec![],
-                    adjusted: vec![],
-                    generation: None,
-                },
+                summary: Summary::new(op),
                 started: Instant::now(),
                 bytes: 0,
                 parse_ms: 0.,
@@ -219,6 +239,11 @@ impl Job {
         })
     }
 }
+pub(super) struct PendingImport {
+    plan: core::ImportPlan,
+    preview: ImportPreview,
+}
+
 pub(super) enum Update {
     Pick(Job),
     ExportReady {
@@ -227,12 +252,12 @@ pub(super) enum Update {
     },
     ImportReady {
         job: Job,
-        plan: core::ImportPlan,
+        pending: PendingImport,
     },
     SafetyReady {
         job: Job,
         snapshot: core::ExportSnapshot,
-        plan: core::ImportPlan,
+        pending: PendingImport,
     },
     Done(Summary),
     Toast(Summary),
@@ -281,6 +306,24 @@ fn elapsed(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.
 }
 
+fn after_confirmation(
+    mut job: Job,
+    pending: PendingImport,
+    confirmed: windows::core::Result<bool>,
+) {
+    match confirmed {
+        Ok(true) => {
+            job.info.started = Instant::now();
+            jobs::prepare_safety(job, pending);
+        }
+        Ok(false) => {
+            drop(job);
+            refresh_tool();
+        }
+        Err(_) => jobs::failed(job, "failed", Reason::Dialog),
+    }
+}
+
 /// Runs on the target UI thread, with neither App nor settings TLS borrowed.
 pub(super) fn receive(hwnd: HWND, no: registry::WindowNo) {
     for update in hub::take_backup_messages(no) {
@@ -305,7 +348,7 @@ pub(super) fn receive(hwnd: HWND, no: registry::WindowNo) {
                 job.info.summary.workspaces = doc["workspaces"].as_array().map_or(0, |w| w.len());
                 jobs::export(job, doc);
             }
-            Update::ImportReady { mut job, plan } => {
+            Update::ImportReady { job, pending } => {
                 if job.info.summary.op == Op::Preview {
                     jobs::complete(job);
                     continue;
@@ -313,29 +356,19 @@ pub(super) fn receive(hwnd: HWND, no: registry::WindowNo) {
                 let confirmed = if job.info.auto_confirm {
                     Ok(true)
                 } else {
-                    dialogs::confirm(hwnd, &plan)
+                    dialogs::confirm(hwnd, &pending)
                 };
-                match confirmed {
-                    Ok(true) => {
-                        job.info.started = Instant::now();
-                        jobs::prepare_safety(job, plan);
-                    }
-                    Ok(false) => {
-                        drop(job);
-                        refresh_tool();
-                    }
-                    Err(_) => jobs::failed(job, "failed", Reason::Dialog),
-                }
+                after_confirmation(job, pending, confirmed);
             }
             Update::SafetyReady {
                 mut job,
                 snapshot,
-                plan,
+                pending,
             } => {
                 let start = Instant::now();
                 let safety = snapshot.into_document();
                 job.info.ui_ms += elapsed(start);
-                jobs::apply(job, safety, plan);
+                jobs::apply(job, safety, pending);
             }
             Update::Done(summary) => {
                 let start = Instant::now();

@@ -32,7 +32,7 @@ pub fn downloads() -> Option<&'static Path> {
     DOWNLOADS.get()?.as_deref()
 }
 
-fn resolve_downloads() -> Option<PathBuf> {
+pub(crate) fn resolve_downloads() -> Option<PathBuf> {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
     // SAFETY: the returned buffer is NUL-terminated, copied before it is freed

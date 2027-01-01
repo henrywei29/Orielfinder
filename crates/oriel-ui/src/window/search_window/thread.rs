@@ -22,7 +22,7 @@ use super::{
     report_failure,
     rows::{suggestion_count, IndexStatus, Results, Row},
     search_box::SearchBox,
-    shortcut::Shortcut,
+    shortcut::Shortcuts,
     surface::{Content, Surface},
 };
 use crate::{
@@ -95,7 +95,7 @@ pub(super) struct SearchWindow {
     pub store: SettingsStore,
     pub engine: Engine,
     pub search_box: SearchBox,
-    shortcut: Shortcut,
+    shortcuts: Shortcuts,
     pub surface: Surface,
     icons: RowIcons,
     pub actions: Actions,
@@ -167,7 +167,7 @@ impl SearchWindow {
             hwnd,
             engine: Engine::new(store.clone(), slot.clone()),
             search_box: SearchBox::new(hwnd, native::dpi(hwnd))?,
-            shortcut: Shortcut::DoubleCtrl,
+            shortcuts: Shortcuts::read(&store.snapshot()),
             surface: Surface::new(hwnd)?,
             icons: RowIcons::new(service.clone()),
             actions: Actions::new(store.clone(), service, shell_wake.clone()),
@@ -476,7 +476,7 @@ impl SearchWindow {
             &self.query.text,
             hub::is_file_dialog(self.front_before),
             self.failure.is_none() && !self.rows().is_empty(),
-            self.shortcut,
+            self.shortcuts.hint(super::trigger::is_taken()),
         )
     }
 
@@ -546,7 +546,7 @@ impl SearchWindow {
                 }
             }
             self.surface.follow_settings(&current, system)?;
-            self.shortcut = Shortcut::from_setting(current.search_window_shortcut());
+            self.shortcuts = Shortcuts::read(&current);
             self.animate = appearance::animations_enabled(&current);
             self.wheel_lines = platform::wheel_lines();
         }

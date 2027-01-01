@@ -1,5 +1,14 @@
 use super::*;
 #[test]
+fn downloader_palette_entry_is_localized_and_enabled() {
+    let catalog = build_catalog(&EN, &Bindings::default(), &Settings::default(), &[]);
+    let id = "span.window.downloadLink";
+    assert_eq!(entry(id).unwrap().command, Command::DownloadLink);
+    assert!(catalog.iter().any(|i| i.command_id == id && i.is_enabled));
+    assert_eq!(EN.shortcut_name(id), Some("Download link"));
+}
+
+#[test]
 fn settings_commands_and_palette_sections_are_enabled_without_changing_defaults() {
     use crate::controls::Page;
     let settings = entry("span.window.settings").unwrap();

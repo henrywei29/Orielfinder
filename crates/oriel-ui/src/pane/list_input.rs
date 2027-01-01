@@ -57,6 +57,10 @@ impl Pane<'_> {
         if ctx.ui.input.focused != Some(ctx.ui.content) {
             return false;
         }
+        if chord.bare(27) && self.s.search.is_whole_computer() {
+            self.cancel_search(ctx, true);
+            return true;
+        }
         if !self.in_miller() && self.s.model.panel.loading {
             return false;
         }

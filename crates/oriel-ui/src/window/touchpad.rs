@@ -225,6 +225,7 @@ struct Target {
     folder: PathBuf,
     loading: Option<PathBuf>,
     column: Option<usize>,
+    user_sort_revision: u64,
 }
 impl Target {
     fn new(p: &PaneState, tab: TabId, point: [f32; 2]) -> Self {
@@ -241,11 +242,13 @@ impl Target {
             folder: p.navigation.current.clone(),
             loading: p.navigation.loading.clone(),
             column,
+            user_sort_revision: p.user_sort_revision,
         }
     }
     fn matches(&self, p: &PaneState, tab: TabId) -> bool {
         self.pane == p.id
             && self.tab == tab
+            && self.user_sort_revision == p.user_sort_revision
             && self.mode == mode(p)
             && self.folder == p.navigation.current
             && p.navigation
@@ -370,14 +373,15 @@ impl Pane<'_> {
                 self.sync_home_timer(ctx);
             }
             ViewMode::RecycleBin => {
-                let page = &mut self.s.recycle;
-                let before = page.scroll;
-                page.scroll -= step;
-                page.clamp_scroll();
-                if page.scroll == before {
+                let horizontal = dx.abs() > dy.abs();
+                let step = if horizontal {
+                    dx * 96. / ctx.g.dpi().max(96.)
+                } else {
+                    step
+                };
+                if !self.s.recycle.scroll_by(horizontal, -step) {
                     return false;
                 }
-                page.hover = None;
             }
             _ => {
                 if self.s.views.active().animating() {
@@ -775,6 +779,7 @@ mod tests {
             folder: "D:/test".into(),
             loading: None,
             column: None,
+            user_sort_revision: 0,
         }
     }
 
@@ -915,6 +920,19 @@ mod tests {
             .request(other.clone(), NavigationKind::New, None));
         assert!(p.navigation.commit(other).is_some());
         assert!(!pending.matches(&p, tab));
+    }
+
+    #[cfg(not(feature = "release"))]
+    #[test]
+    fn target_rejects_inertia_after_a_user_sort_only_for_its_pane() {
+        let mut p = details_pane();
+        let tab = TabId(1);
+        let target = Target::new(&p, tab, [0.; 2]);
+        p.model.resort();
+        assert!(target.matches(&p, tab));
+        p.user_sort_revision += 1;
+        assert!(!target.matches(&p, tab));
+        assert!(Target::new(&p, tab, [0.; 2]).matches(&p, tab));
     }
 
     #[cfg(not(feature = "release"))]

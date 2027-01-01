@@ -81,11 +81,6 @@ impl Window {
     pub(super) fn pdf_pointer_down(&mut self, point: [f32; 2], middle: bool) -> Option<bool> {
         let reader = self.state.pdf.as_mut()?;
         if !middle {
-            if let Some(control) = reader.control_at(point) {
-                reader.control(control);
-                self.pdf_input(InputKind::Drag);
-                return Some(false);
-            }
             if let Some(page) = reader.thumb_at(point) {
                 reader.jump(page);
                 self.pdf_input(InputKind::Drag);
@@ -169,7 +164,7 @@ impl Window {
 pub(super) fn try_start_edit(hwnd: HWND, point: [f32; 2]) -> bool {
     let Some((bounds, dpi, page, old)) = window(hwnd, |view| {
         let reader = view.state.pdf.as_ref()?;
-        let bounds = reader.control_rect(pdf::Control::Page)?;
+        let bounds = view.dock()?.rect_of(pdf::Control::Page)?;
         panel::inside(bounds, point).then(|| {
             (
                 bounds,
@@ -306,12 +301,9 @@ pub(super) fn set_cursor(hwnd: HWND) -> bool {
                 point.y as f32 * 96. / view.gfx.dpi(),
             ];
             let reader = view.state.pdf.as_mut()?;
-            if reader.control_at(point) == Some(pdf::Control::Page) || reader.hover_text(point) {
+            if reader.hover_text(point) {
                 Some(IDC_IBEAM)
-            } else if reader.contains(point)
-                || reader.control_at(point).is_some()
-                || reader.thumb_at(point).is_some()
-            {
+            } else if reader.contains(point) || reader.thumb_at(point).is_some() {
                 Some(IDC_HAND)
             } else {
                 None

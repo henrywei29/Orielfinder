@@ -67,7 +67,7 @@ impl Pane<'_> {
                 visible: false,
                 text: None,
             });
-            platform::set_timer(ctx.hwnd, TIMER_TOOLTIP, 500);
+            platform::set_timer(ctx.hwnd, TIMER_TOOLTIP, crate::window::tooltip::DELAY_MS);
         }
         ctx.changed(true);
     }

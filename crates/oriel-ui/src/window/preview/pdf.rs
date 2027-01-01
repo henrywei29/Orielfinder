@@ -183,12 +183,11 @@ pub(super) enum Zoom {
     Actual,
     In,
     Out,
-    #[cfg(not(feature = "release"))]
     Percent(f32),
     Wheel(f32),
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Control {
     Previous,
     Page,
@@ -440,7 +439,10 @@ impl Reader {
     ) {
         self.dpi = gfx.dpi() / 96.;
         self.resize(bounds, scale);
-        self.prepare_controls(scale, engine);
+        // Quick Look paints its own floating controls shared with the image viewer.
+        if !self.quick {
+            self.prepare_controls(scale, engine);
+        }
         self.old.retain(|page, old| {
             let ready = self
                 .images
@@ -501,11 +503,16 @@ impl Reader {
         let (rect, bar) = bounds;
         self.rect = rect;
         self.body = rect;
-        self.bar = bar.unwrap_or_else(|| {
+        self.bar = if self.quick {
+            // The floating Quick Look controls do not take space from the page.
+            [0.; 4]
+        } else if let Some(bar) = bar {
+            bar
+        } else {
             let top = (rect[3] - 25. * scale).max(rect[1]);
             self.body[3] = top;
             [rect[0], top, rect[2], rect[3]]
-        });
+        };
         let old_page = self.page();
         let reader_width = width(self.body);
         let sidebar = if self.quick {
@@ -1025,6 +1032,10 @@ impl Reader {
         true
     }
 
+    pub(super) fn zoom_factor(&self) -> f32 {
+        self.layout.zoom()
+    }
+
     pub(super) fn zoom(&mut self, zoom: Zoom, anchor: Option<[f32; 2]>) {
         let anchor =
             anchor.map_or_else(|| self.layout.centre(), |point| relative(self.body, point));
@@ -1035,7 +1046,6 @@ impl Reader {
             Zoom::Actual => self.layout.set_zoom(1., anchor),
             Zoom::In => self.layout.set_zoom(factor * core::BUTTON_STEP, anchor),
             Zoom::Out => self.layout.set_zoom(factor / core::BUTTON_STEP, anchor),
-            #[cfg(not(feature = "release"))]
             Zoom::Percent(percent) => self.layout.set_zoom(percent / 100., anchor),
             Zoom::Wheel(notches) => self
                 .layout
@@ -1750,6 +1760,19 @@ mod panel_tests {
         );
         reader.layout = Layout::new(vec![[600., 800.]; 20], [1.; 2]);
         reader
+    }
+
+    #[test]
+    fn quicklook_floating_controls_leave_the_page_height_intact() {
+        let mut reader = reader();
+        let rect = [0., 32., 500., 354.];
+        reader.quick = true;
+        reader.resize((rect, None), 1.);
+        assert_eq!(reader.body(), rect);
+        reader.toggle_thumbs();
+        reader.resize((rect, None), 1.);
+        assert_eq!(reader.body()[0], SIDEBAR_WIDTH);
+        assert_eq!(reader.body()[3], rect[3]);
     }
 
     #[test]

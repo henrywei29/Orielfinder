@@ -13,6 +13,25 @@ fn fixture(name: &str) -> ClassesRoot {
 }
 
 #[test]
+fn local_picker_uses_only_the_companion_in_our_directory() {
+    let exe = Path::new(r"D:\local").join(DEV.exe_name);
+    for registered in [DEV.filedlg_proxy_dll_name, RELEASE.filedlg_proxy_dll_name] {
+        let registered = Path::new(r"D:\other").join(registered);
+        let expected = Path::new(r"D:\local").join(DEV.filedlg_proxy_dll_name);
+        assert_eq!(local_proxy(&exe, &DEV, &registered), Some(expected));
+    }
+    for registered in [r"D:\other\foreign.dll", "", "relative.dll"] {
+        assert!(local_proxy(&exe, &DEV, Path::new(registered)).is_none());
+    }
+    assert!(local_proxy(
+        Path::new("relative.exe"),
+        &DEV,
+        &Path::new(r"D:\other").join(RELEASE.filedlg_proxy_dll_name)
+    )
+    .is_none());
+}
+
+#[test]
 fn ownership_and_root_guards() {
     assert!(owned(DEV.filedlg_proxy_dll_name, &dll()));
     assert!(owned(

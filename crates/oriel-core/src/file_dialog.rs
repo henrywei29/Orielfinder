@@ -11,6 +11,11 @@ pub const PICKER_READY: u8 = 1;
 /// Maximum length of a UTF-8 payload, excluding the u32 little-endian length.
 pub const MAX_FRAME: usize = 4 * 1024 * 1024;
 
+pub const ORIEL_SAVE: windows::core::GUID =
+    windows::core::GUID::from_u128(0x8213157d_86bf_4acc_a892_329c6bbb6d64);
+pub const ORIEL_OPEN: windows::core::GUID =
+    windows::core::GUID::from_u128(0x594afc5c_3efa_4fec_b5e2_96e4d8536cb9);
+
 pub const CLSID_FILE_SAVE_DIALOG_STR: &str = "{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}";
 pub const CLSID_FILE_OPEN_DIALOG_STR: &str = "{DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7}";
 

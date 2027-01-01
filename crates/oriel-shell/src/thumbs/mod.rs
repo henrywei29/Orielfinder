@@ -28,6 +28,7 @@ mod logic;
 pub mod pipe;
 #[doc(hidden)]
 pub mod protocol;
+mod provider;
 #[doc(hidden)]
 pub mod psd;
 pub(crate) mod wic;
@@ -258,7 +259,7 @@ enum Keep {
     Persist,
     /// Memory LRU only (Windows-cache hits, cloud misses, worker unavailable / failed).
     Memory,
-    /// Neither (the thread's native objects failed to initialize).
+    /// Neither (native initialization failed or the extension has no provider).
     Nothing,
 }
 
@@ -808,16 +809,24 @@ fn worker_loop(worker: usize, shared: &Shared) {
         let t = Instant::now();
         let memory = lock(&shared.memory).get(&job.cache_key);
         st.memory = t.elapsed();
-        let mut disk = None;
-        if memory.is_none() && !job.deferred {
+        let needs_lookup = memory.is_none() && !job.deferred;
+        let missing = needs_lookup && provider::missing(&job.request);
+        let disk = if needs_lookup && !missing {
             let t = Instant::now();
-            disk = shared.disk_read(&job);
+            let result = shared.disk_read(&job);
             st.disk_read = t.elapsed();
-        }
+            result
+        } else {
+            None
+        };
         let (source, outcome) = if let Some(outcome) = memory {
             let kind = outcome_name(&outcome);
             st.send = shared.finish(&job, outcome, Some(ThumbSource::Memory), Keep::Nothing);
             (Some(ThumbSource::Memory), kind)
+        } else if missing {
+            // Keep the association decision out of the per-file caches, including on disk.
+            st.send = shared.finish(&job, ThumbOutcome::None, None, Keep::Nothing);
+            (None, "none")
         } else if let Some(outcome) = disk {
             let kind = outcome_name(&outcome);
             st.send = shared.finish(&job, outcome, Some(ThumbSource::Disk), Keep::Memory);

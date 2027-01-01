@@ -86,11 +86,32 @@ fn recent_cancel_drops_a_queued_navigation_without_changing_favorites() {
     assert!(home.navigation.is_none());
 }
 
+#[test]
+fn imp072_home_search_supersedes_pending_favorite_navigation() {
+    crate::window::marquee_tests::with_pane(|owned, ctx| {
+        let mut pane = owned.as_pane();
+        pane.s.location = Location::Home;
+        let (tx, rx) = std::sync::mpsc::channel();
+        pane.s.home.navigation = Some(rx);
+        pane.search_text(ctx, "notes", false, std::time::Instant::now());
+        assert!(tx.send(("D:/test".into(), false, Visit::Open)).is_err());
+
+        pane.execute(ctx, &Command::Back, false);
+        let (tx, rx) = std::sync::mpsc::channel();
+        pane.s.home.navigation = Some(rx);
+        pane.execute(ctx, &Command::Forward, false);
+        assert!(pane.s.search.is_whole_computer());
+        assert!(tx.send(("D:/test".into(), false, Visit::Open)).is_err());
+    });
+}
+
 pub(crate) const WM_HOME: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 27;
 // Timer 17 was the A11 home hover frame timer; M9.13 moved it onto the window
 // animation clock (timer 52). Id 17 stays reserved.
 pub(crate) struct Home {
     pub(super) from_bin: bool,
+    /// Only Back from results makes a query available to Forward on this Home page.
+    pub(super) forward_search: Option<String>,
     // Share the shell.message status segment, keeping the error local to this pane.
     pub(super) message: Option<String>,
     service: Option<HomeService>,
@@ -107,6 +128,7 @@ impl Home {
     pub(crate) fn new(wake: crate::workspace::Wake) -> Self {
         Self {
             from_bin: false,
+            forward_search: None,
             message: None,
             service: None,
             navigation: None,
@@ -148,11 +170,19 @@ impl Pane<'_> {
         if self.s.location == location {
             return;
         }
+        self.s.home.from_bin =
+            location == Location::Home && self.s.location == Location::RecycleBin;
+        if location == Location::Home && ctx.first_frame {
+            self.reload_home();
+        }
+        self.show_special(ctx, location);
+    }
+
+    /// Returning from search keeps the existing Home cards and Back destination.
+    pub(super) fn show_special(&mut self, ctx: &mut PaneContext<'_>, location: Location) {
         if location != Location::DiskUsage {
             self.s.disk = None;
         }
-        self.s.home.from_bin =
-            location == Location::Home && self.s.location == Location::RecycleBin;
         self.s.home.message = None;
         self.s.home.cancel_navigation();
         self.finish_rename(ctx, false, false);
@@ -175,11 +205,7 @@ impl Pane<'_> {
         platform::kill_timer(ctx.hwnd, super::filter_bar::TIMER_FILTER);
         self.s.filter_bar.focus = Some(false);
         let _ = platform::post(ctx.hwnd, super::filter_bar::WM_FILTER_SYNC);
-        if location == Location::Home {
-            if ctx.first_frame {
-                self.reload_home();
-            }
-        } else if location == Location::RecycleBin {
+        if location == Location::RecycleBin {
             self.enter_bin(ctx);
         }
         let cues = ctx.ui.input.keyboard_cues;
@@ -194,7 +220,8 @@ impl Pane<'_> {
         );
         ctx.changed(true);
     }
-    fn record_special_leave(&self, ctx: &mut PaneContext<'_>) {
+    fn record_special_leave(&mut self, ctx: &mut PaneContext<'_>) {
+        self.s.home.forward_search = None;
         record(
             ctx.diag,
             "special_leave",
@@ -482,6 +509,12 @@ impl Pane<'_> {
         true
     }
     pub(crate) fn special_command(&mut self, ctx: &mut PaneContext<'_>, command: &Command) -> bool {
+        if self.s.location == Location::Home
+            && self.s.home.forward_search.is_some()
+            && matches!(command, Command::Forward)
+        {
+            return false;
+        }
         match route_command(self.s.location, command) {
             Route::Pass => false,
             Route::Inert => true,
@@ -578,7 +611,11 @@ impl Pane<'_> {
             self.s.home_page.hover.point(card, now) | self.s.home_page.hover.point_disk(button);
         if dirty && (self.s.home_page.recent_hover().is_some() || button.is_some()) {
             self.s.home_page.hover.tip_pending = true;
-            platform::set_timer(ctx.hwnd, super::TIMER_TOOLTIP, 500);
+            platform::set_timer(
+                ctx.hwnd,
+                super::TIMER_TOOLTIP,
+                crate::window::tooltip::DELAY_MS,
+            );
         }
         self.sync_home_timer(ctx);
         ctx.changed(dirty);

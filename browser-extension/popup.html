@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="popup.css">
+<div id="question" hidden>
+  <strong id="question-text"></strong>
+  <div class="answers">
+    <button id="later" class="text"></button>
+    <button id="allow-all" class="text main"></button>
+  </div>
+</div>
+<div id="usual">
+  <div id="downloads"></div>
+  <div id="note" role="status"></div>
+  <div id="site" hidden>
+    <span class="glyph">&#xE838;</span>
+    <div id="place"><strong id="host"></strong> <span id="folders"></span></div>
+    <button id="stop" class="glyph" popovertarget="stop-menu" hidden>&#xE711;</button>
+    <button id="choose" class="text"></button>
+    <button id="resume" class="text" hidden></button>
+  </div>
+  <div id="stop-menu" popover>
+    <button id="stop-once"></button>
+    <button id="stop-always"></button>
+  </div>
+  <div id="site-note" role="status"></div>
+  <button id="allow-takeover" class="text" hidden></button>
+</div>
+<script type="module" src="popup.js"></script>

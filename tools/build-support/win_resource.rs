@@ -52,6 +52,7 @@ pub fn embed() {
     let (suffix, description) = match env!("CARGO_PKG_NAME") {
         "oriel-app" => ("", ""),
         "oriel-thumbhost" => (".Thumbs", " Thumbnail Host"),
+        "oriel-browserhost" => (".BrowserHost", " Browser Host"),
         "oriel-pdfhost" => (".PdfHost", " PDF Host"),
         "oriel-officehost" => (".OfficeHost", " Office Host"),
         other => panic!("No Windows resource identity for {other}"),

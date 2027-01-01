@@ -366,6 +366,307 @@ fn a_stopped_refresh_closes_all_folders_and_changes_nothing() {
     assert!(index.has(&drive, "new.txt"));
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum RenameCase {
+    Together,
+    SplitBeforeWrite,
+    SplitAfterWrite,
+    SplitReuse,
+    SplitLongerChain,
+    BackToOriginal,
+    ReuseMissingNew,
+    Move,
+    MoveOnlyNew,
+    ReuseOriginal,
+    Parallel,
+    NoStoredId,
+    Reuse,
+    Reordered,
+    MissingNew,
+    Dormant,
+    Ordinary,
+}
+
+fn check_rename(case: RenameCase, max_reads: usize) {
+    use crate::ChangeKind::{Added, Modified, RenamedNewName, RenamedOldName};
+
+    let drive = Drive::new();
+    let root = &drive.root;
+    fs::create_dir_all(root.join("a/child")).unwrap();
+    fs::create_dir(root.join("other")).unwrap();
+    if case == RenameCase::Parallel {
+        fs::create_dir_all(root.join("other/child")).unwrap();
+        drive.write("other/child/unrelated.txt");
+    }
+    drive.write("a/child/old.txt");
+    let shared = Shared::default();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let count = reads.clone();
+    // Supply the exact watch batches ourselves. On these tiny trees the idle check runs
+    // once per directory read, including failed reads and population of new subtrees.
+    let config = IndexConfig {
+        roots: Some(vec![root.clone()]),
+        file: drive.file.clone(),
+        updates: IndexUpdates::OnRequest,
+        idle_check: Arc::new(move || {
+            count.fetch_add(1, Ordering::Relaxed);
+            true
+        }),
+        ..Default::default()
+    };
+    let timing = Timing {
+        batch: Duration::ZERO,
+        save_cooldown: Duration::ZERO,
+        evict_idle: Duration::from_secs(3600),
+        rescan: DEFAULT_RESCAN,
+    };
+    let mut worker = Worker::start(config, &shared, timing, |_| {}).ok().unwrap();
+    let volume = root.ancestors().last().unwrap();
+    worker.slow_drives = OnceCell::from(SlowDrives(HashSet::from([key(volume)])));
+    worker
+        .do_round(Work {
+            rebuild: true,
+            ..Default::default()
+        })
+        .ok()
+        .unwrap();
+    if case == RenameCase::NoStoredId {
+        Arc::make_mut(worker.index.as_mut().unwrap()).ids.clear();
+    }
+    if case == RenameCase::Dormant {
+        assert!(drive.file.is_file());
+        worker.index = None;
+        shared.snapshot.write().unwrap().take();
+        shared.pending.set_dormant(true);
+    }
+    reads.store(0, Ordering::Relaxed);
+    let mut apply = |events: &[(crate::ChangeKind, &str)]| {
+        let changes = events
+            .iter()
+            .map(|&(kind, name)| crate::Change {
+                kind,
+                name: name.into(),
+            })
+            .collect();
+        note_changes(WatchEvent::Changes(changes), root, &[], &shared.pending);
+        let mut work = Pending::take_work(&mut shared.pending.state.lock().unwrap());
+        work.load_requested = case == RenameCase::Dormant;
+        worker.do_round(work).ok().unwrap();
+    };
+    if case == RenameCase::Ordinary {
+        fs::write(root.join("a/child/old.txt"), b"longer").unwrap();
+        apply(&[(Modified, "a/child/old.txt")]);
+    } else {
+        fs::rename(root.join("a"), root.join("b")).unwrap();
+        fs::rename(root.join("b/child/old.txt"), root.join("b/child/new.txt")).unwrap();
+        drive.write("b/child/added.txt");
+        let dest = match case {
+            RenameCase::Move | RenameCase::MoveOnlyNew => "other/c",
+            RenameCase::BackToOriginal => "a",
+            _ => "c",
+        };
+        fs::rename(root.join("b"), root.join(dest)).unwrap();
+        let mut events = vec![
+            (RenamedOldName, "a"),
+            (RenamedNewName, "b"),
+            (RenamedOldName, "b/child/old.txt"),
+            (RenamedNewName, "b/child/new.txt"),
+            (Added, "b/child/added.txt"),
+            (RenamedOldName, "b"),
+            (RenamedNewName, dest),
+        ];
+        match case {
+            RenameCase::MoveOnlyNew => events = vec![(RenamedNewName, dest)],
+            RenameCase::Parallel => {
+                fs::rename(root.join("other"), root.join("another")).unwrap();
+                events.extend([(RenamedOldName, "other"), (RenamedNewName, "another")]);
+            }
+            RenameCase::Reuse
+            | RenameCase::ReuseOriginal
+            | RenameCase::SplitReuse
+            | RenameCase::ReuseMissingNew => {
+                let reused = if case == RenameCase::ReuseOriginal {
+                    "a"
+                } else {
+                    "b"
+                };
+                fs::create_dir_all(root.join(reused).join("child")).unwrap();
+                drive.write(&format!("{reused}/child/reused.txt"));
+                if case == RenameCase::ReuseMissingNew {
+                    events.pop();
+                }
+                events.push((Added, reused));
+                if case == RenameCase::SplitReuse {
+                    apply(&events.drain(..2).collect::<Vec<_>>());
+                }
+            }
+            RenameCase::SplitLongerChain => {
+                fs::rename(root.join("c"), root.join("d")).unwrap();
+                events.extend([(RenamedOldName, "c"), (RenamedNewName, "d")]);
+                apply(&events.drain(..2).collect::<Vec<_>>());
+            }
+            RenameCase::Reordered => events.reverse(),
+            RenameCase::MissingNew => {
+                events.pop();
+            }
+            // The disk can already be at C when the worker starts its first batch.
+            RenameCase::SplitBeforeWrite => apply(&events.drain(..2).collect::<Vec<_>>()),
+            RenameCase::SplitAfterWrite => apply(&events.drain(..5).collect::<Vec<_>>()),
+            _ => {}
+        }
+        apply(&events);
+    }
+    let total = reads.load(Ordering::Relaxed);
+    eprintln!("{case:?} read {total} directories");
+    assert_tree(worker.index.as_ref().unwrap(), root);
+    assert!(total <= max_reads, "{case:?} read {total} directories");
+}
+
+fn assert_tree(index: &IndexSnapshot, root: &Path) {
+    let mut expected = Vec::new();
+    let mut folders = vec![root.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for item in fs::read_dir(folder).unwrap() {
+            let item = item.unwrap();
+            let info = item.metadata().unwrap();
+            if info.is_dir() {
+                folders.push(item.path());
+            }
+            expected.push((
+                item.path().strip_prefix(root).unwrap().to_owned(),
+                info.is_dir(),
+                info.len(),
+            ));
+        }
+    }
+    let mut actual = Vec::new();
+    for (i, alive) in index.alive().into_iter().enumerate() {
+        if alive && index.parent[i] != ROOT {
+            let parent = index.path_of(index.parent[i]).unwrap();
+            let path = parent
+                .strip_prefix(&index.roots[0].path)
+                .unwrap()
+                .join(index.text(i));
+            actual.push((path, index.flags[i] & DIR != 0, index.size[i]));
+        }
+    }
+    expected.sort();
+    actual.sort();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn rename_chain_same_batch() {
+    check_rename(RenameCase::Together, 2);
+}
+
+#[test]
+fn rename_chain_leaves_unrelated_sibling_alone() {
+    check_rename(RenameCase::Parallel, 2);
+}
+
+#[test]
+fn rename_chain_split_before_write() {
+    check_rename(RenameCase::SplitBeforeWrite, 3);
+}
+
+#[test]
+fn rename_chain_split_after_write() {
+    check_rename(RenameCase::SplitAfterWrite, 3);
+}
+
+#[test]
+fn rename_chain_second_batch_knows_reused_name() {
+    check_rename(RenameCase::SplitReuse, 6);
+}
+
+#[test]
+fn rename_chain_second_batch_skips_two_names() {
+    check_rename(RenameCase::SplitLongerChain, 3);
+}
+
+#[test]
+fn rename_chain_back_to_original() {
+    check_rename(RenameCase::BackToOriginal, 2);
+}
+
+#[test]
+fn rename_chain_reuse_missing_new_name() {
+    check_rename(RenameCase::ReuseMissingNew, 4);
+}
+
+#[test]
+fn rename_chain_cross_parent() {
+    check_rename(RenameCase::Move, 4);
+}
+
+#[test]
+fn rename_chain_only_destination_reported() {
+    check_rename(RenameCase::MoveOnlyNew, 4);
+}
+
+#[test]
+fn rename_chain_reused_original_name() {
+    check_rename(RenameCase::ReuseOriginal, 4);
+}
+
+#[test]
+fn rename_chain_no_stored_id() {
+    check_rename(RenameCase::NoStoredId, 3);
+}
+
+#[test]
+fn rename_chain_reused_intermediate_name() {
+    check_rename(RenameCase::Reuse, 4);
+}
+
+#[test]
+fn rename_chain_reordered() {
+    check_rename(RenameCase::Reordered, 2);
+}
+
+#[test]
+fn rename_chain_missing_new_name() {
+    check_rename(RenameCase::MissingNew, 2);
+}
+
+#[test]
+fn rename_chain_dormant() {
+    check_rename(RenameCase::Dormant, 2);
+}
+
+#[test]
+fn rename_chain_ordinary_write_reads_only_parent() {
+    check_rename(RenameCase::Ordinary, 1);
+}
+
+#[test]
+fn rename_chain_live_watcher() {
+    let drive = Drive::new();
+    let root = &drive.root;
+    fs::create_dir_all(root.join("a/child")).unwrap();
+    drive.write("a/child/old.txt");
+    let service = IndexService::start(
+        IndexConfig {
+            roots: Some(vec![root.clone()]),
+            file: drive.file.clone(),
+            ..Default::default()
+        },
+        |_| {},
+    )
+    .unwrap();
+    snapshot_when(&service, "initial scan", |s| {
+        s.lookup_dir(&root.join("a/child")).is_some()
+    });
+    fs::rename(root.join("a"), root.join("b")).unwrap();
+    drive.write("b/child/added.txt");
+    fs::rename(root.join("b"), root.join("c")).unwrap();
+    let index = snapshot_when(&service, "watcher missed the write", |s| {
+        s.lookup_dir(&root.join("c")).is_some() && finds(s, root, "added.txt")
+    });
+    assert_tree(&index, root);
+}
+
 #[test]
 fn waiting_for_folders_that_stay_open_ends() {
     let pending = Pending::default();
@@ -507,12 +808,15 @@ fn cancelling_inside_a_new_directory_discards_the_whole_change() {
     let mut worker = Worker::start(config, &shared, timing, |_| {}).ok().unwrap();
     let volume = drive.root.ancestors().last().unwrap();
     worker.slow_drives = OnceCell::from(SlowDrives(HashSet::from([key(volume)])));
-    worker.load_saved_index(HashSet::new()).ok().unwrap();
+    worker.load_saved_index(&mut Work::default()).ok().unwrap();
     let before = worker.index.clone().unwrap();
     fs::create_dir(drive.root.join("new")).unwrap();
     drive.write(r"new\child.txt");
     worker
-        .follow_changes(HashSet::from([key(&drive.root)]))
+        .follow_changes(&mut Work {
+            dirty: HashSet::from([key(&drive.root)]),
+            ..Default::default()
+        })
         .ok()
         .unwrap();
     assert!(shared.pending.begin_reading().is_none());

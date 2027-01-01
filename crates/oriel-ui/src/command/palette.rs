@@ -440,6 +440,25 @@ fn add_settings_section(catalog: &mut Vec<PaletteItem>, strings: &Strings, comma
         ZH.t(Key::Help_Settings).to_owned(),
     ];
     push_bilingual_alias(&mut alias_list, command_id, strings);
+    if command_id == "span.settings.open.downloads" {
+        alias_list.extend([
+            "Edge".into(),
+            "Chrome".into(),
+            ZH.t(Key::Browser_Title).into(),
+        ]);
+        for key in [
+            Key::Browser_Title,
+            Key::Downloads_Organize,
+            Key::Downloads_Sites,
+            Key::Downloads_Add,
+            Key::Downloads_Older,
+            Key::Downloads_Select,
+            Key::Downloads_Retention,
+            Key::Settings_AddFolder,
+        ] {
+            alias_list.push(strings.t(key).to_owned());
+        }
+    }
     catalog.push(PaletteItem::new(
         cmd.display_name(strings).to_owned(),
         group.clone(),
@@ -1089,6 +1108,17 @@ mod tests {
         assert!(yc_init
             .iter()
             .any(|h| catalog[h.index].command_id == "span.settings.toggle.hidden"));
+    }
+
+    #[test]
+    fn browser_queries_find_download_settings() {
+        let mut catalog = build_catalog(&ZH, &Bindings::default(), &Settings::default(), &[]);
+        for query in [ZH.t(Key::Browser_Title), "Edge", "Chrome"] {
+            let hits = filter_catalog(&mut catalog, &PaletteContext::default(), &[], query);
+            assert!(hits
+                .iter()
+                .any(|hit| catalog[hit.index].command_id == "span.settings.open.downloads"));
+        }
     }
 
     #[test]

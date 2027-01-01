@@ -10,6 +10,7 @@ use oriel_preview::{
 #[path = "../uia/quicklook.rs"]
 mod accessibility;
 mod actions;
+mod dock;
 mod for_search;
 mod image_text;
 mod ink;
@@ -200,9 +201,9 @@ pub(in crate::window) struct Window {
     saving: Option<actions::Saving>,
     /// Delete in flight: keep showing the old item while nothing is selected.
     hold_until: Option<Instant>,
-    tip: Option<(actions::Act, oriel_render::TextLayout)>,
+    tip: Option<(paint::Button, oriel_render::TextLayout)>,
     /// What the pending / shown tooltip belongs to (PR-13 hover delay).
-    tip_target: (Option<actions::Act>, Option<ink::Hit>),
+    tip_target: (Option<paint::Button>, Option<ink::Hit>),
     #[cfg(not(feature = "release"))]
     wait: bool,
     #[cfg(not(feature = "release"))]
@@ -757,6 +758,10 @@ fn close_window(mut window: Window, reuse: bool, destroy: bool) {
             ("ms", &ms(started.elapsed())),
         ],
     );
+}
+
+fn thumbnail(state: &State) -> bool {
+    matches!(state.result.as_ref().map(|r| &r.payload), Some(Payload::Image(image)) if image.source == payload::ImageSource::Thumbnail)
 }
 
 impl Window {

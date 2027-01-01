@@ -15,7 +15,13 @@ use windows::{
 #[test]
 fn dev_executables_match_the_workspace_and_identity() {
     let app = Path::new(env!("CARGO_BIN_EXE_OrielFolderDev"));
-    let descriptions = ["", " Thumbnail Host", " PDF Host", " Office Host"];
+    let descriptions = [
+        "",
+        " Thumbnail Host",
+        " PDF Host",
+        " Office Host",
+        " Browser Host",
+    ];
     for ((bin, original), suffix) in CURRENT.exe_mapping().into_iter().zip(descriptions) {
         let path = app.with_file_name(bin);
         if suffix.is_empty() {

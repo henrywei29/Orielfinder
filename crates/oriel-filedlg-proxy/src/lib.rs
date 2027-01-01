@@ -26,8 +26,7 @@ mod dialog;
 mod items;
 mod transport;
 
-pub const ORIEL_SAVE: GUID = GUID::from_u128(0x8213157d_86bf_4acc_a892_329c6bbb6d64);
-pub const ORIEL_OPEN: GUID = GUID::from_u128(0x594afc5c_3efa_4fec_b5e2_96e4d8536cb9);
+pub use oriel_core::file_dialog::{ORIEL_OPEN, ORIEL_SAVE};
 static MODULE: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_OBJECTS: AtomicUsize = AtomicUsize::new(0);
 static SERVER_LOCKS: AtomicUsize = AtomicUsize::new(0);

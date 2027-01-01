@@ -712,6 +712,12 @@ impl Ink {
     }
 }
 
+// Keep the established toggle position as the preview canvas expands.
+pub(super) fn anchor(width: f32, arrows: bool) -> [f32; 2] {
+    let inset = if arrows { 52. } else { 16. };
+    [width - inset, 44.]
+}
+
 impl Window {
     fn ink_key(&self) -> Option<(String, bool, Vec<f32>)> {
         let result = self.state.result.as_ref()?;
@@ -749,7 +755,9 @@ impl Window {
         if self.ink_available() {
             let anchor = self.ink_anchor();
             let image = self.ink_image();
-            let limit = client_size(self.hwnd).1 as f32 * 96.0 / self.gfx.dpi() - 8.0;
+            let limit = self
+                .dock()
+                .map_or_else(|| self.size()[1] - 8., |dock| dock.rect[1] - 8.);
             self.ink
                 .layout(anchor, limit, image, &self.text, self.strings);
         }
@@ -802,15 +810,8 @@ impl Window {
         self.ink.doc.as_ref().is_some_and(|doc| doc.image)
     }
 
-    /// Top-right corner of the toggle button: inside the reader body (the reader's
-    /// status label sits top-left) or the image content area.
     fn ink_anchor(&self) -> [f32; 2] {
-        let body = self
-            .state
-            .pdf
-            .as_ref()
-            .map_or_else(|| self.content(), |reader| reader.body());
-        [body[2] - 8.0, body[1] + 8.0]
+        anchor(self.size()[0], self.selection.siblings.show_buttons())
     }
 
     /// The page under `point` as fractions (images: before the Quick Look rotation).

@@ -233,13 +233,26 @@ impl Layout {
     }
 
     fn rect_of(&self, hit: Hit, image: bool) -> Option<[f32; 4]> {
-        self.rows.iter().find_map(|(group, _)| {
+        let rect = self.rows.iter().find_map(|(group, _)| {
             self.controls(*group, image)
                 .into_iter()
                 .find(|(h, _)| *h == hit)
                 .map(|(_, r)| r)
-        })
+        })?;
+        // A native label editor is not clipped by the panel's drawing clip.
+        (rect[1] >= self.panel[1] && rect[3] <= self.panel[3]).then_some(rect)
     }
+}
+
+#[test]
+fn quicklook_scrolled_label_cannot_capture_the_zoom_slider() {
+    let anchor = super::anchor(500., true);
+    let layout = Layout::new(anchor, &Group::DEFAULT, 296., 0.);
+    assert!(layout.scroll_max > 0.);
+    assert!(layout.rect_of(Hit::TextBox, true).is_none());
+    let scrolled = Layout::new(anchor, &Group::DEFAULT, 296., layout.scroll_max);
+    let label = scrolled.rect_of(Hit::TextBox, true).unwrap();
+    assert!(label[1] >= scrolled.panel[1] && label[3] <= scrolled.panel[3]);
 }
 
 /// Text layouts of the panel, rebuilt only when a shown value changes.

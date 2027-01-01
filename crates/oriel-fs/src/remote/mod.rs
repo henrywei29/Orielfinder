@@ -1,6 +1,7 @@
 //! M8.5: one blocking transport worker per connection. UI callers only enqueue.
 //! No joins, QUIT, TLS shutdown, disk I/O or server waits on handle drop.
 mod error;
+mod folder_size;
 mod ftp;
 mod pending;
 pub use pending::{is_part, publish_download, Pending, PART_MARKER};
@@ -11,6 +12,7 @@ mod store;
 mod worker;
 use crate::{CancellationToken, Entry};
 pub use error::{check_trust, classify, FingerprintKind, RemoteError};
+pub use folder_size::folder_size;
 use oriel_core::connections::{ConnectionInfo, Protocol};
 pub use secret::Secret;
 pub use service::{Client, Event, Request, Service};

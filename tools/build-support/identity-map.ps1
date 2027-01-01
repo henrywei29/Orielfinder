@@ -1,4 +1,13 @@
+function Assert-KeyHelperPair([string]$Main, [string]$Helper, [string]$Expected) {
+    if ($Expected -cnotmatch '^[0-9A-F]{64}$' -or
+        (Get-FileHash -LiteralPath $Helper -Algorithm SHA256).Hash -cne $Expected -or
+        -not [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Main)).Contains($Expected)) {
+        throw 'Keyboard helper does not match the digest embedded in the application.'
+    }
+}
+
 $identityMap = @{
+    keyHelper = @{ Label = 'keyboard helper'; Cargo = 'OrielFolderDev-KeyHelper.exe'; Dev = 'OrielFolderDev.KeyHelper.exe'; Release = 'OrielFolder.KeyHelper.exe' }
     proxy32 = @{ Label = '32-bit file dialog adapter'; Cargo = 'i686-pc-windows-msvc/release/oriel_filedlg_proxy.dll'; Dev = 'OrielFolderDev.FileDialogProxy32.dll'; Release = 'OrielFolder.FileDialogProxy32.dll' }
     proxy = @{ Label = 'file dialog adapter'; Cargo = 'oriel_filedlg_proxy.dll'; Dev = 'OrielFolderDev.FileDialogProxy.dll'; Release = 'OrielFolder.FileDialogProxy.dll' }
     bins = @(
@@ -6,6 +15,7 @@ $identityMap = @{
         @{ Label = 'thumbnail worker'; Cargo = 'OrielFolderDev-Thumbs.exe'; Dev = 'OrielFolderDev.Thumbs.exe'; Release = 'OrielFolder.Thumbs.exe' }
         @{ Label = 'PDF worker'; Cargo = 'OrielFolderDev-PdfHost.exe'; Dev = 'OrielFolderDev.PdfHost.exe'; Release = 'OrielFolder.PdfHost.exe' }
         @{ Label = 'Office worker'; Cargo = 'OrielFolderDev-OfficeHost.exe'; Dev = 'OrielFolderDev.OfficeHost.exe'; Release = 'OrielFolder.OfficeHost.exe' }
+        @{ Label = 'browser host'; Cargo = 'OrielFolderDev-BrowserHost.exe'; Dev = 'OrielFolderDev.BrowserHost.exe'; Release = 'OrielFolder.BrowserHost.exe' }
     )
     Dev = @{
         display_name = 'OrielFolder Dev';

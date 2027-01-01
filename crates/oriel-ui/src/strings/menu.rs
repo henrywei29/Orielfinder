@@ -42,6 +42,7 @@ impl Labels for Strings {
             Cmd::NewFile(_) => self.t(Key::New),
             Cmd::View(mode) => self.view_name(*mode),
             Cmd::Arrange(arrangement) => self.pane_arrangement(*arrangement),
+            Cmd::DownloadHistory => self.t(Key::Downloads_History),
             Cmd::OpenActionLog => self.log_title(),
             Cmd::Sort(column) => match column {
                 SortColumn::Name => self.t(Key::Name),
@@ -115,7 +116,11 @@ impl Strings {
         self.t(Key::Op_PathNotFoundShort)
     }
 
-    /// Shell STA slots all busy for 500 ms (10 §9.1).
+    /// Windows is still building the menu; it appears by itself.
+    pub fn shell_menu_loading(&self) -> &'static str {
+        self.t(Key::Ui_menu_shell_menu_loading_1)
+    }
+    /// Earlier menus still occupy every Shell thread; this one will not appear.
     pub fn shell_menu_busy(&self) -> &'static str {
         self.t(Key::Ui_menu_shell_menu_busy_1)
     }

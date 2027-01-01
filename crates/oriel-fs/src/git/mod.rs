@@ -12,7 +12,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex, OnceLock},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const TTL: Duration = Duration::from_secs(30);
@@ -307,6 +307,7 @@ impl Counts {
 #[derive(Clone, Debug)]
 pub struct Commit {
     pub hash: String,
+    /// Raw Git %ct. Cached snapshots are shared across UI languages.
     pub when: String,
     pub subject: String,
 }
@@ -358,12 +359,18 @@ impl Bar {
                 total.text(true, lang)
             ));
         }
+        let now = unix_now();
         let mut commits = Vec::new();
         for commit in self.folder_commits.iter().chain(&self.commits) {
             if !commits.contains(&commit.hash) && commits.len() < 5 {
+                let Ok(timestamp) = commit.when.parse() else {
+                    continue;
+                };
                 lines.push(format!(
                     "{}  {}\n  {}",
-                    commit.hash, commit.when, commit.subject
+                    commit.hash,
+                    relative_time(lang, timestamp, now),
+                    commit.subject
                 ));
                 commits.push(commit.hash.clone());
             }
@@ -389,9 +396,80 @@ impl Bar {
 }
 #[derive(Clone, Debug)]
 pub struct LastCommit {
+    /// Raw Git %ct, as in Commit.
     pub when: String,
     pub subject: String,
     pub author: String,
+}
+
+impl LastCommit {
+    pub fn text(&self, lang: Lang) -> String {
+        let Ok(timestamp) = self.when.parse() else {
+            return String::new();
+        };
+        let when = relative_time(lang, timestamp, unix_now());
+        format!("{when} · {} · {}", self.subject, self.author)
+    }
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn relative_time(lang: Lang, timestamp: u64, now: u64) -> String {
+    const HOUR: u64 = 3600;
+    const DAY: u64 = 24 * HOUR;
+    let age = now.saturating_sub(timestamp);
+    if age < 60 {
+        return t(lang, Key::GitJustNow).into();
+    }
+    let (count, one, few, other) = if age < HOUR {
+        (
+            age / 60,
+            Key::GitMinuteOne,
+            Key::GitMinuteFew,
+            Key::GitMinuteOther,
+        )
+    } else if age < DAY {
+        (
+            age / HOUR,
+            Key::GitHourOne,
+            Key::GitHourFew,
+            Key::GitHourOther,
+        )
+    } else if age < 30 * DAY {
+        (
+            age / DAY,
+            Key::GitDayOne,
+            Key::GitDayOther,
+            Key::GitDayOther,
+        )
+    } else if age < 365 * DAY {
+        (
+            age / (30 * DAY),
+            Key::GitMonthOne,
+            Key::GitMonthFew,
+            Key::GitMonthOther,
+        )
+    } else {
+        (
+            age / (365 * DAY),
+            Key::GitYearOne,
+            Key::GitYearFew,
+            Key::GitYearOther,
+        )
+    };
+    let key = if count == 1 {
+        one
+    } else if lang == Lang::Pl && matches!(count % 10, 2..=4) && !matches!(count % 100, 12..=14) {
+        few
+    } else {
+        other
+    };
+    localized(lang, key, &[&count])
 }
 
 struct Cache<T> {
@@ -815,9 +893,15 @@ impl Service {
                     .lines()
                     .filter_map(|l| {
                         let mut p = l.splitn(3, '|');
+                        let hash = p.next()?;
+                        if hash.is_empty() || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            return None;
+                        }
+                        let when = p.next()?;
+                        when.parse::<u64>().ok()?;
                         Some(Commit {
-                            hash: p.next()?.into(),
-                            when: p.next()?.into(),
+                            hash: hash.into(),
+                            when: when.into(),
                             subject: p.next()?.into(),
                         })
                     })
@@ -827,12 +911,12 @@ impl Service {
             let commits = if unborn {
                 vec![]
             } else {
-                log(&["log", "-5", "--format=%h|%cr|%s"])?
+                log(&["log", "-5", "--format=%h|%ct|%s"])?
             };
             let folder_commits = if relative.is_empty() || unborn {
                 vec![]
             } else {
-                log(&["log", "-5", "--format=%h|%cr|%s", "--", &relative])?
+                log(&["log", "-5", "--format=%h|%ct|%s", "--", &relative])?
             };
             let bar = Arc::new(Bar {
                 repo: status.repo.clone(),
@@ -871,17 +955,26 @@ impl Service {
             let relative = relative(path, &repo.root).unwrap_or_default();
             let text = self.command(
                 &repo.root,
-                &["log", "-1", "--format=%cr|%s|%an", "--", &relative],
+                &["log", "-1", "--format=%ct%x00%s%x00%an", "--", &relative],
                 |_| Ok(()),
             )?;
-            let result = text.trim_end().split_once('|').and_then(|(when, rest)| {
-                rest.rsplit_once('|').map(|(subject, author)| LastCommit {
-                    when: when.into(),
-                    subject: subject.into(),
-                    author: author.into(),
-                })
-            });
-            Ok(result)
+            // Both the author and the subject can contain literal pipes.
+            let line = text.trim_end_matches(['\r', '\n']);
+            let Some((when, rest)) = line.split_once('\0') else {
+                return Ok(None);
+            };
+            let Some((subject, author)) = rest.split_once('\0') else {
+                return Ok(None);
+            };
+            if when.parse::<u64>().is_err() || author.contains('\0') || line.contains(['\r', '\n'])
+            {
+                return Ok(None);
+            }
+            Ok(Some(LastCommit {
+                when: when.into(),
+                subject: subject.into(),
+                author: author.into(),
+            }))
         })()
         .map_err(Failure::capture);
         self.commits.put(k, result.clone());

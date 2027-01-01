@@ -9,7 +9,6 @@ use windows::{
     Win32::{
         Foundation::{CloseHandle, HANDLE},
         Storage::FileSystem::*,
-        System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL},
     },
 };
 
@@ -48,12 +47,6 @@ fn entry(name: &[u16], attrs: u32, tag: u32, size: u64, allocated: u64, key: [u8
     }
 }
 
-pub(super) fn lower_priority() {
-    // SAFETY: the pseudo-handle refers to the calling background thread only.
-    unsafe {
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    }
-}
 fn code(e: windows::core::Error) -> u32 {
     FsError::windows(e, false).raw_code
 }

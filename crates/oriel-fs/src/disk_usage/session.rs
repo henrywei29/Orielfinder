@@ -114,7 +114,7 @@ impl Shared {
                 .spawn(move || {
                     #[cfg(test)]
                     let _active = Active::new(&shared);
-                    scan::lower_priority();
+                    crate::lower_worker_priority();
                     if state.progress.state == ScanState::Scanning {
                         state.run(&shared, vec![NodeId::ROOT]);
                     }
@@ -494,7 +494,7 @@ fn worker(
     cancel: CancellationToken,
     volume: Arc<Volume>,
 ) {
-    scan::lower_priority();
+    crate::lower_worker_priority();
     let mut buf = vec![0u64; 8192];
     while let Some((id, path)) = queue.pop() {
         if cancel.is_cancelled() {

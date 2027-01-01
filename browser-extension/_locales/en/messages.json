@@ -1,0 +1,53 @@
+{
+  "title": {
+    "message": "OrielFolder · Downloads"
+  },
+  "choose": {
+    "message": "Choose a folder for this site"
+  },
+  "downloadWithOriel": {
+    "message": "Use OrielFolder to download"
+  },
+  "allowTakeover": {
+    "message": "Allow download takeover"
+  },
+  "offline": {
+    "message": "Not connected to OrielFolder"
+  },
+  "change": {
+    "message": "Change"
+  },
+  "empty": {
+    "message": "No download history"
+  },
+  "downloadsFolder": {
+    "message": "“Downloads” folder"
+  },
+  "allowAllQuestion": {
+    "message": "Let OrielFolder take over downloads from all sites?"
+  },
+  "allowAll": {
+    "message": "Allow all"
+  },
+  "later": {
+    "message": "Not now"
+  },
+  "stopTakeover": {
+    "message": "Stop taking over this site"
+  },
+  "pauseOnce": {
+    "message": "Pause this time"
+  },
+  "pauseAlways": {
+    "message": "Pause permanently"
+  },
+  "notTakenOver": {
+    "message": "Not taken over"
+  },
+  "resumeTakeover": {
+    "message": "Resume takeover"
+  },
+  "clickAgain": {
+    "message": "A file that is still downloading can only move if you click it again on the page."
+  }
+}

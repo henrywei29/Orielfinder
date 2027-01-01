@@ -985,6 +985,14 @@ impl View for Miller {
         }
         self.relayout(model);
     }
+    fn reset_scroll_after_sort(&mut self, model: &FolderModel) {
+        // Jumping to the current offsets stops all motion in place. Only the active column resets.
+        self.x.jump(self.x.position, self.max_x());
+        for column in &mut self.columns {
+            column.y.jump(column.y.position, f32::MAX);
+        }
+        self.set_scroll(model, 0.0);
+    }
     fn shift_scroll(&mut self, model: &FolderModel, delta: f32) {
         let row = self.row();
         let scale = self.scale();

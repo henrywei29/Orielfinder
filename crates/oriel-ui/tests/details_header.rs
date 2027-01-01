@@ -54,24 +54,33 @@ fn header_click_sorts_on_release_and_divider_drag_resizes_only_the_left_column()
         d.v.resize_cursor(500.0, 300.0),
         "cursor stays during the drag"
     );
-    let release = d.v.header_release(edge + 30.0, 10.0);
-    assert!(release.changed && release.sort.is_none());
-    assert!(d.v.take_prefs_dirty());
-    let after = &d.v.columns;
+    let during = &d.v.columns;
     assert_eq!(
-        after.width(Column::Name),
+        during.width(Column::Name),
         before.width(Column::Name),
         "Name froze"
     );
     assert_eq!(
-        after.width(Column::Modified),
+        during.width(Column::Modified),
         before.width(Column::Modified) + 30.0
     );
     for c in [Column::Type, Column::Size] {
-        assert_eq!(after.width(c), before.width(c));
-        assert_eq!(after.start(c), before.start(c) + 30.0);
+        assert_eq!(during.width(c), before.width(c));
+        assert_eq!(during.start(c), before.start(c) + 30.0);
     }
-    assert!(d.v.prefs().borrow().prefs.name_frozen());
+    let release = d.v.header_release(edge + 30.0, 10.0);
+    assert!(release.changed && release.sort.is_none());
+    assert!(d.v.take_prefs_dirty());
+    assert_eq!(
+        d.v.prefs().borrow().prefs.width(Column::Name),
+        Some(before.width(Column::Name))
+    );
+    assert_eq!(
+        d.v.columns.width(Column::Name),
+        before.width(Column::Name) - 30.0
+    );
+    assert_eq!(d.v.columns.width(Column::Modified), 230.0);
+    assert_eq!(d.v.max_x(), 0.0);
     // Shrinking below the minimum clamps.
     let edge = right_edge(&d, Column::Type);
     d.v.pointer_down(&mut d.m, edge, 10.0);
@@ -239,8 +248,11 @@ fn divider_double_click_autofits_to_content_within_bounds() {
     d.v.request_autofit(Column::Name);
     d.v.prepare(&d.m, &engine, &date, ",").unwrap();
     assert!(d.v.take_prefs_dirty());
-    assert_eq!(d.v.columns.width(Column::Name), 800.0, "bounded at 800 DIP");
-    assert!(d.v.prefs().borrow().prefs.name_frozen());
+    assert_eq!(d.v.prefs().borrow().prefs.width(Column::Name), Some(800.0));
+    // The other four columns and gaps need at least 248 px.
+    assert_eq!(d.v.columns.width(Column::Name), 752.0);
+    d.layout([0.0, 0.0, 1500.0, 400.0], 96);
+    assert_eq!(d.v.columns.width(Column::Name), 800.0);
     d.v.request_autofit(Column::Size);
     d.v.prepare(&d.m, &engine, &date, ",").unwrap();
     let size = d.v.columns.width(Column::Size);

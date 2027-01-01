@@ -618,8 +618,8 @@ impl Pane<'_> {
                 let dirty = self.s.home_page.wheel(delta, platform::wheel_lines());
                 self.sync_home_timer(ctx);
                 ctx.changed(dirty);
-            } else if self.s.location == special::Location::RecycleBin && !horizontal {
-                self.bin_wheel(ctx, delta);
+            } else if self.s.location == special::Location::RecycleBin {
+                self.bin_wheel(ctx, delta, horizontal);
             } else if let Some(disk) = self.s.disk.as_mut().filter(|_| !horizontal) {
                 disk.wheel(delta, platform::wheel_lines());
                 ctx.changed(true);

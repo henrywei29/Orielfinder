@@ -623,19 +623,41 @@ fn progress_elements(app: &App) -> Vec<ElementInfo> {
         s.panel_title(),
         card,
     )];
-    let mut cancel_all = ElementInfo::new(
-        Surface::Progress,
-        0,
-        3,
-        UIA_ButtonControlTypeId,
-        s.cancel_all(),
-        panel.cancel_all_rect(card),
-    )
-    .parent(Surface::Progress, 0, 0);
-    cancel_all.focusable = true;
-    cancel_all.invoke = true;
-    cancel_all.enabled = panel.any_cancellable();
-    out.push(cancel_all);
+    if panel.show_cancel_all() {
+        let mut cancel_all = ElementInfo::new(
+            Surface::Progress,
+            0,
+            3,
+            UIA_ButtonControlTypeId,
+            s.cancel_all(),
+            panel.cancel_all_rect(card),
+        )
+        .parent(Surface::Progress, 0, 0);
+        cancel_all.focusable = true;
+        cancel_all.invoke = true;
+        cancel_all.enabled = panel.any_cancellable();
+        out.push(cancel_all);
+    }
+    for part in panel.download_parts() {
+        let button = part.action().is_some();
+        let kind = if button {
+            UIA_ButtonControlTypeId
+        } else {
+            UIA_TextControlTypeId
+        };
+        let mut e = ElementInfo::new(
+            Surface::Progress,
+            part.index,
+            4,
+            kind,
+            part.accessible.as_deref().unwrap_or(&part.name),
+            part.rect,
+        )
+        .parent(Surface::Progress, 0, 0);
+        e.invoke = button;
+        e.focusable = button;
+        out.push(e);
+    }
     for crate::pane::progress::AccessibleRow {
         row,
         rect,
@@ -653,6 +675,10 @@ fn progress_elements(app: &App) -> Vec<ElementInfo> {
         )
         .parent(Surface::Progress, 0, 0);
         e.set_generation(row.id);
+        if row.is_emptying_bin() {
+            out.push(e);
+            continue;
+        }
         e.range = Some(row.percent.clamp(0., 100.));
         e.help = [
             row.current.as_str(),
@@ -925,6 +951,16 @@ fn key(app: &mut App, chord: crate::command::KeyChord) -> Option<(Node, bool)> {
         return None;
     }
     let (surface, _, _) = focused()?;
+    if surface == Surface::Progress && matches!(chord.vk, 33 | 34) {
+        let panel = &mut app.win.services.ops.panel;
+        if let Some(card) = panel.rect() {
+            let step = (card[3] - card[1] - 50.).max(48.);
+            panel.wheel(if chord.vk == 33 { step } else { -step });
+            super::progress_changed();
+            super::super::changed(app, true);
+            return Some((Node::ROOT, false));
+        }
+    }
     if surface == Surface::GitBar && app.git_keyboard(chord) {
         return Some((Node::ROOT, false));
     }
@@ -943,10 +979,14 @@ fn key(app: &mut App, chord: crate::command::KeyChord) -> Option<(Node, bool)> {
                     matches!(surface, Surface::Progress | Surface::Toast) && matches!(s, Surface::Progress | Surface::Toast))
         })
         .collect();
-    let index = items
-        .iter()
-        .position(|e| FOCUS.get() == Some(e.node))
-        .unwrap_or(0);
+    let selected = items.iter().position(|e| FOCUS.get() == Some(e.node));
+    if surface == Surface::Progress && selected.is_none() && matches!(chord.vk, 13 | 32) {
+        // Page scrolling and completion can both retire the focused action.
+        // Never redirect Enter to a different task.
+        focus_first(app, surface);
+        return Some((Node::ROOT, false));
+    }
+    let index = selected.unwrap_or(0);
     if surface == Surface::Sidebar && matches!(chord.vk, 37 | 39) {
         if let Some(e) = items.get(index) {
             if let Some(expanded) = e.expanded {
@@ -1219,7 +1259,21 @@ pub(super) fn run_deferred(node: Node, action: Deferred) -> bool {
         }
         Surface::Progress => {
             super::super::with_app(|a| {
-                let hit = if sub == 3 {
+                let hit = if sub == 4 {
+                    let Some(hit) = a
+                        .win
+                        .services
+                        .ops
+                        .panel
+                        .download_parts()
+                        .iter()
+                        .find(|part| part.index == index)
+                        .and_then(|part| part.action())
+                    else {
+                        return;
+                    };
+                    hit
+                } else if sub == 3 {
                     crate::pane::progress::Hit::CancelAll
                 } else if sub == 1 {
                     crate::pane::progress::Hit::Pause(node.generation)

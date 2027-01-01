@@ -4,6 +4,19 @@ use std::{
     io::{Read, Write},
 };
 
+#[test]
+fn only_the_owned_foreground_picker_returns_activation() {
+    let owner = HWND(1 as _);
+    let front = HWND(2 as _);
+    let none = HWND::default();
+    assert!(may_activate(owner, front, owner, 42, 42));
+    assert!(may_activate(owner, none, none, 0, 42));
+    assert!(may_activate(owner, owner, none, 1, 42));
+    assert!(!may_activate(owner, front, none, 42, 42));
+    assert!(!may_activate(owner, front, owner, 77, 42));
+    assert!(!may_activate(owner, front, none, 77, 42));
+}
+
 fn session() -> String {
     format!(
         r"\\.\pipe\Oriel-Test-{}.{}",
@@ -45,6 +58,21 @@ fn no_peer_times_out_and_cancels_io() -> Result<()> {
     assert_eq!(error.code(), ERROR_TIMEOUT.to_hresult());
     Ok(())
 }
+#[test]
+fn missing_companion_in_our_process_never_repairs_registration() {
+    for name in [
+        oriel_core::identity::DEV.exe_name,
+        oriel_core::identity::RELEASE.exe_name,
+    ] {
+        let app = Path::new(name);
+        repair_if_external(Some(app), || panic!("unexpected registry write"));
+    }
+    repair_if_external(None, || panic!("unknown caller must not write"));
+    let mut calls = 0;
+    repair_if_external(Some(Path::new("external.exe")), || calls += 1);
+    assert_eq!(calls, 1);
+}
+
 #[test]
 fn missing_module_never_launches_a_picker() {
     assert!(host().is_err());

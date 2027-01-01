@@ -1,0 +1,53 @@
+{
+  "title": {
+    "message": "OrielFolder · 下载"
+  },
+  "choose": {
+    "message": "为当前网站选文件夹"
+  },
+  "downloadWithOriel": {
+    "message": "用 OrielFolder 下载"
+  },
+  "allowTakeover": {
+    "message": "允许接管下载"
+  },
+  "offline": {
+    "message": "没有连上 OrielFolder"
+  },
+  "change": {
+    "message": "更改"
+  },
+  "empty": {
+    "message": "没有下载记录"
+  },
+  "downloadsFolder": {
+    "message": "「下载」文件夹"
+  },
+  "allowAllQuestion": {
+    "message": "让 OrielFolder 接管所有网站的下载？"
+  },
+  "allowAll": {
+    "message": "全部允许"
+  },
+  "later": {
+    "message": "以后再说"
+  },
+  "stopTakeover": {
+    "message": "停止接管此网站"
+  },
+  "pauseOnce": {
+    "message": "暂停本次"
+  },
+  "pauseAlways": {
+    "message": "永久暂停"
+  },
+  "notTakenOver": {
+    "message": "不接管"
+  },
+  "resumeTakeover": {
+    "message": "恢复接管"
+  },
+  "clickAgain": {
+    "message": "正在下的文件要在网页上再点一次，才会由浏览器下载"
+  }
+}

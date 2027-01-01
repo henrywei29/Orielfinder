@@ -47,6 +47,7 @@ pub enum Cmd {
     NewFile(usize),
     View(ViewMode),
     Arrange(crate::workspace::Arrangement),
+    DownloadHistory,
     OpenActionLog,
     Sort(SortColumn),
     Direction(SortDirection),
@@ -910,10 +911,13 @@ pub fn append_sidebar_order(
 
 /// 04 §回收站 右键菜单: items (`selected` > 0) or the blank area. No access keys.
 pub fn bin_menu(labels: &dyn Labels, selected: usize, empty: bool) -> Vec<Node> {
+    bin_menu_items(labels, selected, empty, !super::recycle_view::emptying())
+}
+fn bin_menu_items(labels: &dyn Labels, selected: usize, empty: bool, idle: bool) -> Vec<Node> {
     let bin =
         |a: BinAction, on: bool| enabled(item(labels, Cmd::Bin(a), None, Some(a.glyph())), on);
     if selected > 0 {
-        let mut nodes = vec![bin(BinAction::Restore, true), bin(BinAction::Delete, true)];
+        let mut nodes = vec![bin(BinAction::Restore, idle), bin(BinAction::Delete, true)];
         if selected == 1 {
             nodes.extend([
                 Node::Separator,
@@ -925,7 +929,7 @@ pub fn bin_menu(labels: &dyn Labels, selected: usize, empty: bool) -> Vec<Node> 
         tidy(nodes)
     } else {
         tidy(vec![
-            bin(BinAction::Empty, !empty),
+            bin(BinAction::Empty, !empty && idle),
             Node::Separator,
             bin(BinAction::Refresh, true),
         ])

@@ -1,6 +1,7 @@
 Window "tree-document.pdf"
   ToolBar "Command bar"
     Button "*" {Invoke}
+    Slider "*" {RangeValue}
   Document "tree-document.pdf"
     Image "Page * of *"
   Button "Page * of *" {Invoke,Value}

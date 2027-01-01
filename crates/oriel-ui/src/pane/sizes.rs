@@ -198,7 +198,6 @@ impl Pane<'_> {
         }
         self.s.model.folder_sizes.clear();
         self.s.model.folder_sizes_pending.clear();
-        self.s.model.size_generation += 1;
     }
 }
 
@@ -293,11 +292,16 @@ mod tests {
         assert_eq!(model.toggle_expanded(0).as_ref(), Some(&parent));
         assert!(model.tree_loaded(&parent, Ok(listing("child"))));
         assert_eq!(model.path_of(model.indices[1]).as_ref(), Some(&child));
+        let child_id = model.indices[1];
+        model.set_folder_size(child_id, 1024, "1 KB".into());
+        model.set_folder_sizes_pending([0].into());
         let service = cached_sizes(&[&parent, &child]);
         p.s.sizes.service = Some(service.clone());
         p.as_pane().invalidate_folder_sizes();
         assert_eq!(service.cached(&parent), None);
         assert_eq!(service.cached(&child), None);
+        assert!(p.s.model.folder_sizes.is_empty());
+        assert!(p.s.model.folder_sizes_pending.is_empty());
         p.s.sizes.shutdown();
     }
 

@@ -22,6 +22,9 @@ pub(super) fn edit_help(control: &Control) -> &str {
 
 /// All other boxes: 300 and their position on the page.
 const OTHERS: std::ops::Range<usize> = 300..350;
+const DOWNLOAD_VALUE: usize = 348;
+const DOWNLOAD_PORT: usize = 346;
+const DOWNLOAD_SECRET: usize = 347;
 
 /// M9.6 uses 309 in the gallery. M9.7: 310/311 startup paths. M9.8: 312..318
 /// for Red/Orange/Yellow/Green/Blue/Purple/Gray names (Unicode scalar limit on commit).
@@ -30,6 +33,10 @@ pub(super) fn control_id(_page: Page, index: usize, id: &str) -> usize {
         return native_id;
     }
     match id {
+        _ if download_page::editable(id) => DOWNLOAD_VALUE,
+        "dl.host" => 349,
+        download_page::PROGRAM_PORT => DOWNLOAD_PORT,
+        download_page::PROGRAM_SECRET => DOWNLOAD_SECRET,
         "general.tab1Path" => 310,
         "general.tab2Path" => 311,
         _ => tag_names::color(id)
@@ -213,6 +220,7 @@ pub(super) fn sync() {
     };
     let mut changes = Vec::new();
     let mut focus_hwnd = parent;
+    let mut select_value = false;
     if batch {
         if let Some(hwnd) = licence {
             hide_if_visible(&mut changes, hwnd);
@@ -229,14 +237,21 @@ pub(super) fn sync() {
             // Create hidden. Only measured content bounds are ever shown.
             let initial = Rect::new(0, 0, 0, 0);
             let wide: Vec<_> = text.encode_utf16().chain(Some(0)).collect();
-            if let Ok(host) = edit::EditHost::create_borderless(
+            let style = ES_AUTOHSCROLL
+                | if *native_id == DOWNLOAD_SECRET {
+                    ES_PASSWORD
+                } else {
+                    0
+                };
+            if let Ok(host) = edit::EditHost::create_with_border(
                 parent,
                 initial,
                 dpi,
                 &wide,
                 *native_id,
                 subclass,
-                14. + level,
+                (WINDOW_STYLE(style as u32), 14. + level),
+                false,
             ) {
                 // SAFETY: replace only our subclass's scalar ref-data. It tags blur
                 // commits with their originating page even after navigation/hiding.
@@ -325,6 +340,8 @@ pub(super) fn sync() {
                 }
                 if focus == Focus::Control(*index) && *visible && *enabled {
                     focus_hwnd = hwnd;
+                    select_value = *native_id == DOWNLOAD_VALUE
+                        && with(|s| s.downloads.select_inline()).unwrap_or(false);
                 }
                 // Window positioning repaints exposed areas. Palette changes
                 // independently refresh child colors via appearance::refresh_edits.
@@ -359,12 +376,33 @@ pub(super) fn sync() {
             let _ = SetFocus(focus_hwnd);
         }
     }
+    if select_value {
+        edit::select(focus_hwnd, 0, -1);
+    }
     with(|s| s.editors = editors);
+}
+
+pub(super) fn download_changed(wp: WPARAM, lp: LPARAM) {
+    if wp.0 & 0xffff != DOWNLOAD_VALUE || wp.0 >> 16 != EN_CHANGE as usize {
+        return;
+    }
+    let hwnd = HWND(lp.0 as _);
+    // Only read our live child, never an HWND supplied by an unrelated WM_COMMAND.
+    if with(|s| {
+        s.editors
+            .iter()
+            .any(|e| e.host.hwnd == hwnd && e.page == Page::Downloads)
+    }) == Some(true)
+    {
+        let text = read_text(hwnd);
+        with(|s| s.downloads.inline_text(&text));
+    }
 }
 pub(super) fn read_drafts() {
     let editors = with(|s| {
         s.editors
             .iter()
+            .filter(|e| e.native_id != DOWNLOAD_SECRET)
             .map(|e| (e.host.hwnd, e.page, e.native_id))
             .collect::<Vec<_>>()
     })
@@ -396,6 +434,10 @@ pub(super) fn commit_all() {
     let editors = with(|s| {
         s.editors
             .iter()
+            .filter(|e| {
+                e.page != Page::Downloads
+                    || !matches!(e.native_id, DOWNLOAD_VALUE | DOWNLOAD_SECRET)
+            })
             .map(|e| (e.host.hwnd, e.page, e.native_id))
             .collect::<Vec<_>>()
     })
@@ -525,6 +567,29 @@ fn read_text(hwnd: HWND) -> String {
 }
 fn commit(hwnd: HWND, page: Page, index: usize) {
     let text = read_text(hwnd);
+    // SAFETY: `hwnd` belongs to this subclass. Keep the committed value a mask,
+    // and send the replacement only to the download settings handler.
+    if page == Page::Downloads && unsafe { GetDlgCtrlID(hwnd) } == DOWNLOAD_SECRET as i32 {
+        if let Some((no, current)) = with(|s| {
+            let control = s.pages[page as usize].as_ref()?.controls.get(index)?;
+            let Kind::TextBox(edit) = &control.kind else {
+                return None;
+            };
+            (control.id == download_page::PROGRAM_SECRET).then(|| (s.no, edit.committed.clone()))
+        })
+        .flatten()
+        {
+            if text != current {
+                // SAFETY: string is copied synchronously by the native EDIT.
+                let _ = unsafe { SetWindowTextW(hwnd, &HSTRING::from(current)) };
+                hub::settings_message(Message::Download(
+                    no,
+                    download_page::Update::ProgramSecret(oriel_fs::remote::Secret::new(text)),
+                ));
+            }
+        }
+        return;
+    }
     hub::settings_message(Message::EditCommit { page, index, text });
 }
 fn finishes_edit(message: u32, key: usize) -> bool {
@@ -580,7 +645,31 @@ unsafe extern "system" fn subclass(
     }
     let index = data & 0xffff;
     let page = Page::from_index((data >> 16).saturating_sub(1)).unwrap_or(Page::General);
-    if finishes_edit(msg, wp.0) {
+    // The inline editor also ends on unchanged Enter. Blur while positioning or
+    // destroying a cached child must not commit a newly opened row.
+    let inline = page == Page::Downloads
+        && (finishes_edit(msg, wp.0) || (msg == WM_KEYDOWN && wp.0 == 27))
+        // SAFETY: query the control id of this subclass's own child.
+        && unsafe { GetDlgCtrlID(hwnd) } == DOWNLOAD_VALUE as i32;
+    if inline {
+        if msg == WM_KEYDOWN && wp.0 != 9 {
+            with(|s| {
+                if wp.0 == 27 {
+                    s.cancel_inline();
+                } else {
+                    s.finish_inline(false);
+                }
+            });
+            return LRESULT(0);
+        }
+        if msg == WM_KILLFOCUS {
+            with(|s| {
+                if s.editors.iter().any(|e| e.host.hwnd == hwnd) {
+                    s.finish_inline(true);
+                }
+            });
+        }
+    } else if finishes_edit(msg, wp.0) {
         commit(hwnd, page, index);
     }
     match msg {

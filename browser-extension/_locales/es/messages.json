@@ -1,0 +1,53 @@
+{
+  "title": {
+    "message": "OrielFolder · Descargas"
+  },
+  "choose": {
+    "message": "Elegir carpeta para este sitio"
+  },
+  "downloadWithOriel": {
+    "message": "Descargar con OrielFolder"
+  },
+  "allowTakeover": {
+    "message": "Permitir que OrielFolder gestione las descargas"
+  },
+  "offline": {
+    "message": "Sin conexión con OrielFolder"
+  },
+  "change": {
+    "message": "Cambiar"
+  },
+  "empty": {
+    "message": "No hay historial"
+  },
+  "downloadsFolder": {
+    "message": "Carpeta «Descargas»"
+  },
+  "allowAllQuestion": {
+    "message": "¿Permitir que OrielFolder gestione las descargas de todos los sitios?"
+  },
+  "allowAll": {
+    "message": "Permitir todo"
+  },
+  "later": {
+    "message": "Ahora no"
+  },
+  "stopTakeover": {
+    "message": "Dejar de gestionar este sitio"
+  },
+  "pauseOnce": {
+    "message": "Pausar esta vez"
+  },
+  "pauseAlways": {
+    "message": "Pausar siempre"
+  },
+  "notTakenOver": {
+    "message": "Sin gestionar"
+  },
+  "resumeTakeover": {
+    "message": "Volver a gestionar"
+  },
+  "clickAgain": {
+    "message": "Un archivo que aún se descarga solo puede pasar al navegador si vuelve a hacer clic en la página."
+  }
+}

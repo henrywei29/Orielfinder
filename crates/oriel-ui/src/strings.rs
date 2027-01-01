@@ -690,6 +690,9 @@ impl Strings {
         }
         text
     }
+    pub fn bin_emptying(&self) -> &'static str {
+        self.t(Key::RecycleBin_Emptying)
+    }
     pub fn bin_emptied(&self, error: Option<i32>) -> String {
         match error {
             None => self.t(Key::RecycleBin_Emptied).into(),

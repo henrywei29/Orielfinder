@@ -111,6 +111,124 @@ pub(crate) fn with_pane(test: fn(&mut OwnedPane, &mut PaneContext<'_>)) {
 }
 
 #[test]
+fn details_groups_click_and_paint() {
+    with_pane(|owned, ctx| {
+        use crate::{pane::group::GroupBy, theme::Palette, views::Metrics};
+        let mut pane = owned.as_pane();
+        pane.s.model.set_strings(&crate::strings::ZH);
+        pane.s.model.set_listing(Arc::new(oriel_fs::FolderListing {
+            entries: [
+                "产品说明.pdf",
+                "会议记录.pdf",
+                "设计草图.png",
+                "界面示例.png",
+                "更新说明.txt",
+                "项目计划.txt",
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| {
+                oriel_fs::Entry::new(name.encode_utf16().collect(), 0, 4200 + i as u64 * 900, 0)
+                    .unwrap()
+            })
+            .collect(),
+            directory_mtime: 0,
+            timings: Default::default(),
+        }));
+        pane.s.views.details.prefs().borrow_mut().prefs.group_by = GroupBy::Type;
+        pane.apply_grouping();
+        let engine = oriel_render::TextEngine::new().unwrap();
+        let size = [880, 330];
+        let rect = [0., 0., size[0] as f32, size[1] as f32];
+        let view = &mut pane.s.views.details;
+        let client = view.rect;
+        view.set_checkboxes(true);
+        view.layout(&pane.s.model, rect, 96, Metrics::default());
+        let row = view.columns.row_height;
+        let top = view.body()[1];
+        let old_palette = crate::theme::palette();
+        let click = |pane: &mut crate::pane::Pane<'_>, ctx: &mut PaneContext<'_>, r: usize| {
+            let body = pane.s.views.details.body();
+            let point = POINT {
+                x: (body[0] + 80.) as i32,
+                y: (body[1] + (r as f32 + 0.5) * row) as i32,
+            };
+            pane.pointer_down(ctx, point, 0, false);
+            pane.pointer_up(ctx, point);
+            assert_eq!(pane.s.marquee.phase(), Phase::Inactive);
+        };
+        for (state, clicks, count) in [
+            ("expanded", &[][..], 6),
+            ("collapsed", &[3][..], 4),
+            ("all-collapsed", &[0, 2][..], 0),
+        ] {
+            pane.s
+                .views
+                .details
+                .layout(&pane.s.model, client, 96, Metrics::default());
+            for &r in clicks {
+                click(&mut pane, ctx, r);
+            }
+            assert_eq!(pane.s.model.indices.len(), count);
+            if count == 4 {
+                pane.select_all_shortcut(ctx);
+                let target = pane.file_target(ctx).unwrap();
+                assert_eq!(target.items.len(), 4);
+                assert!(target.items.iter().all(|item| !matches!(item.id, 2 | 3)));
+                pane.s.model.selection.selected.clear();
+            }
+            let m = &pane.s.model;
+            let v = &mut pane.s.views.details;
+            v.layout(m, rect, 96, Metrics::default());
+            for (name, palette) in [
+                ("light", Palette::light(None)),
+                ("dark", Palette::dark(None)),
+            ] {
+                crate::theme::apply(palette, 1);
+                v.prepare(m, &engine, &|_| "2026-12-28".into(), ",")
+                    .unwrap();
+                let pixels = ctx
+                    .g
+                    .draw_in_memory(size, |frame| v.draw(m, frame, false, true))
+                    .unwrap();
+                // Every header must contain ink, even with no file rows left.
+                for (i, group) in m.groups.iter().enumerate() {
+                    let y = (top + (group.start + i) as f32 * row) as usize;
+                    let stride = size[0] as usize * 4;
+                    let band = &pixels[y * stride..(y + row as usize) * stride];
+                    let (pixels, _) = band.as_chunks::<4>();
+                    assert!(pixels.iter().any(|pixel| pixel != &pixels[0]));
+                }
+                if let Some(dir) = std::env::var_os("ORIEL_DETAILS_GROUP_IMAGES") {
+                    let path = std::path::PathBuf::from(dir);
+                    std::fs::create_dir_all(&path).unwrap();
+                    let mut bmp = b"BM".to_vec();
+                    for field in [54 + pixels.len() as u32, 0, 54, 40, size[0]] {
+                        bmp.extend(field.to_le_bytes());
+                    }
+                    bmp.extend((-(size[1] as i32)).to_le_bytes());
+                    bmp.extend(1u16.to_le_bytes());
+                    bmp.extend(32u16.to_le_bytes());
+                    bmp.resize(54, 0);
+                    bmp.extend(pixels);
+                    std::fs::write(path.join(format!("{name}-{state}.bmp")), bmp).unwrap();
+                }
+            }
+        }
+        // Reopen each header through the same pane dispatch, in reverse order.
+        pane.s
+            .views
+            .details
+            .layout(&pane.s.model, client, 96, Metrics::default());
+        for i in (0..3).rev() {
+            click(&mut pane, ctx, i);
+            assert_eq!(pane.s.model.indices.len(), (3 - i) * 2);
+        }
+        crate::theme::apply(old_palette, 1);
+    });
+}
+
+#[test]
 fn content_press_survives_preparation_drag_scroll_cancel_and_click_release() {
     with_pane(content_press);
 }
@@ -271,6 +389,31 @@ fn details_header_double_click_respects_checkbox_menu_and_non_sortable_columns()
         pane.as_pane().pointer_up(ctx, point);
         assert!(pane.s.menu.is_open());
         assert_eq!(pane.s.model.effective_order(), order);
+    });
+}
+
+#[test]
+fn details_divider_capture_loss_repaints_and_saves_width() {
+    use crate::views::details::columns::Preferences;
+    with_pane(|pane, ctx| {
+        let column = Column::Type;
+        let mut edge = header(pane, column);
+        let view = &pane.s.views.details;
+        let width = view.columns.width(column);
+        edge.x = (view.rect[0] + view.columns.start(column) + width + 1.) as i32;
+        pane.as_pane().pointer_down(ctx, edge, 0, false);
+        edge.x += 24;
+        pane.as_pane().mouse_move(ctx, edge);
+        assert_eq!(pane.s.views.details.columns.width(column), width + 24.);
+        assert_eq!(Preferences::load(ctx.settings).width(column), Some(width));
+
+        *ctx.dirty = false;
+        pane.as_pane().capture_changed(ctx);
+        assert!(*ctx.dirty);
+        assert_eq!(
+            Preferences::load(ctx.settings).width(column),
+            Some(width + 24.)
+        );
     });
 }
 

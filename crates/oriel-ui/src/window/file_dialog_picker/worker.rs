@@ -2,6 +2,13 @@ use super::*;
 use oriel_core::product_icon::ProductIconId;
 use oriel_fs::{CancellationToken, Entry};
 
+pub(super) fn wake(slot: &AtomicIsize) {
+    let hwnd = HWND(slot.load(Ordering::Acquire) as _);
+    if !hwnd.is_invalid() {
+        let _ = platform::post(hwnd, WAKE);
+    }
+}
+
 pub(super) enum Update {
     Folders(u64, Vec<PathBuf>, Option<u64>),
     Sidebar(u64, Vec<folders::SideRow>),
@@ -11,7 +18,8 @@ pub(super) enum Update {
     Tags(u64, Arc<oriel_core::tags::FolderTagStore>),
     Listing(u64, PathBuf, Option<Vec<Entry>>, bool),
     Confirm(u64, model::Action),
-    Created(u64, PathBuf, io::Result<()>),
+    Changed(u64, bool, std::result::Result<PathBuf, String>),
+    Deleted(PathBuf, usize, usize),
     Found(FoundItem),
 }
 
@@ -45,10 +53,7 @@ impl Jobs {
         let slot = self.slot.clone();
         move |update| {
             if tx.send(update).is_ok() {
-                let hwnd = HWND(slot.load(Ordering::Acquire) as _);
-                if !hwnd.is_invalid() {
-                    let _ = platform::post(hwnd, WAKE);
-                }
+                wake(&slot);
             }
         }
     }

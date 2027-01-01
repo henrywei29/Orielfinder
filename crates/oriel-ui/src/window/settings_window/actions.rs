@@ -297,6 +297,9 @@ impl State {
             self.decorate_pages();
             return true;
         }
+        if page == Page::Downloads && self.download_action(&id, &value) {
+            return true;
+        }
         if page == Page::About && self.about_action(&id, value.clone()) {
             return true;
         }
@@ -307,7 +310,7 @@ impl State {
             return true;
         }
         if page == Page::Search
-            && (self.search_window_action(&id)
+            && (self.search_window_action(&id, &value)
                 || self.pair_list_action::<WebSearch>(&id)
                 || self.command_line_action::<CustomCommand>(&id)
                 || self.command_line_action::<CustomAction>(&id)
@@ -446,15 +449,34 @@ pub(super) fn pick_path(hwnd: HWND, no: registry::WindowNo, id: &str) {
     let Some(ready) = with(|s| (s.no == no).then_some(s.com_ready)).flatten() else {
         return;
     };
+    if id == "dl.browse"
+        && with(|s| s.navigation.page == Page::Downloads && s.downloads.inline_picker())
+            != Some(true)
+    {
+        return;
+    }
     let result = ready.then(|| {
         if id == search_window_card::ADD_PROGRAM {
             oriel_shell::fileops::pick_file(hwnd, "*.exe", "*.exe")
+        } else if id == "dl.browse" {
+            match with(|s| s.downloads.start_folder.take()).flatten() {
+                Some(folder) => download_page::pick_from(hwnd, &folder),
+                None => oriel_shell::fileops::pick_folder_from_desktop(hwnd),
+            }
         } else {
             oriel_shell::fileops::pick_folder_from_desktop(hwnd)
         }
     });
     with(|s| {
         if s.no != no {
+            return;
+        }
+        if id == "dl.browse" {
+            s.inline_picked(result.map(|r| r.map_err(|_| ())).unwrap_or(Err(())));
+            return;
+        }
+        if id == "dl.pick" {
+            s.download_picked(result.map(|r| r.map_err(|_| ())).unwrap_or(Err(())));
             return;
         }
         let failed = match result {

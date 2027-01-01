@@ -1,5 +1,5 @@
 use super::{
-    columns::{self, Column, Layout, Shared, COUNT},
+    columns::{self, Column, Layout, Shared, WidthMode, COUNT},
     format,
     header::HeaderDrag,
     scroll::{self, Axis, Bar},
@@ -13,6 +13,8 @@ use std::collections::HashMap;
 pub(super) struct CachedRow {
     pub(super) position: usize,
     cells: [CellText; COUNT],
+    /// Last Size text shown for this folder, including empty or pending text.
+    folder_size_text: Option<Box<str>>,
     /// Expand button state: None = no button (file / tree off), Some(expanded).
     chevron: Option<bool>,
     depth: u8,
@@ -45,6 +47,16 @@ pub(super) fn name_inset(depth: u8) -> f32 {
 }
 fn indent(depth: u8) -> f32 {
     f32::from(depth) * crate::pane::tree::INDENT
+}
+
+fn folder_size_text(model: &FolderModel, id: u32) -> &str {
+    if let Some((_, text)) = model.folder_sizes.get(&id) {
+        text
+    } else if !crate::anim::enabled() && model.folder_sizes_pending.contains(&id) {
+        model.strings.preview_hash_calculating()
+    } else {
+        ""
+    }
 }
 
 /// The text one cell shows (shared by row shaping and divider autofit).
@@ -83,21 +95,7 @@ pub(super) fn cell_text(
             .name(entry, model.strings)
             .encode_utf16()
             .collect(),
-        Column::Size if entry.is_dir() => model
-            .folder_sizes
-            .get(&id)
-            .map(|s| s.1.encode_utf16().collect())
-            .unwrap_or_else(|| {
-                if !crate::anim::enabled() && model.folder_sizes_pending.contains(&id) {
-                    model
-                        .strings
-                        .preview_hash_calculating()
-                        .encode_utf16()
-                        .collect()
-                } else {
-                    Vec::new()
-                }
-            }),
+        Column::Size if entry.is_dir() => folder_size_text(model, id).encode_utf16().collect(),
         Column::Size => format::size(entry.size, false, separator)
             .encode_utf16()
             .collect(),
@@ -129,7 +127,7 @@ pub struct Details {
     pub layouts_created: usize,
     search_results: bool,
     cloud_folder: bool,
-    seen: [u64; 5],
+    seen: [u64; 4],
     order_changed: bool,
     /// Display rows: items plus one header row per group (03 §8).
     pub(super) count: usize,
@@ -146,6 +144,8 @@ pub struct Details {
     /// Preferences changed and must be written to settings (drag end, menu, autofit).
     pub(super) prefs_dirty: bool,
     pub(super) header_drag: Option<HeaderDrag>,
+    /// Resizing or autofitting moves a column to the end until all preferred widths fit.
+    pub(super) shrink_order: [Column; COUNT],
     /// Divider under the pointer (drawn at full opacity).
     pub(super) divider_hover: Option<Column>,
     /// Header clicks are ignored until then (500 ms after a header drag).
@@ -212,7 +212,7 @@ impl Details {
             layouts_created: 0,
             search_results: false,
             cloud_folder: false,
-            seen: [0; 5],
+            seen: [0; 4],
             order_changed: false,
             count: 0,
             group_starts: Vec::new(),
@@ -224,6 +224,7 @@ impl Details {
             prefs_seen: 0,
             prefs_dirty: false,
             header_drag: None,
+            shrink_order: columns::SHRINK_ORDER,
             divider_hover: None,
             suppress_click: None,
             autofit: None,
@@ -278,7 +279,6 @@ impl Details {
             model.listing_generation,
             model.text_generation,
             model.types_generation,
-            model.size_generation,
             model.row_text_generation(),
         ];
         let prefs = self.prefs.borrow().generation;
@@ -300,7 +300,7 @@ impl Details {
             self.drag = None;
             self.tree_error = None;
         }
-        if seen[0] != self.seen[0] || seen[4] != self.seen[4] {
+        if seen[0] != self.seen[0] || seen[3] != self.seen[3] {
             self.invalidate_text();
             self.hover = None;
         } else {
@@ -310,11 +310,9 @@ impl Details {
                 self.hover = None;
                 self.order_changed = true;
             }
-            for (i, column) in [(2, Column::Type), (3, Column::Size)] {
-                if seen[i] != self.seen[i] {
-                    for row in self.cache.values_mut() {
-                        row.cells[column.index()] = CellText::Pending;
-                    }
+            if seen[2] != self.seen[2] {
+                for row in self.cache.values_mut() {
+                    row.cells[Column::Type.index()] = CellText::Pending;
                 }
             }
         }
@@ -349,7 +347,7 @@ impl Details {
         }
     }
     /// Visible display rows.
-    fn visible_rows(&self) -> std::ops::Range<usize> {
+    pub(crate) fn visible_rows(&self) -> std::ops::Range<usize> {
         scroll::visible_range(
             self.y.position,
             self.height(),
@@ -366,27 +364,39 @@ impl Details {
         let scale = self.scale();
         let w = (rect[2] - rect[0]).max(0.0);
         let h = (rect[3] - rect[1]).max(0.0);
-        let bar = (14.0 * scale).round();
+        let bar = scroll::bar_thickness(scale);
         let row = (self.metrics.row * scale).round();
         let content = count as f32 * row;
-        let mut vertical = false;
-        let mut horizontal = false;
+        let mut width = w;
         let columns = {
-            let shared = self.prefs.borrow();
-            let mut prefs = shared.prefs.clone();
+            let mut prefs = self.prefs.borrow().prefs.clone();
             prefs.search_results = self.search_results;
             prefs.cloud_folder = self.cloud_folder;
-            // Monotone fixed point: one scrollbar may require the other.
-            for _ in 0..3 {
-                let width = (w - if vertical { bar } else { 0.0 }).max(0.0);
-                horizontal |= prefs.layout(width, dpi, self.metrics.row).total > width;
-                let height = (h - row - if horizontal { bar } else { 0.0 }).max(0.0);
-                vertical |= content > height;
+            // A newly visible column has no width in the drag snapshot.
+            // End the drag before calculating either scrollbar.
+            if self.is_resizing_column() && prefs.visible_columns() != self.columns.visible {
+                self.finish_resize();
             }
-            let width = (w - if vertical { bar } else { 0.0 }).max(0.0);
-            prefs.layout(width, dpi, self.metrics.row)
+            let mode = match self.header_drag {
+                Some(HeaderDrag::Resize { widths, .. }) => WidthMode::Resize(widths),
+                _ => WidthMode::Fit(self.shrink_order),
+            };
+            let layout = |width| prefs.layout_with(width, dpi, self.metrics.row, mode);
+            // A horizontal bar can require a vertical one. Only the vertical
+            // bar changes the available width, so at most one retry is needed.
+            let full = layout(w);
+            let height = (h - row - if full.total > w { bar } else { 0.0 }).max(0.0);
+            if content > height {
+                width = (w - bar).max(0.0);
+                layout(width)
+            } else {
+                full
+            }
         };
-        let width = (w - if vertical { bar } else { 0.0 }).max(0.0);
+        if !self.is_resizing_column() && !columns.shrunk {
+            self.shrink_order = columns::SHRINK_ORDER;
+        }
+        let horizontal = columns.total > width;
         if self.columns.shows(Column::CloudStatus) != columns.shows(Column::CloudStatus) {
             // Detection can arrive after the first layout, even mid-interaction.
             self.x.jump(0.0, 0.0);
@@ -441,27 +451,13 @@ impl Details {
     }
     pub(super) fn update_bars(&mut self, count: usize) {
         self.bars.clear();
-        let minimum = 24.0 * self.dpi as f32 / 96.0;
-        if self.max_y_for(count) > 0.0 {
-            self.bars.push(Bar::new(
-                [self.body[2], self.body[1], self.rect[2], self.body[3]],
-                false,
-                self.height(),
-                count as f32 * self.columns.row_height,
-                self.y.position,
-                minimum,
-            ));
-        }
-        if self.max_x() > 0.0 {
-            self.bars.push(Bar::new(
-                [self.body[0], self.body[3], self.body[2], self.rect[3]],
-                true,
-                self.width(),
-                self.columns.total,
-                self.x.position,
-                minimum,
-            ));
-        }
+        self.bars.extend(scroll::list_bars(
+            self.rect,
+            self.body,
+            [self.columns.total, count as f32 * self.columns.row_height],
+            [self.x.position, self.y.position],
+            self.scale(),
+        ));
     }
     fn row_index(&self, y: f32) -> usize {
         ((y - self.body[1] + self.y.position) / self.columns.row_height).floor() as usize
@@ -537,6 +533,15 @@ impl Details {
 }
 
 impl View for Details {
+    fn group_header_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.in_body(x, y) {
+            return None;
+        }
+        match self.row_kind(self.row_index(y)) {
+            RowKind::Header(index) => Some(index),
+            RowKind::Item(_) => None,
+        }
+    }
     fn set_checkboxes(&mut self, enabled: bool) {
         if self.checkboxes.set(enabled) {
             self.invalidate_text();
@@ -689,11 +694,7 @@ impl View for Details {
                 .collect();
             self.hover = self.hover.and_then(remap);
             self.seen[1] = model.text_generation;
-            self.seen[4] = model.row_text_generation();
-            // Sizes were only remapped, not changed.
-            if self.seen[3] + 1 == model.size_generation {
-                self.seen[3] = model.size_generation;
-            }
+            self.seen[3] = model.row_text_generation();
             self.message_layout = None;
         }
         self.refresh(model);
@@ -754,6 +755,11 @@ impl View for Details {
         self.y
             .jump(dip * self.dpi.max(96) as f32 / 96.0, self.max_y());
         self.update_bars(self.count);
+    }
+    fn reset_scroll_after_sort(&mut self, model: &FolderModel) {
+        // Jumping to the current offset stops horizontal motion in place.
+        self.x.jump(self.x.position, self.max_x());
+        self.set_scroll(model, 0.0);
     }
     fn shift_scroll(&mut self, model: &FolderModel, delta: f32) {
         self.sync(model);
@@ -833,7 +839,7 @@ impl View for Details {
             | (std::mem::replace(&mut self.divider_hover, divider) != divider)
             | (std::mem::replace(&mut self.checkbox_header_hover, checkbox_hover)
                 != checkbox_hover);
-        if model.panel.page(model.indices.len()) != Page::Rows {
+        if model.panel.page(model.display_count()) != Page::Rows {
             return changed;
         }
         if let Some(drag) = self.drag {
@@ -869,7 +875,7 @@ impl View for Details {
         if self.in_header(x, y) {
             return self.header_press(x, y);
         }
-        if model.panel.page(model.indices.len()) != Page::Rows {
+        if model.panel.page(model.display_count()) != Page::Rows {
             model.panel.pressed = model.panel.hit_retry(x / scale, y / scale);
             return PointerDown {
                 capture: model.panel.pressed,
@@ -877,22 +883,20 @@ impl View for Details {
             };
         }
         for bar in &self.bars {
-            if !scroll::contains(bar.track, x, y) {
-                continue;
-            }
-            let a = usize::from(!bar.horizontal);
-            let pointer = if bar.horizontal { x } else { y };
-            if scroll::contains(bar.thumb, x, y) {
-                self.drag = Some(Drag {
-                    horizontal: bar.horizontal,
-                    grab: pointer - bar.thumb[a],
-                });
-                return PointerDown {
-                    capture: true,
-                    sort: None,
-                };
-            }
-            let direction = if pointer < bar.thumb[a] { -1.0 } else { 1.0 };
+            let direction = match bar.press(x, y) {
+                None => continue,
+                Some(scroll::BarPress::Grab(grab)) => {
+                    self.drag = Some(Drag {
+                        horizontal: bar.horizontal,
+                        grab,
+                    });
+                    return PointerDown {
+                        capture: true,
+                        sort: None,
+                    };
+                }
+                Some(scroll::BarPress::Page(direction)) => direction,
+            };
             if bar.horizontal {
                 let (page, max) = (self.width(), self.max_x());
                 self.x.jump(self.x.position + direction * page, max);
@@ -986,7 +990,7 @@ impl View for Details {
         for row in self.visible_rows() {
             if let RowKind::Header(g) = self.row_kind(row) {
                 if self.group_layouts[g].is_none() {
-                    let text: Vec<u16> = model.groups[g].header().encode_utf16().collect();
+                    let text: Vec<u16> = model.group_heading(g).encode_utf16().collect();
                     self.group_layouts[g] = Some(engine.layout_sized(
                         &text,
                         (self.width() / scale - 2.0 * CELL_PAD).max(1.0),
@@ -1009,16 +1013,28 @@ impl View for Details {
             let cached = self.cache.entry(id).or_insert_with(|| CachedRow {
                 position,
                 cells: std::array::from_fn(|_| CellText::Pending),
+                folder_size_text: None,
                 chevron: (model.tree_enabled() && entry.is_dir()).then(|| model.is_expanded(id)),
                 depth,
             });
             cached.position = position;
             for &column in &visible {
                 let i = column.index();
+                let folder_text =
+                    (column == Column::Size && entry.is_dir()).then(|| folder_size_text(model, id));
+                if let Some(text) = folder_text {
+                    if cached.folder_size_text.as_deref() != Some(text) {
+                        cached.folder_size_text = Some(text.into());
+                        cached.cells[i] = CellText::Pending;
+                    }
+                }
                 if !matches!(cached.cells[i], CellText::Pending) {
                     continue;
                 }
-                let text = cell_text(model, id, entry, column, date, separator);
+                let text = match folder_text {
+                    Some(text) => text.encode_utf16().collect(),
+                    None => cell_text(model, id, entry, column, date, separator),
+                };
                 if text.is_empty() {
                     cached.cells[i] = CellText::Empty;
                     continue;
@@ -1068,7 +1084,7 @@ impl View for Details {
         let palette = crate::theme::palette();
         let scale = self.dpi as f32 / 96.0;
         let dip = |r: [f32; 4]| r.map(|v| v / scale);
-        let rows = model.panel.page(model.indices.len()) == Page::Rows;
+        let rows = model.panel.page(model.display_count()) == Page::Rows;
         let zebra = crate::theme::zebra_enabled();
         frame.fill(dip(self.rect), palette.content.rgb);
         frame.clip(dip(self.body));
@@ -1274,8 +1290,7 @@ impl View for Details {
         frame.unclip();
         self.draw_header(model, frame);
         for bar in self.bars.iter().filter(|_| rows) {
-            frame.fill(dip(bar.track), palette.bg_layer2.rgb);
-            frame.fill(dip(bar.thumb), palette.scrollbar_thumb.rgb);
+            bar.draw(frame, &palette, scale);
         }
         if focus && model.selection.focus.is_none() {
             let mut r = dip(self.rect);
@@ -1291,7 +1306,7 @@ impl View for Details {
 #[test]
 fn cloud_status_change_clears_cached_cells_and_pending_header_work() {
     let mut pane = crate::views::testing::Harness::details(&crate::strings::EN);
-    pane.layout([0., 0., 600., 400.], 96);
+    pane.layout([0., 0., 350., 400.], 96);
     pane.set_listing(std::sync::Arc::new(oriel_fs::FolderListing {
         entries: vec![Entry::new("item".encode_utf16().collect(), 0, 0, 0).unwrap()],
         directory_mtime: 0,
@@ -1317,21 +1332,154 @@ fn cloud_status_change_clears_cached_cells_and_pending_header_work() {
 }
 
 #[cfg(test)]
+fn folder_model() -> FolderModel {
+    let mut model = FolderModel::new(&crate::strings::EN);
+    let entry = Entry::new("Projects".encode_utf16().collect(), 16, 0, 0).unwrap();
+    model.set_listing(std::sync::Arc::new(oriel_fs::FolderListing {
+        entries: vec![entry],
+        directory_mtime: 0,
+        timings: Default::default(),
+    }));
+    model
+}
+
+#[cfg(test)]
+mod column_fit_tests {
+    use super::*;
+
+    #[test]
+    fn narrow_columns_share_geometry_and_restore_without_saving() {
+        let mut pane = crate::views::testing::Harness::details(&crate::strings::EN);
+        pane.m = folder_model();
+        for frozen in [false, true] {
+            if frozen {
+                pane.v
+                    .prefs
+                    .borrow_mut()
+                    .prefs
+                    .set_width(Column::Name, 320.);
+            }
+            let prefs = pane.v.prefs.borrow().prefs.clone();
+            let generation = pane.v.prefs.borrow().generation;
+            let wide = [17., 0., 1450., 400.];
+            pane.layout(wide, 120);
+            let original = pane.v.columns.clone();
+            for width in [800., 700.3, 540., 400.] {
+                pane.layout([17., 0., 17. + width, 400.], 120);
+                let d = &pane.v;
+                assert_eq!(d.max_x(), (488. - width).max(0.));
+                let mut left = 17.;
+                for &column in &d.columns.visible {
+                    assert_eq!(d.column_left(column), left);
+                    left += d.columns.width(column);
+                    if left < d.body[2] {
+                        assert_eq!(d.divider_hit(left, 10.), Some(column));
+                    }
+                    left += d.columns.gap;
+                }
+                let cell = d.cell_rect(&pane.m, 0).unwrap();
+                assert_eq!(cell[2] - cell[0], d.columns.total);
+                assert_eq!(left - d.columns.gap - 17., d.columns.total);
+            }
+            pane.layout(wide, 120);
+            assert_eq!(pane.v.columns, original);
+            assert_eq!(pane.v.prefs.borrow().prefs, prefs);
+            assert_eq!(pane.v.prefs.borrow().generation, generation);
+            assert!(!pane.v.take_prefs_dirty());
+        }
+    }
+
+    #[test]
+    fn either_scrollbar_can_make_the_other_necessary_at_minimum_width() {
+        let mut pane = crate::views::testing::Harness::details(&crate::strings::EN);
+        pane.m = folder_model();
+        let two_rows = 2. * pane.metrics.row;
+        pane.layout([0., 0., 388., two_rows], 96);
+        assert_eq!((pane.v.max_x(), pane.v.max_y()), (0., 0.));
+        pane.layout([0., 0., 387., two_rows], 96);
+        assert_eq!((pane.v.max_x(), pane.v.max_y()), (15., 14.));
+        pane.layout([0., 0., 388., two_rows - 1.], 96);
+        assert_eq!((pane.v.max_x(), pane.v.max_y()), (14., 15.));
+    }
+
+    #[test]
+    fn cloud_detection_ends_resize_before_laying_out_new_columns() {
+        let mut pane = crate::views::testing::Harness::details(&crate::strings::EN);
+        pane.layout([0., 0., 700., 400.], 96);
+        let d = &mut pane.v;
+        let x = d.column_left(Column::Modified) + d.columns.width(Column::Modified);
+        assert!(d.header_press(x, 10.).capture);
+        d.header_move(x + 12., 10.);
+        assert!(d.is_resizing_column());
+        assert_eq!(d.max_x(), 12.);
+        pane.m.cloud_folder = true;
+        d.sync(&pane.m);
+        assert!(d.header_drag.is_none());
+        let mut prefs = d.prefs.borrow().prefs.clone();
+        prefs.cloud_folder = true;
+        assert_eq!(d.columns, prefs.layout(700., 96, pane.metrics.row));
+        assert_eq!(d.columns.width(Column::CloudStatus), 72.);
+        assert_eq!(d.max_x(), 0.);
+        assert!(d.take_prefs_dirty());
+    }
+}
+
+#[cfg(test)]
 mod size_loading_tests {
     use super::*;
-    use oriel_fs::{Entry, FolderListing};
     use std::collections::HashSet;
-    use std::sync::Arc;
 
-    fn folder_model() -> FolderModel {
-        let mut model = FolderModel::new(&crate::strings::EN);
-        let entry = Entry::new("Projects".encode_utf16().collect(), 16, 0, 0).unwrap();
-        model.set_listing(Arc::new(FolderListing {
-            entries: vec![entry],
+    #[test]
+    fn one_folder_size_only_shapes_its_cell_and_scroll_only_shapes_new_rows() {
+        let mut pane = crate::views::testing::Harness::details(&crate::strings::EN);
+        let entries = (0..30)
+            .map(|i| {
+                let attrs = if i < 2 { 16 } else { 0 };
+                Entry::new(format!("item{i}").encode_utf16().collect(), attrs, 40, 0).unwrap()
+            })
+            .collect();
+        pane.set_listing(std::sync::Arc::new(oriel_fs::FolderListing {
+            entries,
             directory_mtime: 0,
             timings: Default::default(),
         }));
-        model
+        pane.layout([0., 0., 850., pane.metrics.row * 6.], 96);
+        let engine = TextEngine::new().unwrap();
+        let prepare = |v: &mut Details, m: &FolderModel| {
+            v.prepare(m, &engine, &|_| "date".into(), ".").unwrap();
+        };
+        prepare(&mut pane.v, &pane.m);
+        assert!(pane.v.visible_range(&pane.m).contains(&2));
+        assert!(pane.m.set_folder_sizes_pending(HashSet::from([0, 1])));
+        prepare(&mut pane.v, &pane.m);
+        pane.m.set_folder_size(0, 2048, "2 KB".into());
+        prepare(&mut pane.v, &pane.m);
+        assert_eq!(pane.v.layouts_created(), 1);
+
+        // Distinct byte counts can format to the same value.
+        pane.m.set_folder_size(0, 2050, "2 KB".into());
+        prepare(&mut pane.v, &pane.m);
+        assert_eq!(pane.v.layouts_created(), 0);
+
+        // A formatting change at the same byte count still replaces the layout.
+        pane.m.set_folder_size(0, 2050, "2,0 KB".into());
+        prepare(&mut pane.v, &pane.m);
+        assert_eq!(pane.v.layouts_created(), 1);
+        assert_eq!(pane.v.cache[&0].folder_size_text.as_deref(), Some("2,0 KB"));
+
+        let range = pane.v.visible_range(&pane.m);
+        pane.v.set_scroll(&pane.m, pane.metrics.row);
+        assert_eq!(pane.v.visible_range(&pane.m).end, range.end + 1);
+        let new_id = pane.m.indices[range.end];
+        prepare(&mut pane.v, &pane.m);
+        let new_row = &pane.v.cache[&new_id];
+        let new_layouts = new_row
+            .cells
+            .iter()
+            .filter(|cell| matches!(cell, CellText::Layout(_)))
+            .count();
+        assert!(new_layouts > 0);
+        assert_eq!(pane.v.layouts_created(), new_layouts);
     }
 
     #[test]
@@ -1339,38 +1487,96 @@ mod size_loading_tests {
         let _language =
             crate::test_language::ProcessLanguage::set(oriel_core::language::Lang::En, false);
         let prev_anim = crate::anim::enabled();
-        let mut model = folder_model();
+        let mut pane = crate::views::testing::Harness::details(&crate::strings::EN);
+        pane.m = folder_model();
+        pane.layout([0., 0., 850., 300.], 96);
+        let model = &mut pane.m;
+        let engine = TextEngine::new().unwrap();
         let date = |_: u64| String::new();
+        let check_cell = |details: &mut Details, model: &FolderModel, expected: &str| {
+            let entry = model.entry(0).unwrap();
+            let text = cell_text(model, 0, entry, Column::Size, &date, ".");
+            assert_eq!(String::from_utf16(&text).unwrap(), expected);
+            details.prepare(model, &engine, &date, ".").unwrap();
+            let row = &details.cache[&0];
+            assert_eq!(row.folder_size_text.as_deref(), Some(expected));
+            assert_eq!(
+                matches!(row.cells[Column::Size.index()], CellText::Layout(_)),
+                !expected.is_empty()
+            );
+        };
 
         // Pending + animations enabled -> empty text (spinner is drawn directly).
         crate::anim::set_enabled(true);
         assert!(model.set_folder_sizes_pending(HashSet::from([0])));
-        let entry = model.entry(0).unwrap();
-        assert!(cell_text(&model, 0, entry, Column::Size, &date, ".").is_empty());
+        check_cell(&mut pane.v, model, "");
 
         // Pending + reduced motion -> localized "Calculating..." text.
         crate::anim::set_enabled(false);
-        let entry = model.entry(0).unwrap();
-        let text =
-            String::from_utf16(&cell_text(&model, 0, entry, Column::Size, &date, ".")).unwrap();
-        assert_eq!(text, model.strings.preview_hash_calculating());
+        check_cell(&mut pane.v, model, model.strings.preview_hash_calculating());
 
         // Completed size overrides pending and clears pending state.
         model.set_folder_size(0, 2048, "2 KB".into());
         assert!(!model.folder_sizes_pending.contains(&0));
-        let entry = model.entry(0).unwrap();
-        let done =
-            String::from_utf16(&cell_text(&model, 0, entry, Column::Size, &date, ".")).unwrap();
-        assert_eq!(done, "2 KB");
+        check_cell(&mut pane.v, model, "2 KB");
 
-        // Access-denied / failed calculation clears pending and leaves cell blank.
+        // Clearing the previous result starts a fresh calculation.
         model.folder_sizes.clear();
         assert!(model.set_folder_sizes_pending(HashSet::from([0])));
+        check_cell(&mut pane.v, model, model.strings.preview_hash_calculating());
         assert!(model.finish_folder_size_pending(0));
         assert!(!model.folder_sizes_pending.contains(&0));
-        let entry = model.entry(0).unwrap();
-        assert!(cell_text(&model, 0, entry, Column::Size, &date, ".").is_empty());
+        check_cell(&mut pane.v, model, "");
 
         crate::anim::set_enabled(prev_anim);
+    }
+
+    #[test]
+    fn remapped_folder_row_observes_a_size_that_arrived_between_frames() {
+        use crate::pane::model::SearchRows;
+        use oriel_fs::FolderListing;
+        use std::sync::Arc;
+
+        let mut pane = crate::views::testing::Harness::details(&crate::strings::EN);
+        pane.layout([0., 0., 850., 300.], 96);
+        let make_rows = |ids: Vec<u32>| {
+            let entries = ids
+                .iter()
+                .map(|id| {
+                    Entry::new(vec![*id as u16], if *id == 65 { 16 } else { 0 }, 0, 0).unwrap()
+                })
+                .collect();
+            let paths = ids
+                .iter()
+                .map(|id| format!("D:/synthetic/{id}").into())
+                .collect();
+            let listing = Arc::new(FolderListing {
+                entries,
+                directory_mtime: 0,
+                timings: Default::default(),
+            });
+            SearchRows::new(1, ids, listing, paths, vec!["D:/synthetic".into(); 2])
+        };
+        let engine = TextEngine::new().unwrap();
+        let rows = make_rows(vec![65, 66]);
+        pane.m
+            .set_search_rows(rows.clone(), rows.order.clone(), true);
+        pane.v
+            .prepare(&pane.m, &engine, &|_| String::new(), ".")
+            .unwrap();
+        assert_eq!(pane.v.cache[&0].folder_size_text.as_deref(), Some(""));
+        pane.m.set_folder_size(0, 1024, "1 KB".into());
+
+        let rows = make_rows(vec![66, 65]);
+        let remap = pane
+            .m
+            .set_search_rows(rows.clone(), rows.order.clone(), false)
+            .unwrap();
+        pane.v.remap_search(&pane.m, &|id| remap.row(id));
+        pane.v
+            .prepare(&pane.m, &engine, &|_| String::new(), ".")
+            .unwrap();
+        assert_eq!(pane.v.cache[&1].folder_size_text.as_deref(), Some("1 KB"));
+        assert!(pane.v.cache[&0].folder_size_text.is_none());
     }
 }

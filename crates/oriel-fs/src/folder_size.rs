@@ -227,6 +227,7 @@ impl FolderSizes {
 }
 
 fn worker(shared: Arc<Shared>) {
+    crate::lower_worker_priority();
     loop {
         let (k, path, token) = {
             let mut state = shared.lock();
@@ -274,4 +275,23 @@ fn folder_size_cache_evicts_when_over_limit() {
     assert_eq!(state.cached(&[0]), Some(0));
     assert_eq!(state.cached(&[1]), None);
     assert_eq!(state.cached(&[u16::MAX]), Some(-1));
+}
+
+#[test]
+fn folder_size_worker_runs_below_normal_priority() {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let service = FolderSizes::new(move || {
+        // SAFETY: the callback runs on the worker and reads its pseudo-handle.
+        let priority = unsafe { GetThreadPriority(GetCurrentThread()) };
+        let _ = tx.send(priority);
+    });
+    // An invalid path still completes a request and invokes the worker's callback.
+    assert!(service.request(Path::new(r"?:\oriel-folder-size-priority")));
+    let priority = rx.recv_timeout(std::time::Duration::from_secs(5));
+    service.shutdown();
+    assert_eq!(priority.unwrap(), THREAD_PRIORITY_BELOW_NORMAL.0);
 }

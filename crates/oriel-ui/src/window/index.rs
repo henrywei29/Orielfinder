@@ -19,7 +19,7 @@ use windows::Win32::{
 };
 
 mod cache;
-mod eject;
+pub(super) mod eject;
 mod external;
 mod log;
 mod network;

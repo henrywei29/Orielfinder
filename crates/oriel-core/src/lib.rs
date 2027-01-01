@@ -12,6 +12,7 @@ pub mod crash_files;
 pub mod crash_session;
 pub mod custom_action;
 pub mod custom_command;
+pub mod download_rules;
 pub mod favorites;
 pub mod file_dialog;
 pub mod folder_icons;

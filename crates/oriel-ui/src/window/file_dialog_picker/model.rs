@@ -13,9 +13,10 @@ use std::{
 pub(super) struct Model {
     pub req: PickerRequest,
     pub folder: PathBuf,
-    entries: Vec<Entry>,
+    pub(super) entries: Vec<Entry>,
+    pub(super) icons: file_icons::FileIcons,
     pub sort: SortOrder,
-    pub rows: Vec<usize>,
+    pub rows: Vec<u32>,
     pub selected: BTreeSet<usize>,
     pub focus: Option<usize>,
     anchor: Option<usize>,
@@ -35,6 +36,7 @@ impl Model {
             req,
             folder,
             entries: vec![],
+            icons: Default::default(),
             sort: Default::default(),
             rows: vec![],
             selected: BTreeSet::new(),
@@ -43,11 +45,12 @@ impl Model {
         }
     }
     pub fn replace(&mut self, entries: Vec<Entry>) {
+        self.icons.new_listing();
         self.entries = entries;
         self.filter();
     }
     pub fn entry(&self, row: usize) -> Option<&Entry> {
-        self.entries.get(*self.rows.get(row)?)
+        self.entries.get(*self.rows.get(row)? as usize)
     }
     pub fn row_named(&self, name: &str) -> Option<usize> {
         let is_it = |row: &usize| self.entry(*row).is_some_and(|e| e.name_string() == name);
@@ -56,10 +59,23 @@ impl Model {
     pub fn filters(&self) -> bool {
         self.req.mode != PickerMode::PickFolders && !self.req.file_types.is_empty()
     }
+    pub fn folder_label(&self) -> std::borrow::Cow<'_, str> {
+        self.folder
+            .file_name()
+            .unwrap_or(self.folder.as_os_str())
+            .to_string_lossy()
+    }
     pub fn clear_selection(&mut self) {
         self.selected.clear();
         self.focus = None;
         self.anchor = None;
+    }
+    pub fn focus_near(&mut self, row: usize) -> Option<usize> {
+        let last = self.rows.len().checked_sub(1)?;
+        let row = row.min(last);
+        self.focus = Some(row);
+        self.anchor = Some(row);
+        Some(row)
     }
     fn filter(&mut self) {
         self.clear_selection();
@@ -77,7 +93,7 @@ impl Model {
                     || (self.req.mode != PickerMode::PickFolders
                         && (matches!(spec, "*" | "*.*")
                             || matches_filter_spec(&e.name_string(), spec))))
-                .then_some(i)
+                .then_some(i as u32)
             })
             .collect();
         // read_folder already returns natural Name order with folders first.
@@ -87,11 +103,12 @@ impl Model {
     }
     fn sort_rows(&mut self) {
         let entries = &self.entries;
-        self.rows
-            .sort_unstable_by(|&i, &j| match (entries.get(i), entries.get(j)) {
+        self.rows.sort_unstable_by(|&i, &j| {
+            match (entries.get(i as usize), entries.get(j as usize)) {
                 (Some(a), Some(b)) => oriel_fs::compare_entries(a, b, self.sort),
                 _ => i.cmp(&j),
-            });
+            }
+        });
     }
     pub fn sort_by(&mut self, column: SortColumn) {
         let direction =
@@ -138,6 +155,10 @@ impl Model {
     }
     pub fn select(&mut self, row: usize, ctrl: bool, shift: bool) -> Option<String> {
         let dir = self.entry(row)?.is_dir();
+        if ctrl && !shift && self.selected.len() == 1 && self.selected.contains(&row) {
+            self.clear_selection();
+            return (!dir || self.req.mode == PickerMode::PickFolders).then(String::new);
+        }
         let multiple = self.req.mode == PickerMode::OpenMulti && !dir;
         self.focus = Some(row);
         if multiple && shift {
@@ -153,7 +174,7 @@ impl Model {
                 self.selected.retain(|&r| {
                     self.rows
                         .get(r)
-                        .and_then(|&i| self.entries.get(i))
+                        .and_then(|&i| self.entries.get(i as usize))
                         .is_some_and(|e| !e.is_dir())
                 });
             }

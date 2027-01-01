@@ -9,6 +9,7 @@ use super::{
 };
 use oriel_core::catalogue::Key as TextKey;
 use oriel_ops::jobs::{BatchItem, JobSpec};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Dialog key of a main-window chord (focus on a tab / check box / button).
@@ -29,20 +30,81 @@ pub(crate) fn batch_key_of(chord: KeyChord) -> Option<Key> {
     })
 }
 
-/// The one parent of every item, or None for mixed parents (Details nested rows).
-pub(crate) fn common_parent(t: &Target) -> Option<std::path::PathBuf> {
-    let first = t.items.first()?.path.parent()?.to_path_buf();
-    t.items
-        .iter()
-        .all(|i| {
-            i.path
-                .parent()
-                .is_some_and(|p| model::same_folder(p, &first))
-        })
-        .then_some(first)
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct RenameInputs {
+    selection: u64,
+    listing: u64,
+    tree: u64,
+    loaded_pages: usize,
+    remote: bool,
+}
+
+fn batch_parent<'a>(
+    strings: &crate::strings::Strings,
+    remote: bool,
+    mut parents: impl Iterator<Item = Option<&'a Path>>,
+) -> Result<&'a Path, &'static str> {
+    if remote {
+        return Err(strings.t(TextKey::Ui_batch_ops_open_batch_rename_1));
+    }
+    let first = parents
+        .next()
+        .flatten()
+        .ok_or_else(|| strings.batch_mixed_parents())?;
+    if parents.all(|parent| parent.is_some_and(|p| p == first || model::same_folder(p, first))) {
+        Ok(first)
+    } else {
+        Err(strings.batch_mixed_parents())
+    }
 }
 
 impl Pane<'_> {
+    pub(super) fn can_rename_selection(&self) -> bool {
+        let model = self.interaction_model();
+        let selected = &model.selection.selected;
+        if selected.len() < 2 {
+            return true;
+        }
+        let inputs = RenameInputs {
+            selection: selected.revision(),
+            listing: model.listing_generation,
+            tree: model.tree.generation(),
+            loaded_pages: model.loaded_search_pages(),
+            remote: oriel_ops::remote::is_remote(&model.root),
+        };
+        if let Some((previous, allowed)) = model.rename_check.get() {
+            if previous == inputs {
+                return allowed;
+            }
+        }
+        // Flat listings have one parent regardless of the number of selected rows.
+        let nested = selected.last().is_some_and(|&id| id >= tree::BASE);
+        let count = if nested || model.search_paths.is_some() {
+            selected.len()
+        } else {
+            1
+        };
+        #[cfg(test)]
+        model.rename_scans.set(model.rename_scans.get() + 1);
+        let parents = selected.iter().take(count).filter_map(|&id| {
+            if id >= tree::BASE {
+                return Some(model.tree.entry(id).map(|(_, parent)| parent));
+            }
+            if model.search_paths.is_some() {
+                return model
+                    .loaded_search_path(id as usize)
+                    .map(|path| path.parent());
+            }
+            Some(Some(model.root.as_path()))
+        });
+        // Unseen pages cannot prove a mixed selection. F2 checks every captured path.
+        let mut known = parents.peekable();
+        let allowed =
+            known.peek().is_none() || batch_parent(model.strings, inputs.remote, known).is_ok();
+        model.rename_check.set(Some((inputs, allowed)));
+        allowed
+    }
+
     /// F2 (`Command::Rename`): ≥ 2 selected items of the target → batch dialog in
     /// every view; otherwise the M3.6 inline editor (and its F2 selection cycle).
     pub(crate) fn rename_command(&mut self, ctx: &mut PaneContext<'_>) {
@@ -65,22 +127,14 @@ impl Pane<'_> {
         if self.refuse_write(ctx, Some(&t.folder)) {
             return;
         }
-        if oriel_ops::remote::is_remote(&t.folder) {
-            self.toast(
-                ctx,
-                self.s
-                    .model
-                    .strings
-                    .t(TextKey::Ui_batch_ops_open_batch_rename_1),
-                toast::ToastKind::Info,
-                None,
-            );
-            return;
-        }
-        let Some(folder) = common_parent(&t) else {
-            let text = self.s.model.strings.batch_mixed_parents();
-            self.toast(ctx, text, toast::ToastKind::Info, None);
-            return;
+        let parents = t.items.iter().map(|item| item.path.parent());
+        let remote = oriel_ops::remote::is_remote(&t.folder);
+        let folder = match batch_parent(self.s.model.strings, remote, parents) {
+            Ok(folder) => folder.to_owned(),
+            Err(text) => {
+                self.toast(ctx, text, toast::ToastKind::Info, None);
+                return;
+            }
         };
         self.finish_marquee(ctx);
         self.hide_tooltip(ctx);
@@ -320,6 +374,13 @@ mod tests {
     }
     #[test]
     fn nested_rows_need_one_parent() {
+        let common_parent = |t: &Target| {
+            let parents = t.items.iter().map(|item| item.path.parent());
+            let remote = oriel_ops::remote::is_remote(&t.folder);
+            batch_parent(&crate::strings::EN, remote, parents)
+                .ok()
+                .map(Path::to_owned)
+        };
         assert_eq!(
             common_parent(&target(&[r"D:\f\a", r"D:\f\b"])),
             Some(PathBuf::from(r"D:\f"))

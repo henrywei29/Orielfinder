@@ -1,7 +1,7 @@
 //! Details header (03 §5.3 resize, §5.4 reorder, §7.2 sort click, autofit):
 //! pointer state machine, divider autofit and header drawing.
 use super::{
-    columns::{Column, AUTOFIT_MAX},
+    columns::{Column, AUTOFIT_MAX, COUNT},
     rows::{cell_text, name_inset, Details, CELL_PAD},
 };
 use crate::pane::model::FolderModel;
@@ -9,6 +9,188 @@ use crate::views::PointerDown;
 use oriel_fs::{SortColumn, SortDirection};
 use oriel_render::{Frame, TextEngine, TextStyle};
 use std::time::{Duration, Instant};
+
+#[cfg(test)]
+mod divider_drag_tests {
+    use super::*;
+    use crate::views::{testing::Harness, View};
+
+    fn press_divider(d: &mut Details, column: Column) -> f32 {
+        let x = d.column_left(column) + d.columns.width(column) - 1.;
+        assert_eq!(d.divider_hit(x, 10.), Some(column));
+        assert!(d.header_press(x, 10.).capture);
+        x
+    }
+
+    #[test]
+    fn resize_uses_screen_widths_until_release_or_capture_loss() {
+        for (column, width) in [(Column::Size, 700.), (Column::Modified, 540.)] {
+            for cancel in [false, true] {
+                let mut pane = Harness::details(&crate::strings::EN);
+                pane.layout([0., 0., width, 400.], 96);
+                let d = &mut pane.v;
+                let mut expected = d.prefs.borrow().prefs.clone();
+                let before = d.columns.clone();
+                let x = press_divider(d, column);
+                for delta in [1., 10., -2., 8.] {
+                    assert!(d.header_move(x + delta, 10.));
+                    let mut widths = before.widths;
+                    widths[column.index()] += delta;
+                    assert_eq!(d.columns.widths, widths);
+                    assert_eq!(
+                        d.column_left(column) + d.columns.width(column),
+                        x + delta + 1.
+                    );
+                    assert_eq!(d.max_x(), delta.max(0.));
+                    expected.set_width(column, widths[column.index()]);
+                    assert_eq!(d.prefs.borrow().prefs, expected);
+                }
+                if cancel {
+                    d.release();
+                } else {
+                    assert!(d.header_release(x + 8., 10.).changed);
+                }
+                assert_eq!(d.columns.width(column), before.width(column) + 8.);
+                assert_eq!(d.max_x(), 0.);
+                assert!(d.take_prefs_dirty());
+                assert_eq!(d.prefs.borrow().prefs, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn divider_click_ignores_stationary_move_but_drag_back_counts() {
+        let mut pane = Harness::details(&crate::strings::EN);
+        pane.layout([0., 0., 700., 400.], 96);
+        let d = &mut pane.v;
+        let prefs = d.prefs.borrow().prefs.clone();
+        let generation = d.prefs.borrow().generation;
+        let x = press_divider(d, Column::Size);
+        assert!(!d.header_move(x, 10.));
+        assert!(!d.header_release(x, 10.).changed);
+        assert_eq!(d.prefs.borrow().prefs, prefs);
+        assert_eq!(d.prefs.borrow().generation, generation);
+        assert!(!d.take_prefs_dirty());
+
+        let x = press_divider(d, Column::Size);
+        d.header_move(x + 5., 10.);
+        d.header_move(x, 10.);
+        assert!(d.header_release(x, 10.).changed);
+        assert_eq!(d.prefs.borrow().prefs.width(Column::Size), Some(72.));
+        assert_eq!(d.prefs.borrow().prefs.width(Column::Name), None);
+    }
+
+    #[test]
+    fn successive_resizes_keep_both_widths_until_every_column_fits() {
+        use Column::{Modified, Size, Type};
+        let mut pane = Harness::details(&crate::strings::EN);
+        let narrow = [0., 0., 700., 400.];
+        pane.layout(narrow, 96);
+        assert_eq!(pane.v.columns.width(Size), 72.);
+        for (column, target) in [(Size, 100.), (Type, 150.)] {
+            let x = press_divider(&mut pane.v, column);
+            let end = x + target - pane.v.columns.width(column);
+            assert!(pane.v.header_move(end, 10.));
+            assert!(pane.v.header_release(end, 10.).changed);
+        }
+        assert_eq!(pane.v.columns.width(Size), 100.);
+        assert_eq!(pane.v.columns.width(Type), 150.);
+        assert_eq!(pane.v.columns.width(Modified), 172.);
+        assert_eq!(pane.v.max_x(), 0.);
+
+        // When one of the two must give way, keep the more recent adjustment.
+        pane.layout([0., 0., 500., 400.], 96);
+        assert_eq!(pane.v.columns.width(Size), 62.);
+        assert_eq!(pane.v.columns.width(Type), 150.);
+
+        pane.layout([0., 0., 728., 400.], 96);
+        pane.layout(narrow, 96);
+        assert_eq!(pane.v.columns.width(Size), 72.);
+        assert_eq!(pane.v.columns.width(Type), 150.);
+        assert_eq!(pane.v.columns.width(Modified), 200.);
+    }
+
+    #[test]
+    fn last_resize_is_local_and_expires_when_every_column_fits() {
+        let mut pane = Harness::details(&crate::strings::EN);
+        pane.layout([0., 0., 700., 400.], 96);
+        let x = press_divider(&mut pane.v, Column::Size);
+        pane.v.header_move(x + 10., 10.);
+        pane.v.header_release(x + 10., 10.);
+        let mut other = Details::with_prefs(pane.v.prefs.clone());
+        other.layout(&pane.m, pane.v.rect, 96, pane.metrics);
+        assert_eq!(other.columns.width(Column::Size), 72.);
+        for width in (620..=700).rev() {
+            pane.layout([0., 0., width as f32, 400.], 96);
+            assert_eq!(pane.v.columns.width(Column::Size), 82.);
+            assert_eq!(pane.v.columns.width(Column::Type), width as f32 - 560.);
+        }
+        pane.layout([0., 0., 400., 400.], 96);
+        assert_eq!(pane.v.columns.width(Column::Size), 62.);
+        assert_eq!(pane.v.max_x(), 0.);
+        pane.layout([0., 0., 710., 400.], 96);
+        pane.layout([0., 0., 700., 400.], 96);
+        assert_eq!(pane.v.columns, other.columns);
+    }
+
+    #[test]
+    fn wide_resize_keeps_the_divider_under_the_pointer_then_shrinks_name() {
+        let mut pane = Harness::details(&crate::strings::EN);
+        pane.layout([0., 0., 1500., 400.], 144);
+        let d = &mut pane.v;
+        let name = d.columns.width(Column::Name);
+        let x = press_divider(d, Column::Modified);
+        assert!(d.prefs.borrow().prefs.name_frozen());
+        for delta in [1., 2., 45.] {
+            d.header_move(x + delta, 10.);
+            assert_eq!(d.columns.width(Column::Name), name);
+            assert_eq!(d.columns.width(Column::Modified), 300. + delta);
+            assert_eq!(d.max_x(), delta);
+        }
+        d.header_release(x + 45., 10.);
+        assert_eq!(d.columns.width(Column::Name), name - 45.);
+        assert_eq!(d.columns.width(Column::Modified), 345.);
+        assert_eq!(d.max_x(), 0.);
+    }
+
+    #[test]
+    fn narrowed_name_is_saved_only_on_move_and_autofit_gets_priority() {
+        let mut pane = Harness::details(&crate::strings::EN);
+        pane.layout([0., 0., 650., 400.], 96);
+        let x = press_divider(&mut pane.v, Column::Name);
+        assert!(!pane.v.prefs.borrow().prefs.name_frozen());
+        let generation = pane.v.prefs.borrow().generation;
+        pane.v.header_move(x + 20., 10.);
+        assert_eq!(pane.v.prefs.borrow().generation, generation + 1);
+        assert_eq!(pane.v.columns.width(Column::Name), 160.);
+        pane.v.header_release(x + 20., 10.);
+        assert_eq!(pane.v.columns.width(Column::Name), 160.);
+
+        pane.layout([0., 0., 1000., 400.], 96);
+        pane.layout([0., 0., 650., 400.], 96);
+        assert_eq!(pane.v.columns.width(Column::Name), 140.);
+        pane.set_listing(std::sync::Arc::new(oriel_fs::FolderListing {
+            entries: vec![oriel_fs::Entry::new(vec![b'W' as u16; 20], 0, 0, 0).unwrap()],
+            directory_mtime: 0,
+            timings: Default::default(),
+        }));
+        pane.v.take_prefs_dirty();
+        pane.v.request_autofit(Column::Name);
+        pane.v
+            .prepare(
+                &pane.m,
+                &TextEngine::new().unwrap(),
+                &|_| "date".into(),
+                ",",
+            )
+            .unwrap();
+        let saved = pane.v.prefs.borrow().prefs.width(Column::Name).unwrap();
+        assert!(saved > 160.);
+        assert_eq!(pane.v.columns.width(Column::Name), saved);
+        assert!(pane.v.take_prefs_dirty());
+        assert_eq!(pane.v.max_x(), 0.);
+    }
+}
 
 #[cfg(test)]
 mod appearance_tests {
@@ -88,6 +270,12 @@ pub(super) enum HeaderDrag {
         column: Column,
         origin: f32,
         start: f32,
+        /// Screen widths in physical pixels at press, with only the dragged width updated until release.
+        widths: [f32; COUNT],
+        /// Stays true from the first horizontal movement to drag end, even on returning to the origin.
+        moved: bool,
+        /// The press fixed a stretching Name, so save it at drag end even without movement.
+        froze_name: bool,
     },
     /// Header press: a click sorts; moving > 6 px starts a reorder drag.
     Press {
@@ -132,8 +320,10 @@ impl Details {
     }
     /// Shows the resize cursor: over a divider or while a divider drag runs.
     pub fn resize_cursor(&self, x: f32, y: f32) -> bool {
+        self.is_resizing_column() || self.divider_hit(x, y).is_some()
+    }
+    pub(crate) fn is_resizing_column(&self) -> bool {
         matches!(self.header_drag, Some(HeaderDrag::Resize { .. }))
-            || self.divider_hit(x, y).is_some()
     }
     pub(super) fn header_press(&mut self, x: f32, y: f32) -> PointerDown {
         let capture = PointerDown {
@@ -143,16 +333,21 @@ impl Details {
         if let Some(column) = self.divider_hit(x, y) {
             let scale = self.scale();
             let mut shared = self.prefs.borrow_mut();
-            // A stretching Name is fixed first; the filler then takes spare space.
-            if !shared.prefs.name_frozen() {
+            // Never persist a temporary minimum as the user's preferred Name width.
+            let froze_name = !self.columns.shrunk
+                && self.columns.shows(Column::Name)
+                && !shared.prefs.name_frozen();
+            if froze_name {
                 shared.prefs.freeze_name(&self.columns, scale);
                 shared.generation += 1;
             }
-            let start = shared.prefs.width(column).unwrap_or(column.min_width());
             self.header_drag = Some(HeaderDrag::Resize {
                 column,
                 origin: x,
-                start,
+                start: self.columns.width(column),
+                widths: self.columns.widths,
+                moved: false,
+                froze_name,
             });
             return capture;
         }
@@ -177,17 +372,28 @@ impl Details {
                 column,
                 origin,
                 start,
+                ref mut widths,
+                ref mut moved,
+                ..
             }) => {
-                let changed = {
+                // Windows can send a stationary move just after capture.
+                if !*moved && x == origin {
+                    return false;
+                }
+                *moved = true;
+                // Track the pointer in pixels even when two positions round to the same DIP.
+                let width = (start + (x - origin)).max((column.min_width() * scale).round());
+                widths[column.index()] = width;
+                {
                     let mut shared = self.prefs.borrow_mut();
-                    let changed = shared.prefs.set_width(column, start + (x - origin) / scale);
+                    let changed = shared.prefs.set_width(column, width / scale);
                     shared.generation += u64::from(changed);
-                    changed
-                };
-                if changed {
+                }
+                let repaint = self.columns.width(column) != width;
+                if repaint {
                     self.relayout(self.count);
                 }
-                changed
+                repaint
             }
             Some(HeaderDrag::Press {
                 column,
@@ -209,51 +415,80 @@ impl Details {
             None => false,
         }
     }
+    fn shrink_column_last(&mut self, column: Column) {
+        if let Some(index) = self.shrink_order.iter().position(|&c| c == column) {
+            self.shrink_order[index..].rotate_left(1);
+        }
+    }
+    /// Leave layout to the caller: a visibility change can end a drag during layout.
+    pub(super) fn finish_resize(&mut self) -> Option<HeaderRelease> {
+        let Some(HeaderDrag::Resize {
+            column,
+            moved,
+            froze_name,
+            ..
+        }) = self.header_drag
+        else {
+            return None;
+        };
+        self.header_drag = None;
+        if moved {
+            self.shrink_column_last(column);
+        }
+        let changed = moved || froze_name;
+        self.prefs_dirty |= changed;
+        Some(HeaderRelease {
+            handled: true,
+            changed,
+            ..Default::default()
+        })
+    }
     /// Button released: sort click, reorder drop or resize end.
     pub fn header_release(&mut self, x: f32, y: f32) -> HeaderRelease {
-        let Some(drag) = self.header_drag.take() else {
+        if let Some(release) = self.finish_resize() {
+            self.relayout(self.count);
+            return release;
+        }
+        let Some(HeaderDrag::Press { column, moving, .. }) = self.header_drag.take() else {
             return HeaderRelease::default();
         };
         let mut out = HeaderRelease {
             handled: true,
             ..Default::default()
         };
-        match drag {
-            HeaderDrag::Resize { .. } => out.changed = true,
-            HeaderDrag::Press { column, moving, .. } if !moving => {
-                let suppressed = self
-                    .suppress_click
-                    .is_some_and(|until| Instant::now() < until);
-                if !suppressed && column.sortable() {
-                    out.sort = column.sort_column();
-                    out.location_sort = column == Column::Location;
-                }
+        if !moving {
+            let suppressed = self
+                .suppress_click
+                .is_some_and(|until| Instant::now() < until);
+            if !suppressed && column.sortable() {
+                out.sort = column.sort_column();
+                out.location_sort = column == Column::Location;
             }
-            HeaderDrag::Press { column, .. } => {
-                self.suppress_click = Some(Instant::now() + CLICK_SUPPRESS);
-                // Dropped outside the header height → cancel (03 §5.4).
-                if y >= self.rect[1] && y < self.body[1] {
-                    let target = self.columns.drop_target(self.content_x(x));
-                    if let Some((target, after)) = target {
-                        let mut shared = self.prefs.borrow_mut();
-                        if shared.prefs.move_column(column, target, after) {
-                            shared.generation += 1;
-                            out.changed = true;
-                        }
-                    }
+            return out;
+        }
+        self.suppress_click = Some(Instant::now() + CLICK_SUPPRESS);
+        // Dropped outside the header height → cancel (03 §5.4).
+        if y >= self.rect[1] && y < self.body[1] {
+            if let Some((target, after)) = self.columns.drop_target(self.content_x(x)) {
+                let mut shared = self.prefs.borrow_mut();
+                if shared.prefs.move_column(column, target, after) {
+                    shared.generation += 1;
+                    out.changed = true;
                 }
             }
         }
-        self.prefs_dirty |= out.changed;
         if out.changed {
+            self.prefs_dirty = true;
             self.relayout(self.count);
         }
         out
     }
     /// Capture lost: a resize keeps (and saves) its width, a reorder is cancelled.
     pub(super) fn header_cancel(&mut self) {
-        if let Some(HeaderDrag::Resize { .. }) = self.header_drag.take() {
-            self.prefs_dirty = true;
+        if self.finish_resize().is_some() {
+            self.relayout(self.count);
+        } else {
+            self.header_drag = None;
         }
     }
     /// Double-click on a divider: fit that column at the next `prepare`.
@@ -332,7 +567,9 @@ impl Details {
             .prefs
             .set_width(column, widest.ceil().min(AUTOFIT_MAX));
         shared.generation += 1;
+        drop(shared);
         self.prefs_dirty = true;
+        self.shrink_column_last(column);
         Ok(())
     }
     fn visible_range_of(&self, count: usize) -> std::ops::Range<usize> {

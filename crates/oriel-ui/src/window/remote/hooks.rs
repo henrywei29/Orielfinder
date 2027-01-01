@@ -236,7 +236,8 @@ impl App {
                     });
                     let (dir, size, modified) =
                         entry.map_or((true, 0, 0), |e| (e.is_dir(), e.size, e.modified));
-                    self.show_remote_properties(path, dir, size, modified);
+                    let link = entry.is_some_and(|e| e.is_reparse_point());
+                    self.show_remote_properties(path, dir, link, size, modified);
                 }
                 wake(self.hwnd);
                 return true;

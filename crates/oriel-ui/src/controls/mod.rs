@@ -44,6 +44,7 @@ pub enum Page {
     Browsing,
     Sidebar,
     Search,
+    Downloads,
     Tools,
     Shortcuts,
     Advanced,
@@ -54,13 +55,14 @@ pub enum Page {
 }
 impl Page {
     pub const COUNT: usize = Self::ALL.len() + cfg!(not(feature = "release")) as usize;
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::General,
         Self::Recommended,
         Self::Appearance,
         Self::Browsing,
         Self::Sidebar,
         Self::Search,
+        Self::Downloads,
         Self::Tools,
         Self::Shortcuts,
         Self::Advanced,
@@ -79,6 +81,7 @@ impl Page {
             "browsing",
             "sidebar",
             "search",
+            "downloads",
             "tools",
             "shortcuts",
             "advanced",
@@ -112,6 +115,7 @@ impl Page {
             TextKey::Settings_NavBrowsing,
             TextKey::Settings_SidebarNav,
             TextKey::Shortcut_Search,
+            TextKey::KnownFolder_Downloads,
             TextKey::Settings_NavTools,
             TextKey::Settings_NavShortcuts,
             TextKey::Settings_NavAdvanced,
@@ -125,7 +129,8 @@ impl Page {
             return 0xe713;
         }
         [
-            0xe713, 0xe734, 0xe790, 0xe8b7, 0xe700, 0xe721, 0xe90f, 0xe765, 0xe115, 0xe946, 0xe943,
+            0xe713, 0xe734, 0xe790, 0xe8b7, 0xe700, 0xe721, 0xe896, 0xe90f, 0xe765, 0xe115, 0xe946,
+            0xe943,
         ][self as usize]
     }
 }
@@ -173,6 +178,7 @@ pub const NAV_ROWS: [NavRow; Page::ALL.len() + 4] = [
     NavRow::Page(Page::Sidebar),
     NavRow::Header(TextKey::Settings_NavGroupAdvanced),
     NavRow::Page(Page::Search),
+    NavRow::Page(Page::Downloads),
     NavRow::Page(Page::Tools),
     NavRow::Page(Page::Shortcuts),
     NavRow::Page(Page::Advanced),
@@ -288,6 +294,9 @@ pub struct Control {
     pub name: String,
     /// Optional row label distinct from the button's caption / accessible name.
     pub row_label: Option<String>,
+    pub spoken_name: Option<String>,
+    /// Replaces the button caption with an icon. `glyph` sits beside the row label.
+    pub button_icon: Option<u16>,
     pub glyph: Option<u16>,
     pub description: String,
     pub tooltip: String,
@@ -303,6 +312,8 @@ impl Control {
             id: id.into(),
             name: name.into(),
             row_label: None,
+            spoken_name: None,
+            button_icon: None,
             glyph: None,
             description: String::new(),
             tooltip: String::new(),
@@ -372,6 +383,8 @@ impl Control {
             id: id.into(),
             name: name.into(),
             row_label: None,
+            spoken_name: None,
+            button_icon: None,
             glyph: None,
             description: description.into(),
             tooltip: String::new(),
@@ -444,7 +457,7 @@ impl Control {
         };
         Accessibility {
             role,
-            name: self.name.clone(),
+            name: self.spoken_name.as_ref().unwrap_or(&self.name).clone(),
             value,
             enabled: self.enabled,
         }

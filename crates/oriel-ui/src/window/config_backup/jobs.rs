@@ -120,13 +120,13 @@ pub(super) fn prepare(job: Job) {
                 match result {
                     Ok((bytes, plan)) => {
                         job.info.bytes = bytes;
-                        job.info.summary.prefs = plan.prefs.len();
-                        job.info.summary.workspaces = plan.workspaces.len();
                         job.info.summary.ignored = plan.ignored.clone();
                         job.info.summary.adjusted =
                             plan.adjusted.iter().map(|a| a.key.clone()).collect();
-                        let no = job.info.no;
-                        hub::backup_message(no, Update::ImportReady { job, plan });
+                        match job.store.preview_import(&plan) {
+                            Ok(preview) => review(job, PendingImport { plan, preview }),
+                            Err(_) => failed(job, "failed", Reason::Workspace),
+                        }
                     }
                     Err((reason, bytes)) => {
                         job.info.bytes = bytes;
@@ -173,9 +173,28 @@ pub(super) fn export(job: Job, doc: Value) {
         }
     });
 }
-pub(super) fn prepare_safety(job: Job, plan: core::ImportPlan) {
+fn review(mut job: Job, pending: PendingImport) {
+    job.info.summary.set_import_counts(&pending.preview);
+    let no = job.info.no;
+    hub::backup_message(no, Update::ImportReady { job, pending });
+}
+
+pub(super) fn prepare_safety(job: Job, pending: PendingImport) {
     spawn(job, move |mut job| {
         let start = Instant::now();
+        // Avoid creating a safety file for a stale dialog. The transaction still
+        // checks again under lock in case another window edits during the copy.
+        match job.store.preview_import(&pending.plan) {
+            Ok(preview) if preview != pending.preview => {
+                review(job, PendingImport { preview, ..pending });
+                return;
+            }
+            Err(_) => {
+                failed(job, "failed", Reason::Safety);
+                return;
+            }
+            _ => {}
+        }
         let workspaces = match job.store.named_workspaces().snapshot_for_backup() {
             Ok(v) => v,
             Err(_) => {
@@ -192,43 +211,50 @@ pub(super) fn prepare_safety(job: Job, plan: core::ImportPlan) {
             Update::SafetyReady {
                 job,
                 snapshot,
-                plan,
+                pending,
             },
         );
     });
 }
-pub(super) fn apply(job: Job, safety: Value, plan: core::ImportPlan) {
-    spawn(job, move |mut job| {
-        let start = Instant::now();
-        let result = (|| -> io::Result<PathBuf> {
-            #[cfg(not(feature = "release"))]
-            if std::env::var("ORIEL_CONFIG_BACKUP_FAIL").is_ok_and(|s| s == "safety") {
-                return Err(io::Error::other("simulated safety failure"));
-            }
-            let path = core::safety_copy_path(&job.info.summary.path)?;
-            core::write_document(&path, &safety)?;
-            Ok(path)
-        })();
-        job.info.safety_ms += elapsed(start);
-        let path = match result {
-            Ok(path) => path,
-            Err(_) => {
-                failed(job, "failed", Reason::Safety);
-                return;
-            }
-        };
-        job.info.summary.safety = Some(path);
-        let start = Instant::now();
-        // import_batch invokes the existing process listener exactly once after both
-        // stores commit. That listener posts WM_APP+87 to every open window.
-        let result = job.store.import_batch(&plan.prefs, &plan.workspaces);
-        job.info.apply_ms = elapsed(start);
-        match result {
-            Ok(outcome) => {
-                job.info.summary.generation = outcome.change.map(|c| c.generation);
-                complete(job);
-            }
-            Err(_) => failed(job, "failed", Reason::Write),
+pub(super) fn apply(job: Job, safety: Value, pending: PendingImport) {
+    spawn(job, move |job| apply_now(job, &safety, pending));
+}
+
+pub(super) fn apply_now(mut job: Job, safety: &Value, pending: PendingImport) {
+    let start = Instant::now();
+    let result = (|| -> io::Result<PathBuf> {
+        #[cfg(not(feature = "release"))]
+        if std::env::var("ORIEL_CONFIG_BACKUP_FAIL").is_ok_and(|s| s == "safety") {
+            return Err(io::Error::other("simulated safety failure"));
         }
-    });
+        let path = core::safety_copy_path(&job.info.summary.path)?;
+        core::write_document(&path, safety)?;
+        Ok(path)
+    })();
+    job.info.safety_ms += elapsed(start);
+    let path = match result {
+        Ok(path) => path,
+        Err(_) => {
+            failed(job, "failed", Reason::Safety);
+            return;
+        }
+    };
+    job.info.summary.safety = Some(path);
+    let start = Instant::now();
+    let result = job.store.import_confirmed(&pending.plan, &pending.preview);
+    job.info.apply_ms = elapsed(start);
+    match result {
+        Ok(ImportAttempt::Reconfirm(preview)) => {
+            if let Some(stale) = job.info.summary.safety.take() {
+                let _ = fs::remove_file(stale);
+            }
+            review(job, PendingImport { preview, ..pending });
+        }
+        Ok(ImportAttempt::Applied(outcome)) => {
+            job.info.summary.set_import_counts(&outcome.diff);
+            job.info.summary.generation = outcome.change.map(|c| c.generation);
+            complete(job);
+        }
+        Err(_) => failed(job, "failed", Reason::Write),
+    }
 }

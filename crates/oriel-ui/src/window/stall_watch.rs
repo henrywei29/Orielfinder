@@ -3,11 +3,12 @@
 use super::*;
 use oriel_core::stall_watch::{Ping, INTERVAL};
 use std::{
+    collections::VecDeque,
     sync::{
         atomic::{AtomicBool, AtomicU64},
         Mutex,
     },
-    time::Instant,
+    time::{Instant, SystemTime},
 };
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
 
@@ -21,17 +22,77 @@ struct Monitor {
 }
 struct Entry {
     monitor: Arc<Monitor>,
-    ping: Ping,
+    probe: Probe,
     seq: u64,
 }
+
+#[derive(Default)]
+struct Probe {
+    ping: Ping,
+    last_ack: Option<Duration>,
+}
+
+impl Probe {
+    fn poll(&mut self, ack: Option<Duration>, waited: Duration) -> Option<(Duration, Duration)> {
+        // Before the first post both sequence counters are zero. Only a
+        // pending ping can supply a real response for the next estimate.
+        if !self.ping.pending() {
+            return None;
+        }
+        let delay = self.ping.poll(ack, waited);
+        if waited > oriel_core::stall_watch::MAX_WAIT {
+            self.last_ack = None;
+            return None;
+        }
+        let ack = ack?;
+        let previous = self.last_ack.replace(ack);
+        let delay = delay?;
+        // The stall began somewhere between the last successful response
+        // and posting this ping. Only the estimate includes half that gap.
+        let posted = ack.saturating_sub(delay);
+        let gap = posted.saturating_sub(previous.unwrap_or(posted));
+        Some((delay, delay + gap / 2))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Stall {
+    pub at: SystemTime,
+    pub window: registry::WindowNo,
+    pub duration: Duration,
+}
+
 #[derive(Default)]
 struct State {
     windows: Mutex<Vec<Entry>>,
+    recent: Mutex<VecDeque<Stall>>,
     running: AtomicBool,
     ticks: AtomicU64,
     stalls: AtomicU64,
     last_us: AtomicU64,
 }
+impl State {
+    fn remember(&self, stall: Stall) {
+        let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        if recent.len() == 20 {
+            recent.pop_back();
+        }
+        recent.push_front(stall);
+    }
+
+    fn snapshot(&self) -> Vec<Stall> {
+        let recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        recent.iter().copied().collect()
+    }
+}
+
+pub(super) fn recent() -> Vec<Stall> {
+    let runtime = RUNTIME.lock().unwrap_or_else(|e| e.into_inner());
+    runtime
+        .as_ref()
+        .map_or_else(Vec::new, |r| r.state.snapshot())
+}
+
 struct Runtime {
     state: Arc<State>,
     stop: usize,
@@ -92,7 +153,7 @@ pub(super) fn monitor(no: registry::WindowNo, hwnd: HWND, shared: &hub::Shared) 
         .unwrap_or_else(|e| e.into_inner())
         .push(Entry {
             monitor: monitor.clone(),
-            ping: Ping::default(),
+            probe: Probe::default(),
             seq: 0,
         });
     MONITOR.set(Some(monitor));
@@ -136,16 +197,26 @@ fn run(state: Arc<State>, stop: usize, shared: hub::Shared) {
             let monitor = &entry.monitor;
             let ack = (monitor.ack_seq.load(Ordering::Acquire) == entry.seq)
                 .then(|| Duration::from_micros(monitor.ack_us.load(Ordering::Relaxed)));
-            if let Some(delay) = entry.ping.poll(ack, waited) {
+            if let Some((delay, duration)) = entry.probe.poll(ack, waited) {
+                let now = SystemTime::now();
+                let since_ack = monitor
+                    .epoch
+                    .elapsed()
+                    .saturating_sub(ack.unwrap_or_default());
+                state.remember(Stall {
+                    at: now.checked_sub(duration + since_ack).unwrap_or(now),
+                    window: monitor.no,
+                    duration,
+                });
                 state.stalls.fetch_add(1, Ordering::Relaxed);
                 state
                     .last_us
                     .store(delay.as_micros() as u64, Ordering::Relaxed);
                 stalls.push((delay, monitor.no));
             }
-            if !entry.ping.pending() {
+            if !entry.probe.ping.pending() {
                 entry.seq += 1;
-                entry.ping.post(monitor.epoch.elapsed());
+                entry.probe.ping.post(monitor.epoch.elapsed());
                 monitor.requested.store(entry.seq, Ordering::Release);
             }
             let hwnd = monitor.hwnd.load(Ordering::Acquire);
@@ -255,4 +326,78 @@ pub(super) fn test_hook(a: &mut App, op: &str) -> bool {
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oriel_core::stall_watch::MAX_WAIT;
+
+    #[test]
+    fn initial_sequence_zero_is_not_a_previous_response() {
+        let ms = Duration::from_millis;
+        let mut probe = Probe::default();
+        // Both sequence counters start at zero, before the first post.
+        assert_eq!(probe.poll(Some(Duration::ZERO), INTERVAL), None);
+        probe.ping.post(ms(50));
+        assert_eq!(
+            probe.poll(Some(ms(200)), INTERVAL),
+            Some((ms(150), ms(150)))
+        );
+    }
+
+    #[test]
+    fn estimate_uses_the_last_ack_and_reports_recovery_once() {
+        let ms = Duration::from_millis;
+        let mut probe = Probe::default();
+        probe.ping.post(ms(0));
+        assert_eq!(probe.poll(Some(ms(149)), INTERVAL), None);
+        probe.ping.post(ms(199));
+        for _ in 0..20 {
+            assert_eq!(probe.poll(None, INTERVAL), None);
+        }
+        assert_eq!(
+            probe.poll(Some(ms(1199)), INTERVAL),
+            Some((ms(1000), ms(1025)))
+        );
+        assert_eq!(probe.poll(Some(ms(1199)), INTERVAL), None);
+    }
+
+    #[test]
+    fn resuming_discards_pending_ping_and_previous_estimate() {
+        let ms = Duration::from_millis;
+        let mut probe = Probe::default();
+        probe.ping.post(ms(0));
+        probe.poll(Some(ms(10)), INTERVAL);
+        probe.ping.post(ms(50));
+        assert_eq!(probe.poll(Some(ms(60_000)), MAX_WAIT + ms(1)), None);
+        assert!(!probe.ping.pending());
+        probe.ping.post(ms(60_001));
+        assert_eq!(
+            probe.poll(Some(ms(60_151)), INTERVAL),
+            Some((ms(150), ms(150)))
+        );
+    }
+
+    #[test]
+    fn newest_twenty_only_and_snapshots_do_not_change() {
+        let state = State::default();
+        for n in 1..=21 {
+            state.remember(Stall {
+                at: SystemTime::UNIX_EPOCH,
+                window: n,
+                duration: INTERVAL,
+            });
+        }
+        let snapshot = state.snapshot();
+        state.remember(Stall {
+            at: SystemTime::UNIX_EPOCH,
+            window: 22,
+            duration: INTERVAL,
+        });
+        assert_eq!(state.snapshot()[0].window, 22);
+        assert_eq!(snapshot.len(), 20);
+        assert_eq!(snapshot[0].window, 21);
+        assert_eq!(snapshot[19].window, 2);
+    }
 }

@@ -10,7 +10,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'cargo test failed.' }
     & cargo check -p oriel-app --features release
     if ($LASTEXITCODE -ne 0) { throw 'release feature compilation check failed.' }
-    & cargo check --locked --offline -p oriel-thumbhost -p oriel-pdfhost -p oriel-officehost -p oriel-filedlg-proxy --features release
+    & cargo check --locked --offline -p oriel-thumbhost -p oriel-browserhost -p oriel-pdfhost -p oriel-officehost -p oriel-filedlg-proxy -p oriel-keyhelper --features release
     if ($LASTEXITCODE -ne 0) { throw 'host release feature compilation check failed.' }
     & cargo test --locked --offline -p oriel-core --features release --lib
     if ($LASTEXITCODE -ne 0) { throw 'core release feature tests failed.' }

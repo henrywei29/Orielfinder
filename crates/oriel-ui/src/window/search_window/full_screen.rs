@@ -1,11 +1,23 @@
-//! Whether a game, a film or a presentation fills the screen in front of the user.
+//! Suppress search only for exclusive games or a full-screen game known to Windows.
 
 use crate::geometry::Rect;
-use crate::window::placement;
+use crate::window::{placement, platform};
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{LazyLock, Mutex},
+};
+use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::{
-    Foundation::{HWND, RECT},
+    Foundation::{ERROR_NO_MORE_ITEMS, HWND, RECT},
     Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST},
-    System::Threading::GetCurrentProcessId,
+    System::{
+        Registry::{
+            RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
+            KEY_READ, RRF_RT_REG_SZ,
+        },
+        Threading::GetCurrentProcessId,
+    },
     UI::{
         Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN},
         WindowsAndMessaging::{
@@ -18,6 +30,7 @@ use windows::Win32::{
 /// What decides whether a window fills the screen.
 #[derive(Clone, Copy, Debug)]
 struct Front {
+    pid: u32,
     window: Rect,
     /// The whole screen that the window is on, with the taskbar.
     screen: Rect,
@@ -40,8 +53,111 @@ impl Front {
     }
 }
 
+#[derive(Default)]
+struct GameList {
+    paths: Mutex<HashSet<String>>,
+}
+
+impl GameList {
+    fn refresh(&self, read: impl FnOnce() -> HashSet<String>) {
+        // Keep the previous snapshot usable throughout registry enumeration.
+        let mut next = read();
+        let mut current = self.paths.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::swap(&mut *current, &mut next);
+    }
+
+    fn contains(&self, image: Option<&Path>) -> bool {
+        let paths = self.paths.lock().unwrap_or_else(|e| e.into_inner());
+        listed(&paths, image)
+    }
+}
+
+static GAMES: LazyLock<GameList> = LazyLock::new(GameList::default);
+
+pub(super) fn refresh_games() {
+    GAMES.refresh(read_games);
+}
+
+fn image_key(path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    let text = text.strip_prefix(r"\\?\").unwrap_or(text);
+    Path::new(text)
+        .is_absolute()
+        .then(|| text.replace('/', "\\").to_lowercase())
+}
+
+fn listed(games: &HashSet<String>, image: Option<&Path>) -> bool {
+    // An elevated process may deny even limited queries. A basename alone is ambiguous.
+    image
+        .and_then(image_key)
+        .is_some_and(|key| games.contains(&key))
+}
+
+fn read_games() -> HashSet<String> {
+    let mut root = HKEY::default();
+    let path = w!(r"System\GameConfigStore\Children");
+    // SAFETY: a terminated literal and valid output storage, read access only.
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path, 0, KEY_READ, &mut root) }.is_err() {
+        return HashSet::new();
+    }
+    let mut games = HashSet::new();
+    let mut image = vec![0u16; 32768];
+    for index in 0.. {
+        let mut name = [0u16; 256];
+        let mut length = name.len() as u32;
+        // SAFETY: the name buffer holds 255 UTF-16 code units and the terminator.
+        let status = unsafe {
+            RegEnumKeyExW(
+                root,
+                index,
+                PWSTR(name.as_mut_ptr()),
+                &mut length,
+                None,
+                PWSTR::null(),
+                None,
+                None,
+            )
+        };
+        if status == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        if status.is_err() {
+            games.clear();
+            break;
+        }
+        let mut bytes = size_of_val(image.as_slice()) as u32;
+        // SAFETY: the enumerated subkey is terminated. On success RegGetValueW
+        // returns a terminated REG_SZ and the number of bytes including that NUL.
+        let read = unsafe {
+            RegGetValueW(
+                root,
+                PCWSTR(name.as_ptr()),
+                w!("MatchedExeFullPath"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(image.as_mut_ptr().cast()),
+                Some(&mut bytes),
+            )
+        };
+        if read.is_ok() && bytes >= 2 {
+            if let Ok(path) = String::from_utf16(&image[..bytes as usize / 2 - 1]) {
+                games.extend(image_key(Path::new(&path)));
+            }
+        }
+    }
+    // SAFETY: the only handle opened by this function, after its final use.
+    let _ = unsafe { RegCloseKey(root) };
+    games
+}
+
 pub(super) fn is_in_front() -> bool {
-    front().is_some_and(Front::fills_the_screen) || a_game_owns_the_screen()
+    should_ignore(a_game_owns_the_screen(), front(), |pid| {
+        GAMES.contains(platform::process_image(pid).as_deref())
+    })
+}
+
+fn should_ignore(exclusive: bool, front: Option<Front>, listed: impl FnOnce(u32) -> bool) -> bool {
+    exclusive || front.is_some_and(|app| app.fills_the_screen() && listed(app.pid))
 }
 
 fn front() -> Option<Front> {
@@ -56,6 +172,7 @@ fn front() -> Option<Front> {
         GetWindowThreadProcessId(hwnd, Some(&mut process));
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
         Some(Front {
+            pid: process,
             window: rect(window),
             screen: rect(screen),
             has_caption: style & WS_CAPTION.0 == WS_CAPTION.0,
@@ -95,12 +212,71 @@ mod tests {
     const SCREEN: Rect = Rect::new(0, 0, 2560, 1440);
     const SECOND_SCREEN: Rect = Rect::new(-1920, 0, 0, 1080);
     const GAME: Front = Front {
+        pid: 42,
         window: SCREEN,
         screen: SCREEN,
         has_caption: false,
         is_desktop: false,
         is_own: false,
     };
+
+    #[test]
+    fn refreshing_games_replaces_old_paths_and_handles_an_unreadable_list() {
+        let games = GameList::default();
+        let old = Path::new(r"D:\Games\Old.exe");
+        let new = Path::new(r"D:\Games\New.exe");
+        let ignored = |path| should_ignore(false, Some(GAME), |_| games.contains(Some(path)));
+        games.refresh(|| HashSet::from([image_key(old).unwrap()]));
+        assert!(ignored(old));
+        games.refresh(|| {
+            assert!(ignored(old));
+            HashSet::from([image_key(new).unwrap()])
+        });
+        assert!(ignored(new));
+        assert!(!ignored(old));
+        games.refresh(HashSet::new);
+        assert!(!ignored(new));
+        assert!(should_ignore(true, None, |_| false));
+    }
+
+    #[test]
+    fn game_matching_requires_a_known_full_path_and_the_right_process() {
+        let games = HashSet::from([image_key(Path::new(r"D:\Games\Play.exe")).unwrap()]);
+        for (image, expected) in [
+            (Some(r"\\?\d:\GAMES\play.EXE"), true),
+            (Some("D:/Games/play.exe"), true),
+            (Some(r"D:\Other\play.exe"), false),
+            (Some("play.exe"), false),
+            (None, false),
+        ] {
+            let ignored = should_ignore(false, Some(GAME), |pid| {
+                assert_eq!(pid, 42);
+                listed(&games, image.map(Path::new))
+            });
+            assert_eq!(ignored, expected);
+        }
+        let empty = HashSet::new();
+        for exclusive in [true, false] {
+            let ignore = should_ignore(exclusive, Some(GAME), |_| {
+                listed(&empty, Some(Path::new(r"D:\Games\Play.exe")))
+            });
+            assert_eq!(ignore, exclusive);
+        }
+    }
+
+    #[test]
+    fn full_screen_video_slides_and_browsers_are_not_games() {
+        assert!(!should_ignore(false, Some(GAME), |_| false));
+        assert!(should_ignore(false, Some(GAME), |_| true));
+        assert!(should_ignore(true, None, |_| false));
+        let window = Front {
+            has_caption: true,
+            ..GAME
+        };
+        assert!(!should_ignore(false, Some(window), |_| panic!(
+            "not full screen"
+        )));
+    }
 
     #[test]
     fn a_window_without_a_caption_that_covers_its_screen_fills_it() {

@@ -164,6 +164,25 @@ fn listing_is_sorted_and_lazy_and_reports_skips() {
 }
 
 #[test]
+fn empty_returns_before_the_ui_requests_totals() {
+    let fake = Fake::default();
+    let calls = fake.calls.clone();
+    let (s, wake) = service(fake);
+    s.empty(0);
+    let result = events(&s, &wake, 1);
+    assert!(matches!(
+        result.as_slice(),
+        [BinEvent::Emptied(Err(BinError::Failed(-7)))]
+    ));
+    assert_eq!(*lock(&calls), ["empty"]);
+    s.totals();
+    assert!(matches!(
+        events(&s, &wake, 1).as_slice(),
+        [BinEvent::Totals(Ok(_))]
+    ));
+}
+
+#[test]
 fn partial_mutations_and_requests_keep_order_and_refresh_totals() {
     let fake = Fake::default();
     let calls = fake.calls.clone();
@@ -173,7 +192,7 @@ fn partial_mutations_and_requests_keep_order_and_refresh_totals() {
     s.empty(0);
     s.properties(id(1), 0);
     s.totals();
-    let out = events(&s, &wake, 8);
+    let out = events(&s, &wake, 7);
     for (index, restore) in [(0, true), (2, false)] {
         let rows = match &out[index] {
             BinEvent::Restored(r) if restore => r,
@@ -193,11 +212,11 @@ fn partial_mutations_and_requests_keep_order_and_refresh_totals() {
         out[4],
         BinEvent::Emptied(Err(BinError::Failed(-7)))
     ));
-    assert!(matches!(out[5], BinEvent::Totals(Ok(_))));
     assert!(matches!(
-        out[6],
+        out[5],
         BinEvent::PropertiesFailed(BinError::Stale)
     ));
+    assert!(matches!(out[6], BinEvent::Totals(Ok(_))));
     assert_eq!(
         *lock(&calls),
         [
@@ -206,7 +225,6 @@ fn partial_mutations_and_requests_keep_order_and_refresh_totals() {
             "delete",
             "totals",
             "empty",
-            "totals",
             "properties",
             "totals"
         ]
@@ -225,7 +243,7 @@ fn factory_failure_answers_every_request() {
     s.totals();
     s.properties(id(1), 0);
     s.enumerate();
-    let out = events(&s, &rx, 9);
+    let out = events(&s, &rx, 8);
     for event in out {
         match event {
             BinEvent::Restored(rows) | BinEvent::Deleted(rows) => {

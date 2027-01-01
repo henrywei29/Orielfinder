@@ -77,6 +77,7 @@ impl Pane<'_> {
         }
         self.w.tracking_client = false;
         self.hide_tooltip(ctx);
+        ctx.changed(self.w.ops.panel.point_at(None));
         self.s.address.hovered = None;
         self.s.model.panel.hovered = false;
         let dirty = ctx.ui.input.hover(None)
@@ -337,7 +338,7 @@ impl Pane<'_> {
             .active_mut()
             .pointer_down(model, point.x as f32, point.y as f32);
         if let Some(column) = down.sort {
-            self.sort_by(ctx, column);
+            self.apply_user_sort(ctx, super::view_ops::UserSort::Header(column));
         }
         let marquee = if down.capture && self.in_miller() {
             false
@@ -405,13 +406,10 @@ impl Pane<'_> {
                 .details
                 .header_release(point.x as f32, point.y as f32);
             if let Some(column) = header.sort {
-                self.sort_by(ctx, column);
+                self.apply_user_sort(ctx, super::view_ops::UserSort::Header(column));
             }
             if header.location_sort && self.s.search.active() {
-                self.s.model.search_location_desc =
-                    Some(!self.s.model.search_location_desc.unwrap_or(true));
-                self.s.model.search_relevance = false;
-                self.s.model.resort_order();
+                self.apply_user_sort(ctx, super::view_ops::UserSort::SearchLocation);
             }
             if header.handled {
                 self.persist_columns(ctx);
@@ -422,6 +420,12 @@ impl Pane<'_> {
         let activated = ctx.ui.input.release(hit);
         ctx.changed(dirty);
         if retry {
+            let path = &self.s.navigation.current;
+            if !self.s.search.active()
+                && crate::window::remote::request_address(ctx.hwnd, self.s, path)
+            {
+                return None;
+            }
             Some(Command::Refresh)
         } else {
             activated.and_then(|id| ctx.ui.button_command(id))
@@ -432,6 +436,7 @@ impl Pane<'_> {
             return;
         }
         self.drag_cancel_press();
+        self.w.ops.panel.cancel_download_press();
         self.clear_home_hover(ctx);
         self.finish_marquee(ctx);
         let dirty = ctx.ui.input.cancel_press();
@@ -448,7 +453,8 @@ impl Pane<'_> {
         }
         self.s.model.panel.pressed = false;
         let header_pressed = self.s.views.mode == crate::views::ViewMode::Details
-            && self.s.views.details.pressed_column().is_some();
+            && (self.s.views.details.pressed_column().is_some()
+                || self.s.views.details.is_resizing_column());
         self.s.views.active_mut().release();
         self.persist_columns(ctx);
         ctx.changed(dirty || crumb || header_pressed);
@@ -492,7 +498,9 @@ impl Pane<'_> {
     pub(crate) fn tooltip_tick(&mut self, ctx: &mut PaneContext<'_>) {
         platform::kill_timer(ctx.hwnd, TIMER_TOOLTIP);
         platform::kill_timer(ctx.hwnd, crate::window::nav_popup::TIMER_TOOLTIP);
-        if std::mem::take(&mut self.s.home_page.hover.tip_pending) {
+        if self.w.ops.panel.hover.is_some() {
+            self.w.ops.panel.show_tip();
+        } else if std::mem::take(&mut self.s.home_page.hover.tip_pending) {
             let page = &mut self.s.home_page;
             if let (Some(_), Some(engine)) = (page.hover.disk, ctx.text.as_ref()) {
                 let text = self

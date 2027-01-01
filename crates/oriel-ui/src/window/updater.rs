@@ -110,6 +110,8 @@ fn is_verify_error(err: &NetError) -> bool {
 }
 
 #[derive(Clone, Debug)]
+// Some fields are only read by the Dev updater status query.
+#[cfg_attr(feature = "release", allow(dead_code))]
 pub(super) enum Status {
     Unchecked,
     DevUnconfigured,
@@ -168,6 +170,7 @@ pub(super) enum Status {
 }
 
 impl Status {
+    #[cfg_attr(feature = "release", allow(dead_code))]
     pub fn kind_name(&self) -> &'static str {
         match self {
             Self::Unchecked => "unchecked",

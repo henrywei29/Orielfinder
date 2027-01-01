@@ -1,0 +1,17 @@
+[package]
+name = "oriel-downloads"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+oriel-core.workspace = true
+oriel-fs = { path = "../oriel-fs" }
+oriel-ops = { path = "../oriel-ops" }
+serde_json.workspace = true
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+windows = { workspace = true, features = ["Win32_System_Com", "Win32_UI_Shell"] }
+
+[lints]
+workspace = true

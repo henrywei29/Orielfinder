@@ -355,6 +355,8 @@ impl Provider for Table {
         _: u64,
     ) -> Result<Option<FolderListing>, FsError> {
         self.get(&location.identity())
+            // Table keys fold case, but remote account names can be case sensitive.
+            .filter(|connection| connection.info().prefix().as_deref() == Ok(location.uri_prefix()))
             .ok_or_else(|| RemoteError::ConnectionNotFound.fs_error())?
             .list(
                 location
@@ -401,6 +403,28 @@ mod tests {
         assert!(before.elapsed() < Duration::from_millis(100));
         assert!(nested.stop.is_cancelled());
         assert!(table.active().is_empty());
+    }
+    #[test]
+    fn listing_does_not_reuse_another_account_differing_only_by_case() {
+        let table = Table::default();
+        let connection = handle();
+        {
+            let mut info = connection.info.lock().unwrap();
+            info.host = "example".into();
+            info.username = "A".into();
+        }
+        table.register("sftp://A@example:22", connection);
+        let location = VirtualLocation::parse("sftp://a@example/path").unwrap();
+        let result = table.list(
+            &location,
+            LoadOptions::default(),
+            &CancellationToken::default(),
+            0,
+        );
+        assert_eq!(
+            result.err(),
+            Some(RemoteError::ConnectionNotFound.fs_error())
+        );
     }
     #[test]
     fn missing_connection_is_typed() {

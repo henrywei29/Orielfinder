@@ -6,7 +6,11 @@ use super::{
     format,
     selection::{row_background, Move, Selection},
 };
-use crate::{strings::Strings, theme, views::scroll};
+use crate::{
+    strings::Strings,
+    theme,
+    views::{details::columns::shrink_to_fit, scroll},
+};
 use oriel_core::view_mode::Metrics;
 use oriel_render::{Frame, TextEngine, TextLayout, TextStyle};
 use oriel_shell::{BinItem, BinItemId};
@@ -22,6 +26,13 @@ pub const HEADER_H: f32 = 24.0;
 /// Each side of a divider (DIP).
 const DIVIDER_HIT: f32 = 3.0;
 const CELL_PAD: f32 = 6.0;
+// Name fills spare space and gives it up before the other columns shrink.
+const SHRINK_ORDER: [Column; 4] = [
+    Column::Location,
+    Column::Size,
+    Column::Type,
+    Column::Deleted,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Column {
@@ -198,10 +209,14 @@ pub enum Hit {
 #[derive(Clone, Debug, PartialEq)]
 enum Drag {
     None,
+    Scroll {
+        horizontal: bool,
+        grab: f32,
+    },
     Divider {
         column: Column,
         grab: f32,
-        start: f32,
+        start: [f32; 6],
     },
     Marquee {
         /// Content coordinates (y includes the scroll offset).
@@ -235,6 +250,13 @@ pub struct Status {
     pub filtered: bool,
 }
 
+#[derive(Default)]
+struct Layout {
+    body: [f32; 4],
+    widths: [f32; 6],
+    total: f32,
+}
+
 pub struct RecyclePage {
     pub(crate) uia_generation: u64,
     pub items: Vec<BinItem>,
@@ -250,6 +272,10 @@ pub struct RecyclePage {
     pub failed: bool,
     /// User widths (DIP); Name is computed from the rest.
     widths: [f32; 6],
+    shrink_order: [Column; 4],
+    layout: Layout,
+    bar_width: f32,
+    scroll_x: f32,
     /// Content rect (DIP).
     pub rect: [f32; 4],
     pub scroll: f32,
@@ -282,6 +308,10 @@ impl Default for RecyclePage {
             loaded: false,
             failed: false,
             widths: Column::ALL.map(Column::default_width),
+            shrink_order: SHRINK_ORDER,
+            layout: Layout::default(),
+            bar_width: scroll::bar_thickness(1.0),
+            scroll_x: 0.0,
             rect: [0.0; 4],
             scroll: 0.0,
             row_h: metrics.row,
@@ -310,6 +340,8 @@ impl RecyclePage {
             self.uia_generation += 1;
         }
         self.widths = Column::ALL.map(Column::default_width);
+        self.shrink_order = SHRINK_ORDER;
+        self.scroll_x = 0.0;
         self.sort = Sort::default();
         self.filter = Filter::All;
         self.filter_text.clear();
@@ -394,12 +426,22 @@ impl RecyclePage {
         self.scroll = 0.0;
         true
     }
-    pub fn sort_by(&mut self, column: Column) {
+    pub fn sort_by(&mut self, column: Column) -> bool {
         if column == Column::Icon {
-            return;
+            return false;
         }
+        let previous = std::mem::take(&mut self.view);
         self.sort = self.sort.clicked(column);
         self.refresh_view();
+        if previous == self.view {
+            return false;
+        }
+        if self.selection.selected.is_empty() {
+            self.selection.focus = self.view.first().copied();
+        }
+        self.scroll = 0.0;
+        self.hover = None;
+        true
     }
     /// Filter, then sort; the selection keeps only visible items.
     fn refresh_view(&mut self) {
@@ -419,7 +461,7 @@ impl RecyclePage {
         view.sort_by(|&a, &b| compare(items, keys, sort, a as usize, b as usize));
         self.view = view;
         self.selection.retain(&self.view);
-        self.clamp_scroll();
+        self.relayout();
     }
     pub fn selected_ids(&self) -> Vec<BinItemId> {
         self.view
@@ -455,6 +497,9 @@ impl RecyclePage {
 
     // ---- geometry -------------------------------------------------------------
     pub fn layout(&mut self, rect: [f32; 4], metrics: Metrics) {
+        self.layout_scaled(rect, metrics, 1.0);
+    }
+    pub(super) fn layout_scaled(&mut self, rect: [f32; 4], metrics: Metrics, scale: f32) {
         if metrics != self.metrics {
             self.metrics = metrics;
             self.row_h = metrics.row;
@@ -462,14 +507,56 @@ impl RecyclePage {
             self.rows.clear();
         }
         self.rect = rect;
+        self.bar_width = scroll::bar_thickness(scale) / scale;
+        self.relayout();
+    }
+    fn fit_columns(&mut self, available: f32) -> ([f32; 6], f32) {
+        if matches!(self.drag, Drag::Divider { .. }) {
+            let widths = self.layout.widths;
+            return (widths, widths.iter().sum());
+        }
+        let mut widths = self.widths;
+        let name = Column::Name.index();
+        widths[name] = Column::Name.min_width();
+        let total = widths.iter().sum::<f32>();
+        if total <= available {
+            self.shrink_order = SHRINK_ORDER;
+            widths[name] += available - total;
+            return (widths, available);
+        }
+        let minima = self.shrink_order.iter().map(|c| (c.index(), c.min_width()));
+        let total = shrink_to_fit(&mut widths, total, available, minima);
+        (widths, total)
+    }
+    fn relayout(&mut self) {
+        let [left, top, right, bottom] = self.rect;
+        let top = (top + HEADER_H).min(bottom);
+        let bar = self.bar_width;
+        let body_bottom = |horizontal| (bottom - if horizontal { bar } else { 0.0 }).max(top);
+        // Only a divider drag can keep columns wider than their minima when space runs out.
+        let minimum = if matches!(self.drag, Drag::Divider { .. }) {
+            self.layout.widths.iter().sum::<f32>()
+        } else {
+            Column::ALL.map(Column::min_width).iter().sum()
+        };
+        // Either bar can make the other necessary. Reserve the vertical track before fitting.
+        let height = body_bottom(minimum > right - left) - top;
+        let vertical = self.view.len() as f32 * self.row_h > height;
+        let right = (right - if vertical { bar } else { 0.0 }).max(left);
+        let width = right - left;
+        let (widths, total) = self.fit_columns(width);
+        self.layout = Layout {
+            body: [left, top, right, body_bottom(total > width)],
+            widths,
+            total,
+        };
         self.clamp_scroll();
     }
     pub fn row_height(&self) -> f32 {
         self.row_h
     }
     pub(crate) fn body(&self) -> [f32; 4] {
-        let r = self.rect;
-        [r[0], (r[1] + HEADER_H).min(r[3]), r[2], r[3]]
+        self.layout.body
     }
     fn page_rows(&self) -> usize {
         let b = self.body();
@@ -477,27 +564,33 @@ impl RecyclePage {
     }
     /// Column lefts and widths (DIP, absolute x). Name fills the remainder.
     pub fn columns(&self) -> [(f32, f32); 6] {
-        let avail = self.rect[2] - self.rect[0];
-        let others: f32 = Column::ALL
-            .iter()
-            .filter(|c| **c != Column::Name)
-            .map(|c| self.widths[c.index()])
-            .sum();
-        let mut w = self.widths;
-        w[Column::Name.index()] = (avail - others).max(Column::Name.min_width());
-        let mut x = self.rect[0];
-        Column::ALL.map(|c| {
-            let out = (x, w[c.index()]);
-            x += w[c.index()];
+        let mut x = self.body()[0] - self.scroll_x;
+        self.layout.widths.map(|width| {
+            let out = (x, width);
+            x += width;
             out
         })
+    }
+    fn max_x(&self) -> f32 {
+        let b = self.body();
+        (self.layout.total - (b[2] - b[0])).max(0.0)
     }
     pub fn max_scroll(&self) -> f32 {
         let b = self.body();
         (self.view.len() as f32 * self.row_h - (b[3] - b[1])).max(0.0)
     }
     pub fn clamp_scroll(&mut self) {
+        self.scroll_x = self.scroll_x.clamp(0.0, self.max_x());
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+    }
+    fn bars(&self) -> impl Iterator<Item = scroll::Bar> {
+        scroll::list_bars(
+            self.rect,
+            self.body(),
+            [self.layout.total, self.view.len() as f32 * self.row_h],
+            [self.scroll_x, self.scroll],
+            1.0,
+        )
     }
     pub fn visible_rows(&self) -> std::ops::Range<usize> {
         let b = self.body();
@@ -521,11 +614,11 @@ impl RecyclePage {
         .map(|c| (c, cols[c.index()].0 + cols[c.index()].1))
     }
     pub fn hit(&self, x: f32, y: f32) -> Hit {
-        let r = self.rect;
-        if x < r[0] || x >= r[2] || y < r[1] || y >= r[3] {
+        let b = self.body();
+        if x < b[0] || x >= b[2] || y < self.rect[1] || y >= b[3] {
             return Hit::Empty;
         }
-        if y < r[1] + HEADER_H {
+        if y < b[1] {
             for (c, edge) in self.dividers() {
                 if (x - edge).abs() <= DIVIDER_HIT {
                     return Hit::Divider(c);
@@ -540,7 +633,6 @@ impl RecyclePage {
                 })
                 .map_or(Hit::Empty, Hit::Header);
         }
-        let b = self.body();
         let position = ((y - b[1] + self.scroll) / self.row_h).floor();
         if position >= 0.0 && (position as usize) < self.view.len() {
             Hit::Row(position as usize)
@@ -556,17 +648,31 @@ impl RecyclePage {
     // ---- pointer --------------------------------------------------------------
     /// A press; returns true when the pane should capture the pointer (drag).
     pub fn press(&mut self, x: f32, y: f32, ctrl: bool, shift: bool) -> bool {
+        for bar in self.bars() {
+            let Some(press) = bar.press(x, y) else {
+                continue;
+            };
+            self.hover = None;
+            let horizontal = bar.horizontal;
+            match press {
+                scroll::BarPress::Grab(grab) => {
+                    self.drag = Drag::Scroll { horizontal, grab };
+                    return true;
+                }
+                scroll::BarPress::Page(direction) => {
+                    let b = self.body();
+                    let axis = usize::from(!horizontal);
+                    self.scroll_by(horizontal, direction * (b[axis + 2] - b[axis]));
+                    return false;
+                }
+            }
+        }
         match self.hit(x, y) {
             Hit::Divider(column) => {
-                let target = if column == Column::Name {
-                    Column::Location
-                } else {
-                    column
-                };
                 self.drag = Drag::Divider {
                     column,
                     grab: x,
-                    start: self.widths[target.index()],
+                    start: self.layout.widths,
                 };
                 true
             }
@@ -577,7 +683,7 @@ impl RecyclePage {
                 false
             }
             Hit::Empty => {
-                if y < self.rect[1] + HEADER_H || y >= self.rect[3] {
+                if !scroll::contains(self.body(), x, y) {
                     return false;
                 }
                 let base = if ctrl {
@@ -586,7 +692,7 @@ impl RecyclePage {
                     BTreeSet::new()
                 };
                 self.selection.empty_click(ctrl);
-                let p = [x, y + self.scroll];
+                let p = [x + self.scroll_x, y + self.scroll];
                 self.drag = Drag::Marquee {
                     anchor: p,
                     current: p,
@@ -599,24 +705,48 @@ impl RecyclePage {
     /// Pointer moves (captured or not); returns true when a repaint is needed.
     pub fn pointer(&mut self, x: f32, y: f32) -> bool {
         match &mut self.drag {
+            Drag::Scroll { horizontal, grab } => {
+                let (horizontal, grab) = (*horizontal, *grab);
+                let Some(bar) = self.bars().find(|bar| bar.horizontal == horizontal) else {
+                    return false;
+                };
+                if horizontal {
+                    self.scroll_x = bar.drag_offset(x, grab, self.max_x());
+                } else {
+                    self.scroll = bar.drag_offset(y, grab, self.max_scroll());
+                }
+                true
+            }
             Drag::Divider {
                 column,
                 grab,
                 start,
             } => {
                 let (column, grab, start) = (*column, *grab, *start);
-                let (target, delta) = if column == Column::Name {
-                    (Column::Location, grab - x)
+                let mut widths = start;
+                let delta = x - grab;
+                if column == Column::Name {
+                    let name = Column::Name.index();
+                    let location = Column::Location.index();
+                    let delta = delta.clamp(
+                        Column::Name.min_width() - start[name],
+                        start[location] - Column::Location.min_width(),
+                    );
+                    widths[name] += delta;
+                    widths[location] -= delta;
                 } else {
-                    (column, x - grab)
-                };
-                let width = (start + delta).max(target.min_width());
-                let changed = self.widths[target.index()] != width;
-                self.widths[target.index()] = width;
-                changed
+                    widths[column.index()] =
+                        (start[column.index()] + delta).max(column.min_width());
+                }
+                if widths == self.layout.widths {
+                    return false;
+                }
+                self.layout.widths = widths;
+                self.relayout();
+                true
             }
             Drag::Marquee { current, .. } => {
-                *current = [x, y + self.scroll];
+                *current = [x + self.scroll_x, y + self.scroll];
                 self.apply_marquee();
                 true
             }
@@ -644,7 +774,8 @@ impl RecyclePage {
         let first = (top / self.row_h).floor().max(0.0) as usize;
         let last = ((bottom / self.row_h).ceil().max(0.0) as usize).min(self.view.len());
         let mut selected = base.clone();
-        if anchor[0].min(current[0]) < b[2] && anchor[0].max(current[0]) >= b[0] {
+        let right = b[0] + self.layout.total;
+        if anchor[0].min(current[0]) < right && anchor[0].max(current[0]) >= b[0] {
             selected.extend(
                 self.view
                     .get(first..last.max(first))
@@ -668,9 +799,9 @@ impl RecyclePage {
             return None;
         };
         Some([
-            anchor[0].min(current[0]),
+            anchor[0].min(current[0]) - self.scroll_x,
             anchor[1].min(current[1]) - self.scroll,
-            anchor[0].max(current[0]),
+            anchor[0].max(current[0]) - self.scroll_x,
             anchor[1].max(current[1]) - self.scroll,
         ])
     }
@@ -693,12 +824,27 @@ impl RecyclePage {
     }
     /// Ends a drag; returns true when it was a divider drag (widths changed).
     pub fn release(&mut self) -> bool {
-        let divider = matches!(self.drag, Drag::Divider { .. });
-        self.drag = Drag::None;
-        divider
+        let Drag::Divider { column, start, .. } = std::mem::replace(&mut self.drag, Drag::None)
+        else {
+            return false;
+        };
+        let target = if column == Column::Name {
+            Column::Location
+        } else {
+            column
+        };
+        let width = self.layout.widths[target.index()];
+        if width != start[target.index()] {
+            self.widths[target.index()] = width;
+            if let Some(index) = self.shrink_order.iter().position(|&c| c == target) {
+                self.shrink_order[index..].rotate_left(1);
+            }
+        }
+        self.relayout();
+        true
     }
     pub fn cancel_drag(&mut self) {
-        self.drag = Drag::None;
+        self.release();
     }
 
     // ---- keyboard / scrolling -----------------------------------------------
@@ -752,17 +898,29 @@ impl RecyclePage {
         self.scroll = (self.scroll + step).clamp(0.0, self.max_scroll());
     }
     pub fn wheel(&mut self, delta: i16, lines: u32) -> bool {
+        self.wheel_axis(delta, lines, false)
+    }
+    pub(super) fn wheel_axis(&mut self, delta: i16, lines: u32, horizontal: bool) -> bool {
         let b = self.body();
-        let target = scroll::wheel_target(
-            self.scroll,
-            delta,
-            lines,
-            self.row_h,
-            b[3] - b[1],
-            self.max_scroll(),
-        );
-        let moved = target != self.scroll;
-        self.scroll = target;
+        let axis = usize::from(!horizontal);
+        let page = b[axis + 2] - b[axis];
+        let (offset, maximum) = if horizontal {
+            (self.scroll_x, self.max_x())
+        } else {
+            (self.scroll, self.max_scroll())
+        };
+        let target = scroll::wheel_target(offset, delta, lines, self.row_h, page, maximum);
+        self.scroll_by(horizontal, target - offset)
+    }
+    pub(crate) fn scroll_by(&mut self, horizontal: bool, step: f32) -> bool {
+        let before = (self.scroll_x, self.scroll);
+        if horizontal {
+            self.scroll_x += step;
+        } else {
+            self.scroll += step;
+        }
+        self.clamp_scroll();
+        let moved = before != (self.scroll_x, self.scroll);
         if moved {
             self.hover = None;
         }
@@ -775,8 +933,7 @@ impl RecyclePage {
     pub fn prepare(&mut self, engine: &TextEngine, strings: &Strings) -> windows::core::Result<()> {
         let zoom = self.metrics.zoom;
         let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-        let cols = self.columns();
-        let widths = cols.map(|c| c.1);
+        let widths = self.layout.widths;
         if self.texts.is_none() || self.texts_sort != self.sort || self.rows_widths != widths {
             let names = strings.bin_headers();
             let headers = Column::ALL.map(|c| {
@@ -937,7 +1094,9 @@ impl RecyclePage {
         frame.fill(r, theme::palette().content.rgb);
         frame.clip(r);
         // Header.
-        let header = [r[0], r[1], r[2], (r[1] + HEADER_H).min(r[3])];
+        let body = self.body();
+        let header = [r[0], r[1], body[2], body[1]];
+        frame.clip(header);
         frame.fill(header, theme::palette().content.rgb);
         let cols = self.columns();
         for c in Column::ALL {
@@ -966,7 +1125,7 @@ impl RecyclePage {
             [r[2], header[3] - 0.5],
             theme::palette().border_subtle,
         );
-        let body = self.body();
+        frame.unclip();
         frame.clip(body);
         if self.view.is_empty() {
             let text = if self.items.is_empty() {
@@ -1061,18 +1220,6 @@ impl RecyclePage {
                 }
             }
         }
-        // Scroll indicator (wheel / keys only, like the Action Log page).
-        let max = self.max_scroll();
-        if max > 0.0 {
-            let h = body[3] - body[1];
-            let total = h + max;
-            let thumb_h = (h * h / total).max(24.0).min(h);
-            let top = body[1] + (h - thumb_h) * (self.scroll / max);
-            frame.fill(
-                [body[2] - 4.0, top, body[2] - 1.0, top + thumb_h],
-                crate::theme::palette().scrollbar_thumb.rgb,
-            );
-        }
         if let Some(m) = self.marquee_rect() {
             frame.selection_rect(
                 m,
@@ -1081,6 +1228,10 @@ impl RecyclePage {
             );
         }
         frame.unclip();
+        let palette = theme::palette();
+        for bar in self.bars() {
+            bar.draw(frame, &palette, 1.0);
+        }
         frame.unclip();
     }
 }

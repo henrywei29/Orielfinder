@@ -38,6 +38,7 @@ static LEGACY_TYPES: &[(&str, LegacyType)] = &[
     ("FolderTagsEnabled", Bool),
     ("ColorLabelsExpanded", Bool),
     ("SkipOfficeTemporaryFilesDuringCopy", Bool),
+    ("VerifyAfterCopy", Bool),
     ("AnimationsEnabled", Bool),
     ("ShowHiddenFiles", Bool),
     ("ShowFileExtensions", Bool),

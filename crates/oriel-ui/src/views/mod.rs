@@ -183,6 +183,11 @@ pub trait View {
     /// Offset along the view's scroll axis in DIP (history entries).
     fn scroll(&self) -> f32;
     fn set_scroll(&mut self, model: &FolderModel, dip: f32);
+    /// Unlike `set_scroll`, sorting must also stop horizontal animation and
+    /// scrolling in the other Miller columns.
+    fn reset_scroll_after_sort(&mut self, model: &FolderModel) {
+        self.set_scroll(model, 0.0);
+    }
     /// Streaming reordering translates both ends of an ongoing scroll animation.
     fn shift_scroll(&mut self, model: &FolderModel, delta: f32) {
         self.set_scroll(model, self.scroll() + delta);

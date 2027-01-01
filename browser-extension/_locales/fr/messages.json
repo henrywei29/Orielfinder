@@ -1,0 +1,53 @@
+{
+  "title": {
+    "message": "OrielFolder · Téléchargements"
+  },
+  "choose": {
+    "message": "Choisir un dossier pour ce site"
+  },
+  "downloadWithOriel": {
+    "message": "Télécharger avec OrielFolder"
+  },
+  "allowTakeover": {
+    "message": "Autoriser la prise en charge des téléchargements"
+  },
+  "offline": {
+    "message": "Connexion à OrielFolder impossible"
+  },
+  "change": {
+    "message": "Modifier"
+  },
+  "empty": {
+    "message": "Aucun historique"
+  },
+  "downloadsFolder": {
+    "message": "Dossier « Téléchargements »"
+  },
+  "allowAllQuestion": {
+    "message": "Laisser OrielFolder prendre en charge les téléchargements de tous les sites ?"
+  },
+  "allowAll": {
+    "message": "Tout autoriser"
+  },
+  "later": {
+    "message": "Plus tard"
+  },
+  "stopTakeover": {
+    "message": "Ne plus prendre en charge ce site"
+  },
+  "pauseOnce": {
+    "message": "Suspendre cette fois"
+  },
+  "pauseAlways": {
+    "message": "Suspendre définitivement"
+  },
+  "notTakenOver": {
+    "message": "Non pris en charge"
+  },
+  "resumeTakeover": {
+    "message": "Reprendre"
+  },
+  "clickAgain": {
+    "message": "Un fichier en cours ne peut passer au navigateur que si vous cliquez de nouveau dessus dans la page."
+  }
+}

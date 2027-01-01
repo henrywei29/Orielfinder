@@ -30,12 +30,15 @@ thread_local! {
 pub(super) enum Balloon {
     Update,
     UpdatePrompt(crate::pane::toast::UpdateNotice),
+    Downloads,
+    DownloadAttention,
     SearchShortcutTaken,
 }
 
 fn open_balloon(balloon: Balloon) {
     let opener = hub::main_window_from_tray();
     match balloon {
+        Balloon::Downloads | Balloon::DownloadAttention => downloads::open(opener),
         Balloon::Update => hub::open_settings(opener, Some(Page::About)),
         Balloon::UpdatePrompt(notice) => updater::activate_notice(opener, notice, false),
         Balloon::SearchShortcutTaken => search_window::notice::open_setting(opener),
@@ -265,6 +268,10 @@ fn add(hwnd: HWND) -> bool {
 
 /// Preference changes keep the hub window alive so the icon can be enabled again.
 pub(super) fn disable_live() {
+    if super::downloads::direct::active() {
+        initialize();
+        return;
+    }
     ENABLED.store(false, Ordering::Release);
     let raw = TRAY_HWND.load(Ordering::Acquire);
     if raw != 0 && AVAILABLE.swap(false, Ordering::AcqRel) {
@@ -359,6 +366,10 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     }
                 }
             }
+            return LRESULT(0);
+        }
+        WM_DEVICECHANGE => {
+            hub::post(hub::WM_DRIVES_CHANGED);
             return LRESULT(0);
         }
         WM_TRAY_ICON if ((lp.0 as usize >> 16) as u16) == ICON_ID as u16 => {

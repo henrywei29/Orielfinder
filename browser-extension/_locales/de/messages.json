@@ -1,0 +1,53 @@
+{
+  "title": {
+    "message": "OrielFolder · Downloads"
+  },
+  "choose": {
+    "message": "Ordner für diese Website auswählen"
+  },
+  "downloadWithOriel": {
+    "message": "Mit OrielFolder herunterladen"
+  },
+  "allowTakeover": {
+    "message": "Übernahme von Downloads erlauben"
+  },
+  "offline": {
+    "message": "Keine Verbindung zu OrielFolder"
+  },
+  "change": {
+    "message": "Ändern"
+  },
+  "empty": {
+    "message": "Kein Downloadverlauf"
+  },
+  "downloadsFolder": {
+    "message": "Ordner „Downloads“"
+  },
+  "allowAllQuestion": {
+    "message": "Soll OrielFolder Downloads von allen Websites übernehmen?"
+  },
+  "allowAll": {
+    "message": "Alle erlauben"
+  },
+  "later": {
+    "message": "Nicht jetzt"
+  },
+  "stopTakeover": {
+    "message": "Diese Website nicht mehr übernehmen"
+  },
+  "pauseOnce": {
+    "message": "Dieses Mal aussetzen"
+  },
+  "pauseAlways": {
+    "message": "Dauerhaft aussetzen"
+  },
+  "notTakenOver": {
+    "message": "Wird nicht übernommen"
+  },
+  "resumeTakeover": {
+    "message": "Wieder übernehmen"
+  },
+  "clickAgain": {
+    "message": "Eine noch laufende Datei wechselt nur, wenn Sie auf der Seite erneut darauf klicken."
+  }
+}

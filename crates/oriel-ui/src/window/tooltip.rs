@@ -2,6 +2,9 @@
 use crate::{theme, theme::metrics::POPUP_RADIUS};
 use oriel_render::{Frame, TextLayout};
 
+/// How long the mouse has to stay before the text shows.
+pub(crate) const DELAY_MS: u32 = 500;
+
 fn rect(anchor: [f32; 4], text: [f32; 2], client: [f32; 2], right_aligned: bool) -> [f32; 4] {
     let [w, h] = client.map(|v| v.max(0.0));
     let width = (text[0] + 16.0).min(w);

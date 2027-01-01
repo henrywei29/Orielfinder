@@ -16,10 +16,17 @@ use crate::{
     window::{platform, record},
 };
 use oriel_shell::recycle::BinFactory;
-use oriel_shell::{BinBackend, BinError, BinEvent, BinItemId, NativeBin, RecycleService};
-use std::{collections::HashMap, path::PathBuf, sync::mpsc, time::Duration};
+use oriel_shell::{BinBackend, BinError, BinEvent, BinItemId, RecycleService};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::{mpsc, Arc},
+    time::Duration,
+};
 use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::WM_APP};
 
+mod empty;
+pub(crate) use empty::{emptying, EmptyCheck, Emptying};
 #[cfg(test)]
 mod tests;
 
@@ -45,7 +52,8 @@ pub(crate) struct Confirm {
 }
 
 pub(crate) struct Bin {
-    service: Option<RecycleService>,
+    worker: Option<Arc<empty::Worker>>,
+    confirm_epoch: u64,
     poster: Poster,
     /// Backend factory for the first start (tests inject a fake); None = native.
     pub(crate) factory: Option<BinFactory>,
@@ -70,7 +78,8 @@ impl Bin {
     pub(crate) fn new(wake: crate::workspace::Wake) -> Self {
         let (open_tx, open_rx) = mpsc::channel();
         Self {
-            service: None,
+            worker: None,
+            confirm_epoch: 0,
             poster: Poster::for_pane(wake, WM_RECYCLE),
             factory: None,
             confirm: None,
@@ -85,14 +94,6 @@ impl Bin {
             open_serial: 0,
             open_new_tab: false,
         }
-    }
-    fn service(&mut self) -> &RecycleService {
-        let poster = self.poster.clone();
-        let factory = self.factory.take().unwrap_or_else(|| {
-            Box::new(|| NativeBin::new().map(|b| Box::new(b) as Box<dyn BinBackend>))
-        });
-        self.service
-            .get_or_insert_with(|| RecycleService::start(factory, move || poster.post()))
     }
     /// The window layer's answer: OK for the current serial while still in the bin
     /// yields the captured request; Cancel, a stale serial or having left the bin
@@ -115,9 +116,25 @@ impl Bin {
         }
         None
     }
+    fn after_empty(
+        &mut self,
+        page: &mut super::recycle_page::RecyclePage,
+        success: bool,
+        reload: bool,
+    ) {
+        if success {
+            page.cancel_drag();
+            page.set_items(Vec::new(), Vec::new());
+        }
+        if reload {
+            // A new generation discards listings queued before the Shell returned.
+            // Always re-read, even on success, to pick up concurrent arrivals.
+            self.service().enumerate();
+        }
+    }
     pub(crate) fn shutdown(&mut self) {
-        if let Some(service) = self.service.take() {
-            service.shutdown(Duration::from_millis(50));
+        if let Some(worker) = self.worker.take().and_then(Arc::into_inner) {
+            worker.service.shutdown(Duration::from_millis(50));
         }
     }
 }
@@ -229,20 +246,37 @@ impl Pane<'_> {
         record(ctx.diag, "recycle_enumerate", &[]);
     }
     /// `WM_RECYCLE`: service results.
-    pub(crate) fn poll_recycle(&mut self, ctx: &mut PaneContext<'_>) {
+    pub(crate) fn poll_recycle(
+        &mut self,
+        ctx: &mut PaneContext<'_>,
+    ) -> Option<Result<(), BinError>> {
+        let mut emptied = None;
         self.s.bin.poster.clear();
         let strings = self.s.model.strings;
         let events = self
             .s
             .bin
-            .service
+            .worker
             .as_ref()
-            .map(|s| s.take_results())
+            .map(|worker| worker.service.take_results())
             .unwrap_or_default();
         let mut reload = false;
         for event in events {
+            if let Some(complete) = self
+                .w
+                .empty_check
+                .as_ref()
+                .filter(|check| check.pane == self.s.id)
+                .and_then(|check| check.outcome(&event))
+            {
+                self.w.empty_check = None;
+                self.empty_notice(ctx, (!complete).then_some(-1));
+            }
             match event {
                 BinEvent::Listing { items, skipped, .. } => {
+                    if self.s.location != Location::RecycleBin {
+                        continue;
+                    }
                     let dates = items
                         .iter()
                         .map(|i| i.deleted.and_then(local_parts))
@@ -258,7 +292,7 @@ impl Pane<'_> {
                     );
                 }
                 BinEvent::ListingFailed { error, .. } => {
-                    if error != BinError::Cancelled {
+                    if self.s.location == Location::RecycleBin && error != BinError::Cancelled {
                         self.s.recycle.set_failed();
                         record(
                             ctx.diag,
@@ -277,21 +311,7 @@ impl Pane<'_> {
                     self.bin_results(ctx, &results, false);
                     reload = true;
                 }
-                BinEvent::Emptied(result) => {
-                    self.w.bin_changed = true;
-                    let kind = if result.is_ok() {
-                        super::toast::ToastKind::Success
-                    } else {
-                        super::toast::ToastKind::Error
-                    };
-                    let text = strings.bin_emptied(match result {
-                        Ok(()) => None,
-                        Err(BinError::Failed(code) | BinError::Unavailable(code)) => Some(code),
-                        Err(_) => Some(-1),
-                    });
-                    self.toast(ctx, text, kind, None);
-                    reload = true;
-                }
+                BinEvent::Emptied(result) => emptied = Some(result),
                 BinEvent::Totals(result) => {
                     self.w.bin_changed = true;
                     self.s.bin.totals = result.ok();
@@ -313,7 +333,7 @@ impl Pane<'_> {
                 } else {
                     self.request_folder(ctx, folder, None);
                 }
-                return;
+                return emptied;
             }
             self.s.bin.notice = false;
             self.s.bin.message = Some(strings.bin_location_missing(&folder.to_string_lossy()));
@@ -322,6 +342,32 @@ impl Pane<'_> {
             self.reload_bin(ctx);
         }
         self.bin_dirty(ctx);
+        emptied
+    }
+    pub(crate) fn empty_notice(&mut self, ctx: &mut PaneContext<'_>, error: Option<i32>) {
+        let kind = if error.is_none() {
+            super::toast::ToastKind::Success
+        } else {
+            super::toast::ToastKind::Error
+        };
+        self.toast(ctx, self.s.model.strings.bin_emptied(error), kind, None);
+    }
+    pub(crate) fn refresh_after_empty(&mut self, ctx: &mut PaneContext<'_>, success: bool) {
+        let in_bin = self.s.location == Location::RecycleBin;
+        if in_bin || !self.s.recycle.items.is_empty() {
+            // The owner's verification supplies its fresh listing as well.
+            let checking = self
+                .w
+                .empty_check
+                .as_ref()
+                .is_some_and(|c| c.pane == self.s.id);
+            self.s
+                .bin
+                .after_empty(&mut self.s.recycle, success, in_bin && !checking);
+        }
+        if in_bin {
+            self.bin_dirty(ctx);
+        }
     }
     fn bin_results(
         &mut self,
@@ -369,6 +415,9 @@ impl Pane<'_> {
             .collect()
     }
     pub(crate) fn bin_restore(&mut self, ctx: &mut PaneContext<'_>) {
+        if emptying() {
+            return;
+        }
         let selected = self.bin_selected_names();
         if selected.is_empty() {
             return;
@@ -398,7 +447,10 @@ impl Pane<'_> {
         self.bin_post_confirm(ctx, ConfirmKind::Delete(ids), texts);
     }
     pub(crate) fn bin_request_empty(&mut self, ctx: &mut PaneContext<'_>) {
-        if self.s.bin.dialog_open || self.s.bin.confirm.is_some() || self.s.recycle.items.is_empty()
+        if self.s.bin.dialog_open
+            || self.s.bin.confirm.is_some()
+            || self.s.recycle.items.is_empty()
+            || !self.s.bin.remember_epoch()
         {
             return;
         }
@@ -442,8 +494,19 @@ impl Pane<'_> {
         match kind {
             ConfirmKind::Delete(ids) => self.s.bin.service().delete(ids),
             ConfirmKind::Empty => {
-                let owner = ctx.hwnd.0 as isize;
-                self.s.bin.service().empty(owner);
+                let Some(job) = Emptying::begin(&mut self.s.bin, self.s.id, &self.s.recycle.items)
+                else {
+                    return;
+                };
+                self.w.empty_check = None;
+                self.w.emptying = Some(job);
+                self.sync_panel();
+                self.w.ops.panel.reveal_job(super::progress::EMPTY_BIN);
+                self.schedule_feedback(ctx);
+                ctx.changed(true);
+                if let Some(job) = &self.w.emptying {
+                    job.submit(ctx.hwnd.0 as isize);
+                }
             }
         }
         ctx.changed(true);
@@ -583,7 +646,10 @@ impl Pane<'_> {
         let (ctrl, shift) = (keys & 8 != 0, keys & 4 != 0);
         if let Hit::Header(column) = self.s.recycle.hit(x, y) {
             if column != Column::Icon {
-                self.s.recycle.sort_by(column);
+                if self.s.recycle.sort_by(column) {
+                    self.s.user_sort_revision += 1;
+                    self.bin_cancel_drag(ctx);
+                }
                 record(
                     ctx.diag,
                     "recycle_sort",
@@ -605,8 +671,8 @@ impl Pane<'_> {
     pub(crate) fn bin_move(&mut self, ctx: &mut PaneContext<'_>, x: f32, y: f32) {
         let dirty = self.s.recycle.pointer(x, y);
         if self.s.recycle.marquee_active() {
-            let r = self.s.recycle.rect;
-            let outside = y < r[1] + super::recycle_page::HEADER_H || y > r[3];
+            let r = self.s.recycle.body();
+            let outside = y < r[1] || y >= r[3];
             if outside {
                 platform::set_timer(ctx.hwnd, TIMER_BIN_SCROLL, 16);
                 self.s.bin_scroll_y = y;
@@ -617,15 +683,10 @@ impl Pane<'_> {
         ctx.changed(dirty);
     }
     pub(crate) fn bin_scroll_tick(&mut self, ctx: &mut PaneContext<'_>) {
-        let r = self.s.recycle.rect;
-        let step = crate::views::marquee::edge_step(
-            self.s.bin_scroll_y,
-            r[1] + super::recycle_page::HEADER_H,
-            r[3],
-            1.0,
-        )
-        .clamp(-12.0, 12.0);
-        let step = if self.s.bin_scroll_y < r[1] + super::recycle_page::HEADER_H {
+        let r = self.s.recycle.body();
+        let step = crate::views::marquee::edge_step(self.s.bin_scroll_y, r[1], r[3], 1.0)
+            .clamp(-12.0, 12.0);
+        let step = if self.s.bin_scroll_y < r[1] {
             -step.abs().max(2.0)
         } else {
             step.abs().max(2.0)
@@ -642,17 +703,16 @@ impl Pane<'_> {
     }
     pub(crate) fn bin_cancel_drag(&mut self, ctx: &mut PaneContext<'_>) {
         platform::kill_timer(ctx.hwnd, TIMER_BIN_SCROLL);
-        self.s.recycle.cancel_drag();
+        ctx.changed(self.s.recycle.release());
     }
     /// Right button released in the bin content (DIP point): the clicked row joins
     /// the selection rule (an unselected row becomes the only selection, blank clears).
     /// False on the header / a divider (no menu there).
     pub(crate) fn bin_select_for_menu(&mut self, x: f32, y: f32) -> bool {
-        let hit = self.s.recycle.hit(x, y);
-        if let Hit::Header(_) | Hit::Divider(_) = hit {
+        if !crate::views::scroll::contains(self.s.recycle.body(), x, y) {
             return false;
         }
-        if let Hit::Row(position) = hit {
+        if let Hit::Row(position) = self.s.recycle.hit(x, y) {
             if let Some(&id) = self.s.recycle.view.get(position) {
                 if !self.s.recycle.selection.selected.contains(&id) {
                     let view = self.s.recycle.view.clone();
@@ -664,8 +724,11 @@ impl Pane<'_> {
         }
         true
     }
-    pub(crate) fn bin_wheel(&mut self, ctx: &mut PaneContext<'_>, delta: i16) {
-        let moved = self.s.recycle.wheel(delta, platform::wheel_lines());
+    pub(crate) fn bin_wheel(&mut self, ctx: &mut PaneContext<'_>, delta: i16, horizontal: bool) {
+        let moved = self
+            .s
+            .recycle
+            .wheel_axis(delta, platform::wheel_lines(), horizontal);
         ctx.changed(moved);
     }
     pub(crate) fn bin_status(&self) -> status::Info {

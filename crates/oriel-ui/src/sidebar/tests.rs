@@ -363,7 +363,9 @@ fn sidebar_order_original_rectangles() {
     ] {
         assert_eq!(l.rect(hit), Some([4., y, 196., b]), "{hit:?}");
     }
-    assert_eq!(l.rect(TagDot(3)), Some([75., 42., 100., 68.]));
+    let [left, top, right, bottom] = l.rect(TagDot(3)).unwrap();
+    assert_eq!([top, bottom], [42., 68.]);
+    assert_eq!(l.hit((left + right) / 2., 55.), Some(TagDot(3)));
     assert_eq!(l.rect(Settings), Some([164., 772., 192., 796.]));
 }
 
@@ -558,6 +560,78 @@ fn visible(l: &SidebarLayout) -> Vec<SideHit> {
 }
 
 #[test]
+fn imp071_rail_buttons_follow_the_tab_and_address_rows() {
+    let custom = SidebarLayout::rail_for_rows(RAIL, 600., 0., FULL.show, &[], 1., [42., 80.]);
+    assert_eq!(custom.rect(SideHit::Toggle), Some([14., 7., 42., 35.]));
+    assert_eq!(custom.rect(SideHit::Home), Some([14., 47., 42., 75.]));
+    assert_eq!(custom.header_line, Some(80.));
+    for dpi in [96, 120, 144, 192] {
+        let ui = Demo::new((1400, 900), dpi);
+        let address = ui.rects.get(ui.toolbar).unwrap();
+        let scale = dpi as f32 / 96.;
+        for font_scale in [1., 1.25] {
+            let rail = FULL.rail(RAIL, 600., 0., font_scale);
+            for (hit, center) in [
+                (SideHit::Toggle, address.top),
+                (SideHit::Home, address.top + address.bottom),
+            ] {
+                let [l, t, r, b] = rail.visible_rect(hit).unwrap();
+                assert_eq!([r - l, b - t], [28., 28.]);
+                assert_eq!(l + r, RAIL);
+                assert_eq!((t + b) * scale, center as f32);
+                assert_eq!(rail.hit(RAIL / 2., (t + b) / 2.), Some(hit));
+            }
+            assert_eq!(rail.header_line, Some(address.bottom as f32 / scale));
+            assert!(rail.rail_lines().all(|y| y > rail.viewport[1]));
+        }
+    }
+    let mut hidden = FULL;
+    hidden.show.home = false;
+    assert!(hidden
+        .rail(RAIL, 600., 0., 1.)
+        .rect(SideHit::Home)
+        .is_none());
+}
+
+#[test]
+fn imp071_dots_keep_the_same_outer_padding_for_different_counts() {
+    for width in [MIN_WIDTH, DEFAULT_WIDTH, MAX_WIDTH] {
+        for count in [0, 1, 2, 5, 7, 8] {
+            assert!(dot_position(width, count, count).is_none());
+            for i in 0..count {
+                let (x, step) = dot_position(width, count, i).unwrap();
+                let (mirror, _) = dot_position(width, count, count - 1 - i).unwrap();
+                assert!((x + mirror - width - SPLITTER).abs() < 0.001);
+                if count > 1 {
+                    assert!((x - i as f32 * step - 6. - 12.).abs() < 0.001);
+                    assert!(step > 12.);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn imp071_dots_center_on_the_visible_panel_including_the_splitter() {
+    for width in [MIN_WIDTH, 201., MAX_WIDTH] {
+        let layout = SidebarLayout::compute(width, 600., 0., FULL.show, &[]);
+        let centers: Vec<_> = (0..oriel_core::tags::DOT_COLORS.len())
+            .map(|index| {
+                let hit = SideHit::TagDot(index);
+                let [l, _, r, _] = layout.visible_rect(hit).unwrap();
+                let center = (l + r) / 2.;
+                assert_eq!(layout.hit(center, 55.), Some(hit));
+                center
+            })
+            .collect();
+        assert!((centers[0] + centers.last().unwrap() - width - SPLITTER).abs() < 0.001);
+        for three in centers.windows(3) {
+            assert!((three[0] + three[2] - 2. * three[1]).abs() < 0.001);
+        }
+    }
+}
+
+#[test]
 fn rail_lists_only_its_groups_in_saved_order_even_when_collapsed() {
     use SideHit::*;
     let side = rail_sidebar();
@@ -586,7 +660,6 @@ fn rail_lists_only_its_groups_in_saved_order_even_when_collapsed() {
     );
     assert_eq!(l.rail_lines().count(), 3);
     for hit in [
-        Home,
         TagDot(0),
         ColorLabelsToggle,
         FavoritesCaption,
@@ -601,13 +674,12 @@ fn rail_lists_only_its_groups_in_saved_order_even_when_collapsed() {
     ] {
         assert_eq!(l.rect(hit), None, "{hit:?}");
     }
-    for hit in rows.into_iter().chain([Toggle, Bin, Settings]) {
+    for hit in rows.into_iter().chain([Toggle, Home, Bin, Settings]) {
         let [left, t, r, b] = l.visible_rect(hit).unwrap();
         assert!(left >= 8. && r <= RAIL);
         assert_eq!(l.hit((left + r) * 0.5, (t + b) * 0.5), Some(hit));
     }
-    let full = side.layout(600., 0.);
-    assert_eq!(l.rect(Toggle).unwrap()[1], full.rect(Toggle).unwrap()[1]);
+    assert!(l.rect(Home).unwrap()[3] < l.header_line.unwrap());
 
     let mut hidden = side;
     hidden.show.favorites = false;

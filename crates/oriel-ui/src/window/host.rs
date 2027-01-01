@@ -264,6 +264,10 @@ fn execute_source(command: Command, toolbar: bool) {
             palette::toggle();
             return;
         }
+        Command::DownloadLink => {
+            with_app(|a| a.with_pane(|p, ctx| p.download_link(ctx, String::new())));
+            return;
+        }
         Command::OpenSelectedTabs => {
             with_app(|a| a.with_pane(|p, ctx| p.open_selected_tabs(ctx)));
             return;

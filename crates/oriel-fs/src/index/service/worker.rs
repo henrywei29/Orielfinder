@@ -39,7 +39,7 @@ pub(super) fn run(
     }
     let _finish = FinishGate(shared);
 
-    below_normal();
+    crate::lower_worker_priority();
     if let Ok(mut worker) = Worker::start(config, shared, timing, report) {
         let Err(Stopped) = worker.work_until_stopped();
     }
@@ -184,6 +184,7 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
             let quiet_already = now.checked_sub(self.timing.rescan.quiet).unwrap_or(now);
             pending.overflow.get_or_insert(quiet_already);
             pending.dirty.clear();
+            pending.renames.clear();
             pending.dirty_since = None;
         }
     }
@@ -232,7 +233,7 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         if self.index.is_none() && is_index_wanted && !work.rebuild {
             // After an overflow the file is out of date as well, and a scan would take too long.
             if !has_overflowed {
-                match self.load_saved_index(std::mem::take(&mut work.dirty))? {
+                match self.load_saved_index(&mut work)? {
                     Some(left_to_read) => work.dirty = left_to_read,
                     None => work.rebuild = true,
                 }
@@ -281,7 +282,7 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
             self.report_state(|state| state.scanning = true);
         }
         if !is_scan_due {
-            self.follow_changes(std::mem::take(&mut work.dirty))?;
+            self.follow_changes(work)?;
         } else if let Some(index) = self.scan_everything()? {
             self.go_on()?;
             self.shared.pending.set_dormant(false);
@@ -330,12 +331,9 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         self.retry_save_at = None;
     }
 
-    /// Loads the index and reads what has `changed` since it was saved. Returns the folders that
+    /// Loads the index and reads what has changed since it was saved. Returns the folders that
     /// are to be read after that, or `None` if the file has no index of these folders.
-    fn load_saved_index(
-        &mut self,
-        mut changed: HashSet<PathBuf>,
-    ) -> Step<Option<HashSet<PathBuf>>> {
+    fn load_saved_index(&mut self, work: &mut Work) -> Step<Option<HashSet<PathBuf>>> {
         let Some(mut index) = self.read_saved_index()? else {
             self.changed_before_start.clear();
             self.has_index = false;
@@ -345,13 +343,13 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         let is_watched = self.config.updates == IndexUpdates::Watched;
         let is_first_load = is_watched && !std::mem::replace(&mut self.has_caught_up, true);
         if is_first_load {
-            run_usn_catchup(&mut index, self.shared, &mut changed, &self.report);
+            run_usn_catchup(&mut index, self.shared, &mut work.dirty, &self.report);
         }
-        changed.extend(self.changed_before_start.drain());
+        work.dirty.extend(self.changed_before_start.drain());
         let mut index = Arc::new(index);
-        let Some(is_changed) = self.read_changed_folders(&mut index, changed)? else {
+        let Some(is_changed) = self.read_changed_folders(&mut index, work)? else {
             // This index has only a part of the changes now, but the one in the file is complete.
-            return self.load_saved_index(HashSet::new());
+            return self.load_saved_index(&mut Work::default());
         };
         let mode = if is_changed {
             Install::PublishChanged
@@ -480,11 +478,11 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
         Ok(index)
     }
 
-    fn follow_changes(&mut self, changed: HashSet<PathBuf>) -> Step {
+    fn follow_changes(&mut self, work: &mut Work) -> Step {
         let Some(mut index) = self.index.clone() else {
             return Ok(());
         };
-        if self.read_changed_folders(&mut index, changed)? == Some(true) {
+        if self.read_changed_folders(&mut index, work)? == Some(true) {
             self.install(index, Install::PublishChanged);
             self.is_save_pending = true;
         }
@@ -495,15 +493,16 @@ impl<'a, R: Fn(IndexEvent)> Worker<'a, R> {
     fn read_changed_folders(
         &mut self,
         index: &mut Arc<IndexSnapshot>,
-        changed: HashSet<PathBuf>,
+        work: &mut Work,
     ) -> Step<Option<bool>> {
-        if changed.is_empty() {
+        if work.dirty.is_empty() {
             return Ok(Some(false));
         }
-        let folders = changed.into_iter().collect();
+        let folders = work.dirty.drain().collect();
+        let renames = std::mem::take(&mut work.renames);
         let is_slow = |path: &Path| self.slow_drives().have(path);
         let result = self.read_folders(|pool, stop| {
-            pool.refresh_reported_paths(index, folders, is_slow, stop)
+            pool.refresh_reported_paths(index, folders, renames, is_slow, stop)
         })?;
         if result.is_none() {
             self.last_scan = None;
@@ -808,14 +807,39 @@ fn note_changes(event: WatchEvent, root: &Path, excluded: &[PathBuf], pending: &
     match event {
         WatchEvent::Reload => pending.overflow(),
         WatchEvent::Changes(changes) => {
-            let folders: HashSet<_> = changes
-                .into_iter()
-                .map(|change| root.join(change.name))
-                .filter(|path| !skipped(path, excluded))
-                .filter_map(|path| path.parent().map(key))
-                .collect();
-            if !folders.is_empty() {
+            use crate::ChangeKind::{RenamedNewName, RenamedOldName};
+
+            // The previous worker round may already have seen C on disk before Windows
+            // reports B -> C. Keep the original reports too: B can have a new owner.
+            let mut folders = HashSet::new();
+            let mut renames = HashMap::new();
+            let mut previous = None;
+            for change in changes {
+                let old = previous.take();
+                let path = root.join(change.name);
+                if skipped(&path, excluded) {
+                    continue;
+                }
+                if let Some(parent) = path.parent() {
+                    folders.insert(key(parent));
+                }
+                if change.kind == RenamedOldName {
+                    previous = Some(key(&path));
+                } else if let (RenamedNewName, Some(old)) = (change.kind, old) {
+                    renames.insert(old, key(&path));
+                }
+            }
+            if renames.is_empty() {
                 pending.dirty(folders);
+            } else {
+                let mut state = pending.state.lock().unwrap();
+                pending.dirty_locked(&mut state, folders);
+                // Hints are optional. A burst of file renames in one folder must not
+                // turn into an overflow and force a full scan.
+                if !state.dirty.is_empty() {
+                    let room = MAX_PENDING_DIRTY - state.renames.len();
+                    state.renames.extend(renames.into_iter().take(room));
+                }
             }
         }
         WatchEvent::Ready | WatchEvent::Failed { .. } => {}

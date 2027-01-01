@@ -35,7 +35,7 @@ try {
     foreach ($n in $metadata.resolve.nodes) { $nodes[$n.id] = $n }
     $queue = New-Object 'Collections.Generic.Queue[string]'
     foreach ($p in $metadata.packages) {
-        if ($p.name -in @('oriel-app', 'oriel-thumbhost', 'oriel-pdfhost', 'oriel-officehost')) { $queue.Enqueue($p.id) }
+        if ($p.name -in @('oriel-app', 'oriel-thumbhost', 'oriel-browserhost', 'oriel-pdfhost', 'oriel-officehost')) { $queue.Enqueue($p.id) }
     }
     $seen = @{}
     while ($queue.Count) {

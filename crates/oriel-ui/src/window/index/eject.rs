@@ -31,6 +31,15 @@ pub(super) fn protect(drive: &Volume) -> Option<ProtectRead> {
     }))
 }
 
+pub(in crate::window) fn download(
+    root: &std::path::Path,
+    stop: StopReading,
+) -> Option<Box<dyn Send>> {
+    let serial = oriel_fs::index::drives::volume_serial(root)?;
+    let file = open_for_notification(root, serial)?;
+    Some(Box::new(Listener::start(file, stop)?))
+}
+
 struct Listener {
     window: isize,
     thread: Option<thread::JoinHandle<()>>,

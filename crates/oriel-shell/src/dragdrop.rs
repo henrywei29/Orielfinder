@@ -20,6 +20,10 @@
 //! object — "the reliable way to indicate that an optimized move has taken place" — so
 //! the source never deletes the originals. `CFSTR_LOGICALPERFORMEDDROPEFFECT` =
 //! `DROPEFFECT_MOVE` tells the source what logically happened. See [`drop_report`].
+mod browser;
+
+pub use browser::{start_browser_drag, BROWSER_DRAG_TIMEOUT};
+
 use crate::clipboard::{
     data_object, etc, format, hdrop_paths, hglobal_with, set_dword, DROPEFFECT_COPY,
     DROPEFFECT_LINK, DROPEFFECT_MOVE,
@@ -29,6 +33,7 @@ use std::{
     ffi::OsString,
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 use windows::{
     core::{implement, PCWSTR},
@@ -49,9 +54,9 @@ use windows::{
         UI::Shell::{
             CLSID_DragDropHelper, IDropTargetHelper, IShellItemArray,
             SHCreateShellItemArrayFromDataObject, SHDoDragDrop, CFSTR_DROPDESCRIPTION,
-            CFSTR_LOGICALPERFORMEDDROPEFFECT, CFSTR_PERFORMEDDROPEFFECT, DROPDESCRIPTION,
-            DROPIMAGETYPE, DROPIMAGE_COPY, DROPIMAGE_INVALID, DROPIMAGE_LINK, DROPIMAGE_MOVE,
-            DROPIMAGE_NONE, DROPIMAGE_WARNING, SIGDN_FILESYSPATH,
+            CFSTR_LOGICALPERFORMEDDROPEFFECT, CFSTR_PERFORMEDDROPEFFECT, CFSTR_PREFERREDDROPEFFECT,
+            DROPDESCRIPTION, DROPIMAGETYPE, DROPIMAGE_COPY, DROPIMAGE_INVALID, DROPIMAGE_LINK,
+            DROPIMAGE_MOVE, DROPIMAGE_NONE, DROPIMAGE_WARNING, SIGDN_FILESYSPATH,
         },
     },
 };
@@ -59,6 +64,26 @@ use windows::{
 pub const DROPEFFECT_NONE: u32 = 0;
 /// Every effect our drag source allows.
 pub const SOURCE_EFFECTS: u32 = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+const DOWNLOAD_EFFECTS: u32 = DROPEFFECT_COPY;
+
+static SOURCE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+struct ActiveDrag<'a>(&'a AtomicBool);
+
+impl<'a> ActiveDrag<'a> {
+    fn claim(active: &'a AtomicBool) -> Option<Self> {
+        active
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()?;
+        Some(Self(active))
+    }
+}
+
+impl Drop for ActiveDrag<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 
 /// Modifier keys of a drag (`grfKeyState` of the OLE callbacks).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -243,6 +268,9 @@ impl Feedback {
 /// implementations must not pump messages or call back into OLE drag-drop. Points are
 /// screen pixels.
 pub trait DropHandler {
+    fn source_link(&self, _text: String) -> bool {
+        false
+    }
     fn source_formats(&self, _shelf: bool, text_only: bool) -> bool {
         !text_only
     }
@@ -312,7 +340,35 @@ pub fn volume_serial(path: &Path) -> Option<u32> {
 /// modal loop (it dispatches our window's messages) and returns the effect the target
 /// reported. The caller holds no state borrow across this call.
 pub fn do_drag(hwnd: isize, paths: &[PathBuf]) -> windows::core::Result<u32> {
-    drag_data(hwnd, &data_object(paths)?, SOURCE_EFFECTS)
+    let Some(_active) = ActiveDrag::claim(&SOURCE_ACTIVE) else {
+        return Ok(DROPEFFECT_NONE);
+    };
+    drag_data(hwnd, &data_object(paths)?, SOURCE_EFFECTS, None)
+}
+
+/// Runs a copy-only drag from the app's own download panel, on its OLE UI thread.
+pub fn do_download_drag(hwnd: isize, path: &Path) -> windows::core::Result<u32> {
+    let Some(_active) = ActiveDrag::claim(&SOURCE_ACTIVE) else {
+        return Ok(DROPEFFECT_NONE);
+    };
+    if !path.is_file() {
+        return Ok(DROPEFFECT_NONE);
+    }
+    drag_download_data(hwnd, &download_data(path)?, None)
+}
+
+fn download_data(path: &Path) -> windows::core::Result<IDataObject> {
+    let data = data_object(&[path.to_path_buf()])?;
+    set_dword(&data, CFSTR_PREFERREDDROPEFFECT, DOWNLOAD_EFFECTS)?;
+    Ok(data)
+}
+
+fn drag_download_data(
+    hwnd: isize,
+    data: &IDataObject,
+    source: Option<&IDropSource>,
+) -> windows::core::Result<u32> {
+    drag_data(hwnd, data, DOWNLOAD_EFFECTS, source)
 }
 
 pub fn do_archive_drag(
@@ -320,10 +376,14 @@ pub fn do_archive_drag(
     paths: Vec<PathBuf>,
     stage: impl FnOnce() -> windows::core::Result<Vec<PathBuf>> + Send + 'static,
 ) -> windows::core::Result<u32> {
+    let Some(_active) = ActiveDrag::claim(&SOURCE_ACTIVE) else {
+        return Ok(DROPEFFECT_NONE);
+    };
     drag_data(
         hwnd,
         &crate::clipboard::archive::object(paths, stage),
         DROPEFFECT_COPY,
+        None,
     )
 }
 
@@ -347,8 +407,11 @@ fn shelf_data_object(paths: &[PathBuf]) -> windows::core::Result<IDataObject> {
 
 /// Runs the modal Shell loop with the caller's App borrow released.
 pub fn drag_shelf(hwnd: isize, paths: &[PathBuf]) -> windows::core::Result<u32> {
+    let Some(_active) = ActiveDrag::claim(&SOURCE_ACTIVE) else {
+        return Ok(DROPEFFECT_NONE);
+    };
     let data = shelf_data_object(paths)?;
-    let effect = drag_data(hwnd, &data, DROPEFFECT_COPY | DROPEFFECT_MOVE)?;
+    let effect = drag_data(hwnd, &data, DROPEFFECT_COPY | DROPEFFECT_MOVE, None)?;
     Ok(shelf_effect(&data, effect))
 }
 
@@ -363,17 +426,15 @@ fn shelf_effect(data: &IDataObject, effect: u32) -> u32 {
         effect
     }
 }
-fn drag_data(hwnd: isize, data: &IDataObject, effects: u32) -> windows::core::Result<u32> {
-    // SAFETY: our live window on its UI thread; the data object outlives the call;
-    // SHDoDragDrop supplies its default drop source when none is passed.
-    let effect = unsafe {
-        SHDoDragDrop(
-            HWND(hwnd as *mut _),
-            data,
-            None::<&IDropSource>,
-            DROPEFFECT(effects),
-        )
-    }?;
+fn drag_data(
+    hwnd: isize,
+    data: &IDataObject,
+    effects: u32,
+    source: Option<&IDropSource>,
+) -> windows::core::Result<u32> {
+    // SAFETY: on an OLE STA; hwnd is null or our live window on this thread.
+    // Both COM interfaces stay alive through the call.
+    let effect = unsafe { SHDoDragDrop(HWND(hwnd as *mut _), data, source, DROPEFFECT(effects)) }?;
     Ok(effect.0)
 }
 
@@ -456,44 +517,32 @@ fn set_description(data: &IDataObject, d: &Description) -> windows::core::Result
         )
     }
 }
-fn source_paths(data: Option<&IDataObject>) -> (Vec<PathBuf>, bool) {
+fn source_paths(
+    data: Option<&IDataObject>,
+    accept_link: impl FnOnce(String) -> bool,
+) -> (Vec<PathBuf>, bool, bool) {
     let Some(data) = data else {
-        return (vec![], false);
+        return (vec![], false, false);
     };
     if let Some(paths) = crate::clipboard::archive::internal(data) {
-        return (paths, false);
+        return (paths, false, false);
     }
     let paths = drop_paths(data);
     if !paths.is_empty() {
-        return (paths, false);
+        return (paths, false, false);
     }
-    // SAFETY: GetData returns an owned HGLOBAL; medium_bytes copies and releases it.
-    let Ok(m) = (unsafe {
-        data.GetData(&etc(
-            windows::Win32::System::Ole::CF_UNICODETEXT.0,
-            TYMED_HGLOBAL,
-            -1,
-        ))
-    }) else {
-        return (vec![], false);
+    let Some(text) = crate::clipboard::unicode_text(data) else {
+        return (vec![], false, false);
     };
-    let bytes = crate::clipboard::medium_bytes(m);
-    let wide = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .copied()
-        .map(u16::from_le_bytes)
-        .take_while(|&u| u != 0)
-        .collect::<Vec<_>>();
-    (
-        String::from_utf16_lossy(&wide)
-            .lines()
-            .map(|s| PathBuf::from(s.trim().trim_matches('"')))
-            .filter(|p| p.is_absolute())
-            .collect(),
-        true,
-    )
+    if crate::clipboard::link_text(&text) {
+        return (vec![], true, accept_link(text));
+    }
+    let paths = text
+        .lines()
+        .map(|s| PathBuf::from(s.trim().trim_matches('"')))
+        .filter(|p| p.is_absolute())
+        .collect();
+    (paths, true, false)
 }
 fn allowed_of(effect: *mut DROPEFFECT) -> u32 {
     // SAFETY: OLE passes a valid in/out DWORD pointer (null-checked).
@@ -517,7 +566,8 @@ impl IDropTarget_Impl for Target_Impl {
     ) -> windows::core::Result<()> {
         let allowed = allowed_of(pdweffect);
         let data = pdataobj.cloned();
-        let (mut paths, text_only) = source_paths(data.as_ref());
+        let (mut paths, text_only, link) =
+            source_paths(data.as_ref(), |text| self.handler.source_link(text));
         if !self.handler.source_formats(
             data.as_ref()
                 .is_some_and(|d| dword_of(d, SHELF_SOURCE) == Some(1)),
@@ -527,11 +577,11 @@ impl IDropTarget_Impl for Target_Impl {
         }
         if let Ok(mut s) = self.state.try_borrow_mut() {
             s.data = data.clone();
-            s.files = !paths.is_empty();
+            s.files = link || !paths.is_empty();
             s.described = None;
         }
         let point = [pt.x, pt.y];
-        let feedback = if paths.is_empty() {
+        let feedback = if paths.is_empty() && !link {
             Feedback::refused()
         } else {
             self.handler
@@ -606,7 +656,8 @@ impl IDropTarget_Impl for Target_Impl {
             .cloned()
             .or_else(|| self.state.try_borrow().ok().and_then(|s| s.data.clone()));
         // Read the paths synchronously; the handler only posts the work.
-        let (mut paths, text_only) = source_paths(data.as_ref());
+        let (mut paths, text_only, link) =
+            source_paths(data.as_ref(), |text| self.handler.source_link(text));
         if !self.handler.source_formats(
             data.as_ref()
                 .is_some_and(|d| dword_of(d, SHELF_SOURCE) == Some(1)),
@@ -614,7 +665,7 @@ impl IDropTarget_Impl for Target_Impl {
         ) {
             paths.clear();
         }
-        let effect = if paths.is_empty() {
+        let effect = if paths.is_empty() && !link {
             DROPEFFECT_NONE
         } else {
             self.handler.drop_files(
@@ -810,6 +861,7 @@ mod tests {
 
     #[test]
     fn shelf_data_has_real_paths_text_marker_and_optimized_move_receipts() {
+        use crate::clipboard::set_bytes;
         use windows::Win32::System::Ole::{OleInitialize, OleUninitialize, CF_UNICODETEXT};
         // SAFETY: initialize this test thread's STA; release all objects before uninitializing.
         unsafe { OleInitialize(None).unwrap() };
@@ -832,7 +884,26 @@ mod tests {
             let text_only: IDataObject =
                 unsafe { windows::Win32::UI::Shell::SHCreateDataObject(None, None, None) }.unwrap();
             crate::clipboard::set_bytes(&text_only, CF_UNICODETEXT.0, &text).unwrap();
-            assert_eq!(source_paths(Some(&text_only)), (paths.to_vec(), true));
+            assert_eq!(
+                source_paths(Some(&text_only), |_| false),
+                (paths.to_vec(), true, false)
+            );
+            let url = format!("{}://portal.test/sample", "https");
+            let bytes: Vec<_> = url
+                .encode_utf16()
+                .chain(Some(0))
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            set_bytes(&text_only, CF_UNICODETEXT.0, &bytes).unwrap();
+            assert_eq!(
+                source_paths(Some(&text_only), |s| s == url),
+                (vec![], true, true)
+            );
+            set_bytes(&data, CF_UNICODETEXT.0, &bytes).unwrap();
+            assert_eq!(
+                source_paths(Some(&data), |_| true),
+                (paths.to_vec(), false, false)
+            );
             assert_eq!(shelf_effect(&data, N), N);
             assert_eq!(shelf_effect(&data, C), C);
             assert_eq!(shelf_effect(&data, M), M);
@@ -846,6 +917,20 @@ mod tests {
         }
         // SAFETY: balances this thread's successful OleInitialize.
         unsafe { OleUninitialize() };
+    }
+
+    #[test]
+    fn download_data_contains_the_original_path_and_prefers_copy() {
+        let dir = oriel_core::test_root::TestDir::new("tmp", "download-drag-ole");
+        let file = dir.path().join("download.txt");
+        std::fs::write(&file, b"download").unwrap();
+        let _ole = crate::clipboard::Ole::new().unwrap();
+        let data = download_data(&file).unwrap();
+        assert_eq!(hdrop_paths(&data), [file]);
+        assert_eq!(
+            dword_of(&data, CFSTR_PREFERREDDROPEFFECT),
+            Some(DROPEFFECT_COPY)
+        );
     }
 
     #[test]

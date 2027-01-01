@@ -279,17 +279,19 @@ impl Canvas<'_, '_> {
         }
     }
 }
-fn file_glyph(ext: &[u16]) -> &'static str {
-    match String::from_utf16_lossy(ext).to_ascii_lowercase().as_str() {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" => "\u{eb9f}",
-        "mp4" | "mkv" | "avi" | "mov" => "\u{e714}",
-        "wav" | "mp3" | "flac" | "m4a" => "\u{e8d6}",
-        "zip" | "rar" | "7z" | "tar" | "gz" => "\u{f012}",
-        "pdf" => "\u{ea90}",
-        "txt" | "md" | "doc" | "docx" => "\u{e8a5}",
-        "rs" | "cpp" | "cs" | "js" | "html" | "json" => "\u{e943}",
-        _ => "\u{e7c3}",
+fn draw_picker(
+    gfx: &mut Gfx,
+    #[cfg(test)] capture: Option<(&Path, [u32; 2])>,
+    paint: impl FnOnce(&Frame<'_>),
+    inject_loss: bool,
+) -> std::result::Result<(), DrawError> {
+    #[cfg(test)]
+    if let Some((path, size)) = capture {
+        let pixels = gfx.draw_in_memory(size, paint).unwrap();
+        std::fs::write(path, pixels).unwrap();
+        return Ok(());
     }
+    gfx.draw(paint, inject_loss)
 }
 
 fn recover_once(
@@ -343,9 +345,13 @@ impl Picker {
         let (w, h) = (g.width, g.height);
         let p = crate::theme::palette();
         let labels = &self.labels;
+        let page = self.page(false);
+        let visible =
+            scroll::visible_range(self.list_axis.position, page, g.row, self.model.rows.len());
+        self.model
+            .request_icons(visible.clone(), self.prefs.metrics, self.dpi);
         let m = &self.model;
         let req = &m.req;
-        let page = self.page(false);
         let side_page = self.page(true);
         let decimal = platform::decimal();
         let px = 96. / self.dpi as f32;
@@ -363,7 +369,15 @@ impl Picker {
         let inject_loss = std::mem::take(&mut self.inject_loss);
         #[cfg(not(test))]
         let inject_loss = false;
-        let draw = self.g.draw(
+        let can_delete = self.can_delete();
+        let can_rename = self.can_rename();
+        let rename_rect = self.renaming.map(|row| self.rename_rect(row));
+        let draw = draw_picker(
+            &mut self.g,
+            #[cfg(test)]
+            self.capture
+                .as_deref()
+                .map(|path| (path, [self.client_px.0 as u32, self.client_px.1 as u32])),
             |f| {
                 let dragging = self.dragging_splitter.is_some();
                 let splitter_hot = self
@@ -412,6 +426,8 @@ impl Picker {
                 for (r, glyph, enabled) in [
                     (g.back, "\u{e72b}", !self.history.is_empty()),
                     (g.up, "\u{e74a}", oriel_fs::parent(&m.folder).is_some()),
+                    (g.rename, "\u{e8ac}", can_rename),
+                    (g.delete, "\u{e74d}", can_delete),
                 ] {
                     let color = c.ghost(r, enabled);
                     c.text(r, glyph, color, Style::Icon);
@@ -536,7 +552,7 @@ impl Picker {
                 let size = g.columns[2].1[0];
                 let offset = self.list_axis.position;
                 f.clip(g.list);
-                for row in scroll::visible_range(offset, page, g.row, m.rows.len()) {
+                for row in visible {
                     let Some(entry) = m.entry(row) else { continue };
                     let y = g.list[1] + row as f32 * g.row - offset;
                     let r = [left + 4., y + 1., w - 7., y + g.row - 1.];
@@ -564,24 +580,11 @@ impl Picker {
                         p.text_secondary
                     };
                     let sz = c.metrics.icon_font;
-                    let iy = y + (g.row - sz) / 2.;
-                    let icon = [left + 9., iy, left + 9. + sz, iy + sz];
-                    let has_chosen_icon = entry.is_dir()
-                        && folder_icons::any()
-                        && m.entry_path(row).is_some_and(|path| {
-                            folder_icons::draw(f, &path, icon, ink.rgb, entry.opacity()).is_some()
-                        });
-                    if !has_chosen_icon
-                        && !appearance_assets::file_icon(
-                            f,
-                            entry.extension(),
-                            entry.is_dir(),
-                            false,
-                            icon,
-                            ink.rgb,
-                            entry.opacity(),
-                        )
-                    {
+                    let icon = folder_icons::centered(
+                        [left + 9., y, left + 9. + sz, y + g.row],
+                        crate::views::image::small_icon_dip(c.metrics),
+                    );
+                    if !m.draw_file_icon(f, row, icon, ink.rgb, entry.opacity()) {
                         let (glyph, color) = if entry.is_dir() {
                             (
                                 "\u{e8b7}",
@@ -592,7 +595,8 @@ impl Picker {
                                 },
                             )
                         } else {
-                            (file_glyph(entry.extension()), secondary)
+                            let ext = String::from_utf16_lossy(entry.extension());
+                            (appearance_assets::file_glyph(&ext), secondary)
                         };
                         c.text(
                             [left + 7., y, left + 11. + sz, y + g.row],
@@ -615,12 +619,40 @@ impl Picker {
                             },
                         );
                     }
-                    c.text(
-                        [left + 15. + sz, y, name_end, y + g.row],
-                        &String::from_utf16_lossy(entry.display_name(self.prefs.show_extensions)),
-                        ink,
-                        Style::Body,
-                    );
+                    if let Some(rect) = rename_rect.filter(|_| self.renaming == Some(row)) {
+                        f.rounded_fill(rect, 4., p.content);
+                        f.rounded_outline(rect, 4., 1.5, p.textbox_focus_border);
+                        #[cfg(test)]
+                        if self.capture.is_some() {
+                            // Native children aren't part of the D2D surface. Show the
+                            // actual EDIT contents and its initial whole-folder selection.
+                            let name = edit::text(self.rename.hwnd);
+                            let [x, t, right, b] = rect;
+                            let width = c
+                                .engine
+                                .layout_sized(
+                                    &name.encode_utf16().collect::<Vec<_>>(),
+                                    right - x,
+                                    b - t,
+                                    TextStyle::Name,
+                                    false,
+                                    Some(c.metrics.item_font),
+                                )
+                                .unwrap()
+                                .width();
+                            f.fill([x + 8., t + 3., x + 8. + width, b - 3.], p.accent);
+                            c.text([x + 8., t, right, b], &name, p.on_accent, Style::Body);
+                        }
+                    } else {
+                        c.text(
+                            [left + 15. + sz, y, name_end, y + g.row],
+                            &String::from_utf16_lossy(
+                                entry.display_name(self.prefs.show_extensions),
+                            ),
+                            ink,
+                            Style::Body,
+                        );
+                    }
                     let stamp = c
                         .cache
                         .dates
@@ -659,6 +691,21 @@ impl Picker {
                     p.text_secondary,
                     Style::Body,
                 );
+                #[cfg(test)]
+                if self.capture.is_some() {
+                    let [l, t, r, b] = g.name;
+                    let text = edit::text(self.name.hwnd);
+                    if text.is_empty() && req.mode == PickerMode::PickFolders {
+                        c.text(
+                            [l + 8., t, r, b],
+                            &m.folder_label(),
+                            p.text_secondary,
+                            Style::Body,
+                        );
+                    } else {
+                        c.text([l + 8., t, r, b], &text, p.text_primary, Style::Body);
+                    }
+                }
                 if m.filters() {
                     let r = g.filter;
                     f.rounded_fill(
@@ -707,6 +754,10 @@ impl Picker {
                         current(Key::Text_Loading).to_owned()
                     } else if c.hot(g.new_folder) {
                         format!("{}  Ctrl+Shift+N", labels.new_folder)
+                    } else if c.hot(g.rename) {
+                        format!("{}  F2", current(Key::Rename))
+                    } else if c.hot(g.delete) {
+                        format!("{}  Delete", current(Key::Delete))
                     } else if c.hot(g.native) {
                         labels.native_dialog_tip.into()
                     } else if c.hot(g.jump) {
@@ -779,11 +830,11 @@ impl Picker {
             return Err(Error::new(failure.error.code(), detail));
         }
         self.recovery_pending = false;
-        self.dirty = false;
+        self.dirty = self.g.upload_deferred();
         REPAINT.set(false);
         // SAFETY: direct D2D paint covers the client, avoid a second WM_PAINT.
         let _ = unsafe { ValidateRect(self.hwnd, None) };
-        if self.g.upload_deferred() {
+        if self.dirty {
             // The pictures that did not fit into this frame come with the next.
             invalidate(self.hwnd);
         }

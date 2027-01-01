@@ -1,6 +1,137 @@
 use super::{layout::*, model::*, *};
 use oriel_core::file_dialog::FileTypeFilter;
 use oriel_fs::Entry;
+use std::sync::atomic::AtomicBool;
+
+#[cfg(not(feature = "release"))]
+mod list_icons;
+
+pub(super) struct FakeBin {
+    dir: oriel_core::test_root::TestDir,
+    allow_volume: AtomicBool,
+    refused: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+    recycled: std::sync::Mutex<Vec<String>>,
+}
+
+impl FakeBin {
+    pub(super) fn new() -> Self {
+        Self::with_volume(true)
+    }
+
+    fn with_volume(allow_volume: bool) -> Self {
+        Self {
+            dir: oriel_core::test_root::TestDir::new("picker-tests", "fake-bin"),
+            allow_volume: AtomicBool::new(allow_volume),
+            refused: Default::default(),
+            recycled: Default::default(),
+        }
+    }
+
+    pub(super) fn refuse(&self, path: PathBuf) {
+        self.refused.lock().unwrap().insert(path);
+    }
+
+    pub(super) fn contains(&self, name: &str) -> bool {
+        self.recycled
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|item| item == name)
+    }
+}
+
+impl oriel_ops::jobs::ShellOps for FakeBin {
+    fn delete(
+        &self,
+        _: &[PathBuf],
+        _: bool,
+        _: &mut dyn FnMut(oriel_ops::progress::Progress),
+        _: &dyn Fn() -> bool,
+    ) -> Vec<oriel_ops::jobs::DeleteResult> {
+        panic!("unexpected permanent delete")
+    }
+
+    fn recycle_only(
+        &self,
+        paths: &[PathBuf],
+        _: &mut dyn FnMut(oriel_ops::progress::Progress),
+        _: &dyn Fn() -> bool,
+    ) -> Vec<oriel_ops::jobs::DeleteResult> {
+        use oriel_ops::jobs::DeleteResult;
+        let refused = self.refused.lock().unwrap();
+        let mut recycled = self.recycled.lock().unwrap();
+        paths
+            .iter()
+            .map(|path| {
+                assert!(oriel_core::test_root::is_run_path(path));
+                if refused.contains(path) {
+                    return DeleteResult::NotRecyclable;
+                }
+                if !path.exists() {
+                    return DeleteResult::Missing;
+                }
+                let leaf = path.file_name().unwrap().to_string_lossy().into_owned();
+                let target = self.dir.path().join(format!("{}-{leaf}", recycled.len()));
+                assert!(oriel_core::test_root::is_run_path(&target));
+                std::fs::rename(path, &target).unwrap();
+                recycled.push(leaf);
+                DeleteResult::Deleted { bin_id: None }
+            })
+            .collect()
+    }
+
+    fn restore(&self, _: &[Vec<u8>]) -> Vec<oriel_ops::jobs::RestoreResult> {
+        unreachable!()
+    }
+
+    fn can_recycle(&self, path: &Path) -> bool {
+        assert!(oriel_core::test_root::is_run_path(path));
+        self.allow_volume.load(Ordering::Relaxed)
+    }
+
+    fn create_shortcut(
+        &self,
+        _: &Path,
+        _: &Path,
+        _: &Path,
+    ) -> std::result::Result<(), oriel_ops::jobs::OpError> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn refusal_never_falls_back_to_permanent_deletion() {
+    let dir = oriel_core::test_root::TestDir::new("picker-tests", "refuse");
+    let path = dir.path().join("keep.txt");
+    std::fs::write(&path, b"keep").unwrap();
+
+    let unsupported = FakeBin::with_volume(false);
+    assert_eq!(
+        deletion::recycle_selection(&unsupported, std::slice::from_ref(&path)),
+        1
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+
+    let bin = FakeBin::new();
+    bin.refuse(path.clone());
+    assert_eq!(
+        deletion::recycle_selection(&bin, std::slice::from_ref(&path)),
+        1
+    );
+    assert_eq!(std::fs::read(path).unwrap(), b"keep");
+}
+
+#[test]
+fn picker_delete_respects_confirmation_and_cancellation() {
+    let mut settings = Settings::default();
+    assert!(!deletion::confirmed(&settings, || false));
+    settings.set_bool("ConfirmDelete", false);
+    assert!(deletion::confirmed(&settings, || panic!(
+        "unexpected prompt"
+    )));
+    settings.set_bool("ConfirmDelete", true);
+    assert!(deletion::confirmed(&settings, || true));
+}
 
 fn model(mode: PickerMode) -> Model {
     let mut m = Model::new(
@@ -74,9 +205,13 @@ fn compact_geometry_and_hit_targets_scale() {
                         assert!(g.back[1] >= 30. && g.back[3] < g.side[1]);
                         assert!(g.list[1] > g.side[1] && g.list[3] - g.list[1] > 2. * g.row);
                         assert!(g.back[2] <= g.up[0] && g.up[2] <= g.new_folder[0]);
-                        assert!(g.new_folder[2] < g.address[0]);
+                        for (left, right) in [(g.new_folder, g.rename), (g.rename, g.delete)] {
+                            assert_eq!(left[2] + 4., right[0]);
+                            assert_eq!(right[2] - right[0], g.up[2] - g.up[0]);
+                        }
+                        assert!(g.delete[2] + 8. <= g.address[0]);
                         assert_eq!(g.native[0] - g.address[2], 6.);
-                        assert!((g.address[0] - g.side[2]).abs() < 0.01);
+                        assert_eq!(g.address[0], g.side[2].max(g.delete[2] + 8.));
                         assert_eq!(g.side[2], 168. + 4. * metrics.level() as f32);
                         assert_eq!(g.jump[2], g.arrow[0]);
                         assert_eq!(g.arrow[2] > g.arrow[0], split);
@@ -97,6 +232,52 @@ fn compact_geometry_and_hit_targets_scale() {
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn german_150_dpi_narrow_toolbar_never_overlaps() {
+    let mut settings = Settings::default();
+    settings.set_string("Language", "de");
+    language::initialize(&settings);
+    let labels = PickerText::current();
+    let engine = TextEngine::new().unwrap();
+    let dpi = 144u32;
+    let scale = dpi as f32 / 96.;
+    let px = (
+        (MINIMUM.0 * scale).round() as i32,
+        (MINIMUM.1 * scale).round() as i32,
+    );
+    for mode in [
+        PickerMode::PickFolders,
+        PickerMode::OpenSingle,
+        PickerMode::OpenMulti,
+        PickerMode::Save,
+    ] {
+        let m = model(mode);
+        for zoom in [0., 2.5, 5.] {
+            let metrics = Metrics::new(oriel_core::view_mode::Density::Spacious.spacing(), zoom);
+            let widths = LabelWidths::measure(&engine, &m.req, &labels, metrics.item_font);
+            let g = Layout::new(px, dpi, true, m.filters(), metrics, None, widths);
+            let top_bar = [
+                g.back,
+                g.up,
+                g.new_folder,
+                g.rename,
+                g.delete,
+                g.address,
+                g.native,
+            ];
+            for pair in top_bar.windows(2) {
+                assert!(pair[0][2] < pair[1][0], "{mode:?} zoom={zoom}: {top_bar:?}");
+            }
+            assert!(g.delete[2] + 8. <= g.address[0]);
+            assert_eq!(g.address[0], g.side[2].max(g.delete[2] + 8.));
+            assert!(g.address[2] - g.address[0] >= 100.);
+            assert!(g.native[2] <= g.width);
+            assert!(g.status[2] < g.jump[0] && g.jump[2] == g.arrow[0]);
+            assert!(g.arrow[2] < g.cancel[0] && g.cancel[2] < g.ok[0] && g.ok[2] <= g.width);
         }
     }
 }
@@ -130,14 +311,14 @@ fn sidebar_clamps_and_keeps_address_and_columns_aligned() {
                         assert_eq!(g.side[2], expected);
                         assert_eq!(g.list[0], expected);
                         assert_eq!(g.columns[0].1[0], expected);
-                        assert_eq!(g.address[0], expected);
+                        assert_eq!(g.address[0], expected.max(g.delete[2] + 8.));
                         assert_eq!(
                             g.splitter,
                             [expected - 4., g.side[1], expected + 4., g.side[3]]
                         );
-                        assert!(g.new_folder[2] + 8. <= expected);
+                        assert!(g.delete[2] + 8. <= g.address[0]);
                         assert!(g.list[2] - expected >= 260.);
-                        assert!(g.address[2] - expected >= 100.);
+                        assert!(g.address[2] - g.address[0] >= 100.);
                         assert_eq!(g.native[0] - g.address[2], 6.);
                         assert!(g.status[0] < g.status[2]);
                         assert_eq!(g.status[2], g.jump[0] - 10.);
@@ -337,6 +518,52 @@ fn session_name_and_framing_are_bounded() {
 }
 
 #[test]
+fn reply_reaches_owner_while_picker_is_alive() {
+    use std::io::{Read, Write};
+    struct Wire<'a>(io::Cursor<Vec<u8>>, &'a Cell<bool>);
+    impl Read for Wire<'_> {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            self.0.read(bytes)
+        }
+    }
+    impl Write for Wire<'_> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if self.0.position() != 0 {
+                assert!(
+                    self.1.get(),
+                    "disabled owner gets the reply after destruction"
+                );
+            }
+            self.0.write(bytes)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let m = model(PickerMode::PickFolders);
+    for reply in [
+        PickerResponse::Accepted {
+            paths: vec![m.folder.clone()],
+            file_type_index: 1,
+        },
+        PickerResponse::Cancelled,
+        m.fallback(String::new()),
+    ] {
+        let alive = Cell::new(false);
+        let mut data = vec![0];
+        ipc::write_frame(&mut data, &m.req.to_json_string()).unwrap();
+        let mut pipe = Wire(io::Cursor::new(data), &alive);
+        ipc::exchange(&mut pipe, |_, send| {
+            alive.set(true);
+            let result = send(reply);
+            alive.set(false);
+            result
+        })
+        .unwrap();
+    }
+}
+
+#[test]
 fn ready_precedes_request_and_failed_window_preserves_native_state() {
     let mut m = model(PickerMode::Save);
     m.req.initial_file_name = "文档.txt".into();
@@ -344,7 +571,7 @@ fn ready_precedes_request_and_failed_window_preserves_native_state() {
     ipc::write_frame(&mut data, &m.req.to_json_string()).unwrap();
     let reply = data.len();
     let mut wire = io::Cursor::new(data);
-    ipc::exchange(&mut wire, |req| {
+    ipc::exchange(&mut wire, |req, _| {
         assert_eq!(req, m.req);
         Err(io::Error::other("window creation failed"))
     })
@@ -495,13 +722,15 @@ fn check_splitter_drag(picker: &mut Picker) {
         r.left
     };
     let initial = picker.geo.side[2];
+    let initial_address = picker.geo.address[0];
     let left = editor_left(picker.address.hwnd);
     picker.dispatch(&mouse(WM_LBUTTONDOWN, initial + 3.));
     assert!(picker.dragging_splitter.is_some());
     picker.dispatch(&mouse(WM_MOUSEMOVE, initial + 51.));
     assert!((picker.geo.side[2] - initial - 48.).abs() <= 1.);
     assert_eq!(picker.geo.side[2], picker.geo.address[0]);
-    assert!((editor_left(picker.address.hwnd) - left - (48. * scale).round() as i32).abs() <= 1);
+    let address_shift = ((picker.geo.address[0] - initial_address) * scale).round() as i32;
+    assert!((editor_left(picker.address.hwnd) - left - address_shift).abs() <= 1);
     picker.paint().unwrap();
     picker.dispatch(&mouse(WM_LBUTTONUP, initial + 51.));
     assert!(picker.dragging_splitter.is_none() && picker.dirty);
@@ -515,6 +744,7 @@ fn check_splitter_drag(picker: &mut Picker) {
     picker.dispatch(&mouse(WM_LBUTTONDBLCLK, moved));
     assert_eq!(picker.side_width, None);
     assert_eq!(picker.geo.side[2], initial);
+    assert_eq!(picker.geo.address[0], initial_address);
     assert_eq!(editor_left(picker.address.hwnd), left);
 }
 

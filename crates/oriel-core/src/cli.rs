@@ -54,6 +54,7 @@ pub struct HoldBench {
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Cli {
+    pub download_site: Option<String>,
     pub file_dialog_picker: Option<String>,
     pub nav_bench: Vec<PathBuf>,
     pub thumb_bench_ui: Option<PathBuf>,
@@ -90,6 +91,24 @@ pub struct Cli {
     pub crash_test: Option<String>,
 }
 
+pub const OPEN_DOWNLOADS: &str = "settings:open:downloads";
+
+pub fn download_site(value: &str) -> Option<String> {
+    crate::download_rules::normalize_host(value)
+        .ok()
+        .filter(|host| host == value)
+}
+
+#[test]
+fn browser_settings_accepts_only_one_canonical_host() {
+    let parse = |args: &[&str]| Cli::parse(args.iter().map(OsString::from));
+    let cli = parse(&[OPEN_DOWNLOADS, "portal.test"]).unwrap();
+    assert_eq!(cli.download_site.as_deref(), Some("portal.test"));
+    assert!(cli.folder.is_none());
+    assert!(parse(&[OPEN_DOWNLOADS, "portal.test/path"]).is_err());
+    assert!(parse(&[OPEN_DOWNLOADS, "portal.test", "--new-window"]).is_err());
+}
+
 impl Cli {
     /// Parse arguments after the executable name (one token per argument; the
     /// real filesystem is probed, `shell:` names are delegated).
@@ -123,6 +142,17 @@ impl Cli {
     ) -> Result<Self, String> {
         use crate::launch::{self, Launch, Target, Token};
         let mut cli = Self::default();
+        if tokens.first().is_some_and(|arg| arg == OPEN_DOWNLOADS) {
+            let [_, host] = tokens.as_slice() else {
+                return Err("expected one download site".into());
+            };
+            cli.download_site = Some(
+                host.to_str()
+                    .and_then(download_site)
+                    .ok_or("invalid download site")?,
+            );
+            return Ok(cli);
+        }
         let mut positional: Vec<Token> = Vec::new();
         // The same tokens unconverted: non-Unicode Windows paths stay exact.
         let mut positional_os: Vec<OsString> = Vec::new();

@@ -2,6 +2,7 @@
 use std::{collections::VecDeque, path::PathBuf, time::Duration};
 #[derive(Clone, Debug, Default)]
 pub struct Progress {
+    pub verifying: bool,
     pub current_file: PathBuf,
     pub processed_bytes: u64,
     pub total_bytes: u64,
@@ -73,6 +74,7 @@ impl ProgressMeter {
             }
         });
         Some(Progress {
+            verifying: false,
             current_file: s.current_file,
             processed_bytes: s.bytes,
             total_bytes: self.total,

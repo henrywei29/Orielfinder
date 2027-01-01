@@ -100,7 +100,7 @@ Disk_Failed	掃描失敗（錯誤 {0}）
 Disk_Files	檔案數 {0}
 Disk_Link	連結
 Disk_Map	磁碟使用情況樹狀圖
-HomeSearch	搜尋首頁
+HomeSearch	搜尋本機
 Host	主機
 Icons	圖示
 InvertSelection	反向選取
@@ -173,6 +173,7 @@ QuickLook_Title	快速預覽
 RecycleBin_Emptied	已清空資源回收筒
 RecycleBin_Empty	清空資源回收筒
 RecycleBin_EmptyState	資源回收筒是空的
+RecycleBin_Emptying	正在清空資源回收筒
 Refresh	重新整理
 Register	註冊
 RemotePath	遠端路徑
@@ -335,13 +336,29 @@ Ui_menu_cmd_9	遞減
 Ui_menu_color_labels_1	色彩標籤
 Ui_menu_plain_path_copied_1	已複製路徑
 Ui_menu_shell_action_failed_1	作業失敗：{0}
-Ui_menu_shell_menu_busy_1	無法開啟 Windows 選單
+Ui_menu_shell_menu_busy_1	Windows 選單尚未載入完成，請稍後再試
 Ui_menu_shell_menu_failed_1	Windows 選單失敗
+Ui_menu_shell_menu_loading_1	正在載入 Windows 選單…
 Ui_menu_sub_1	排序方式
 Ui_menu_sub_2	色彩標籤
 Ui_menu_terminal_failed_1	無法開啟終端機（{0}）
 Ui_mod_flyout_1	存放庫
 Ui_mod_flyout_2	另有 {0} 個檔案
+GitJustNow	剛剛
+GitMinuteOne	{0} 分鐘前
+GitMinuteFew	{0} 分鐘前
+GitMinuteOther	{0} 分鐘前
+GitHourOne	{0} 小時前
+GitHourFew	{0} 小時前
+GitHourOther	{0} 小時前
+GitDayOne	{0} 天前
+GitDayOther	{0} 天前
+GitMonthOne	{0} 個月前
+GitMonthFew	{0} 個月前
+GitMonthOther	{0} 個月前
+GitYearOne	{0} 年前
+GitYearFew	{0} 年前
+GitYearOther	{0} 年前
 Ui_mod_flyout_4	\n…另有 {0} 項
 Ui_mod_text_1	無變更
 Ui_mod_text_2	{0} 項變更
@@ -782,6 +799,10 @@ Settings_ThemeLight	淺色
 Settings_ThemeDark	深色
 Settings_KeysShelf	暫存架
 Settings_ExplorerTakeover	增強型檔案總管接管
+Settings_KeyHelper	在系統管理員視窗中使用快速鍵
+Settings_KeyHelperCancelled	已取消系統管理員授權。
+Settings_KeyHelperMismatch	找不到快速鍵助手或檔案驗證失敗。
+Settings_KeyHelperFailed	無法變更快速鍵助手，請使用目前登入的系統管理員帳戶授權。
 Settings_ExplorerTakeoverNote	資料夾、壓縮檔和開啟 / 儲存對話方塊都使用 OrielFolder。將它設為預設檔案管理員，登錄為開啟壓縮檔的程式，接管系統的開啟和儲存對話方塊，以及其他程式新開的檔案總管視窗，並保留選取項目。啟用後，請在開啟的 Windows「預設應用程式」中為 .zip、.rar 和 .7z 選擇 OrielFolder。關閉主視窗後仍在系統匣執行，結束程式後停止接管視窗。
 Settings_ExplorerTakeoverPartial	目前只啟用了部分功能，請在進階設定中按「修復」以補齊。
 Settings_DefaultFMDevDisabled	Dev 無法變更預設檔案關聯。
@@ -996,6 +1017,12 @@ Settings_ModifierShift	Shift
 Settings_ShelfSave	儲存暫存架項目
 Settings_NextExit	下次結束時儲存項目，並於下次啟動時還原。
 Settings_SkipOfficeTemporary	複製時略過 Office 暫存檔
+Settings_VerifyAfterCopy	複製後驗證
+Op_Verifying	正在驗證
+Op_ContentMismatch	內容不一致
+Op_VerifyReadFailed	驗證時無法讀取檔案
+Op_CopySourceChanged	複製期間原始檔案已變更
+Op_CopyFlushFailed	無法將副本寫入磁碟
 Settings_NextCopy	下次複製作業時套用。
 Settings_AutostartDescription	登入 Windows 時啟動 {0}。
 Settings_AutostartReading	正在讀取啟動狀態…
@@ -1022,7 +1049,7 @@ Settings_BackupLater	可攜式偏好設定與具名工作區。匯入的工作�
 Backup_Ready	已準備好匯出或匯入設定檔。
 Backup_Working	正在處理…
 Backup_Exported	已匯出至 {0}
-Backup_Imported	已匯入 {0} 項偏好設定。安全副本：{1}
+Backup_Imported	已變更 {0} 項設定。工作區新增 {1} 個，更新 {2} 個。安全副本：{3}
 Backup_Failed	失敗：{0}
 Backup_TooLarge	設定檔超過 8 MiB。
 Backup_NotJson	此檔案不是有效的 UTF-8 JSON。
@@ -1035,7 +1062,8 @@ Backup_SafetyFailed	無法建立安全副本。未匯入任何內容。
 Backup_DialogFailed	無法開啟檔案或確認對話方塊。
 Backup_JsonFilter	JSON 設定檔（*.json）
 Backup_ConfirmHeading	確認設定匯入內容
-Backup_ConfirmBody	匯入 {0} 項偏好設定與 {1} 個工作區。包含的偏好設定將覆寫現有值；工作區僅會合併。
+Backup_ConfirmBody	將變更 {0} 項設定。工作區新增 {1} 個，更新 {2} 個。
+Backup_NoChanges	設定和工作區均無變更。
 Backup_ConfirmImport	匯入
 Backup_Ignored	已忽略（不再支援）：{0}
 Backup_Adjusted	已調整：{0}
@@ -1073,9 +1101,9 @@ Settings_IndexRebuild	立即重建
 Settings_IndexRebuildNote	重新掃描所有根資料夾。
 Settings_IndexIdle	索引：閒置
 Settings_SearchWindow	用快速鍵開啟搜尋視窗
-Settings_SearchWindowShortcut	快速鍵
+Settings_SearchWindowShortcut	組合鍵
 Settings_SearchWindowDoubleCtrl	按兩下 Ctrl
-Settings_SearchWindowFullScreen	全螢幕時不回應
+Settings_SearchWindowFullScreen	全螢幕遊戲時不回應
 Settings_SearchWindowResetPosition	還原預設位置
 Settings_SearchWindowIgnoredPrograms	不回應的程式
 Settings_SearchWindowAddProgram	新增程式…
@@ -1187,6 +1215,8 @@ Settings_NextPreview	下次開啟預覽時套用。
 Settings_IsolatedThumbs	縮圖隔離（建議）
 Settings_IsolatedThumbsHybrid	縮圖隔離會自動管理。
 Settings_AdvancedLogs	記錄
+Settings_RecentStalls	最近的介面卡頓
+Settings_StallDuration	約 {0} 毫秒
 Settings_AdvancedDumps	損毀傾印
 Settings_OpenLogs	開啟記錄資料夾
 Settings_OpenDumps	開啟損毀傾印資料夾
@@ -1415,3 +1445,108 @@ IconName_Sun	太陽
 IconName_Moon	月亮
 IconName_Fire	火焰
 IconName_Earth	地球
+Downloads_History	下載記錄
+Downloads_Organize	按網站整理下載
+Downloads_Takeover	接管瀏覽器下載
+Downloads_LeftToBrowser	不接管的網站
+Downloads_Sites	網站規則
+Downloads_Retention	記錄保留
+Downloads_Attention	有下載需要處理
+Downloads_Count	已整理 {0} 個下載
+Downloads_Full	下載記錄已滿
+Downloads_Storage	無法儲存下載記錄
+Downloads_Missing	找不到「下載」資料夾
+Downloads_Offline	等待連接
+Downloads_Copy	複製中
+Downloads_Waiting	等候中
+Downloads_Paused	已暫停
+Downloads_Done	已完成
+Downloads_Failed	失敗
+Downloads_Cancelled	已取消
+Downloads_Recycling	正在移到資源回收筒
+Downloads_Recycled	已移到資源回收筒
+Downloads_Returned	已移回原處
+Downloads_Kept	已保留
+Downloads_Unmarked	未儲存 Windows 安全標記，開啟時可能沒有提醒
+Downloads_Busy	檔案正在使用中，請稍後再試
+Downloads_Space	空間不足
+Downloads_Source	原始檔案已變更或找不到
+Downloads_Changed	複本已變更
+Downloads_Drive	無法確認是原來的硬碟
+Downloads_Folder	無法使用此資料夾
+Downloads_Verify	無法核對複本
+Downloads_Restore	無法移回原處
+Downloads_Recycle	無法移到資源回收筒
+Downloads_Write	無法寫入檔案
+Downloads_Empty	沒有下載記錄
+Downloads_Add	新增網站
+Downloads_Site	網站
+Downloads_Invalid	請輸入完整的網站名稱，例如 portal.test
+Downloads_Network	請選擇本機或外接硬碟上的資料夾
+Downloads_Absent	找不到此資料夾
+Downloads_UseDrive	使用目前的硬碟
+Downloads_Older	整理先前下載的檔案
+Downloads_Select	選擇檔案
+Downloads_Apply	整理所選檔案
+Downloads_NoMatch	沒有符合的檔案
+Downloads_Rejected	未能整理
+Downloads_Days	{0} 天
+Downloads_Folders	共 {0} 個資料夾
+Downloads_Up	上移
+Downloads_Down	下移
+Downloads_Expand	展開
+Downloads_Collapse	收合
+Downloads_Monitor	暫時無法監看「下載」資料夾
+Downloads_Original	已保留原件
+
+Browser_Title	瀏覽器擴充功能
+Browser_Connected	已連線
+Browser_CopyUrl	複製網址
+Browser_Copied	已複製
+Browser_Copy	複製位置
+Browser_EdgeMode	在 Edge 網址列貼上網址，啟用「開發人員模式」
+Browser_ChromeMode	在 Chrome 網址列貼上網址，啟用「開發人員模式」
+Browser_EdgeLoad	按「載入解壓縮」，貼上此位置
+Browser_ChromeLoad	按「載入未封裝項目」，貼上此位置
+Browser_SiteDataAccess	讀取網站資料的權限只用於下載需要登入的檔案。
+Browser_Removed	在網址列貼上網址，移除擴充功能
+Browser_PrepareFailed	無法準備檔案或註冊通訊程式
+Browser_RemoveFailed	無法移除擴充功能登記
+Downloader_Link	下載連結
+Downloader_Concurrent	同時下載
+Downloader_Program	下載器
+Downloader_AddProgram	新增…
+Downloader_Executable	程式
+Downloader_Arguments	參數
+Downloader_ChooseExe	請選擇本機的 .exe 檔案。
+Downloader_ArgumentError	每行輸入一個參數，且須包含 {url}。
+Downloader_ProgramMissing	找不到這個程式
+Downloader_Secret	金鑰
+Downloader_SecretRequired	請輸入金鑰
+Downloader_NoProgress	不填金鑰也能下載，但看不到進度。
+Downloader_NotRunning	{0} 尚未開啟
+Downloader_WrongSecret	金鑰不正確
+Downloader_Uncertain	無法確認 {0} 是否接收了下載
+Downloader_HandedOff	已交給 {0}
+Downloader_LikelyComplete	可能已下載完成
+Downloader_MarkDone	已下載完成
+Downloader_FileNotFound	還沒找到檔案
+Downloader_UseBuiltIn	改用內建
+Downloader_SwitchWarning	{0} 可能已在下載，改用內建下載器可能會多一份。
+Downloader_Limit	限速
+Downloader_Unlimited	不限
+Downloader_Invalid	請輸入有效的 HTTP 或 HTTPS 連結
+Downloader_Replace	更換連結
+Downloader_Expired	連結已失效
+Downloader_Queued	{0} 個排隊中
+Downloader_Browser	請用瀏覽器下載
+Downloader_BrowserWait	等待瀏覽器登入資訊
+Downloader_ClickAgain	請在網頁裡重新點一次下載
+Downloader_AttachmentBlocked	Windows 已封鎖這個檔案
+Downloader_Changed	檔案已變更，要重新下載嗎？
+Downloader_Response	伺服器回應無效
+Downloader_Active	正在下載
+Downloader_Single	一次只能更換一個連結
+Downloader_Downloaded	已下載
+Downloader_FileMissing	找不到這個檔案
+Downloader_AlreadyThere	已在「{0}」資料夾中

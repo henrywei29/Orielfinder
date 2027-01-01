@@ -69,6 +69,7 @@ struct AccessibilityKey {
     focused: bool,
 }
 pub(super) struct SidebarState {
+    header_rows: [f32; 2],
     uia_key: Option<AccessibilityKey>,
     width: f32,
     reveal: reveal::Reveal,
@@ -142,6 +143,7 @@ impl SidebarState {
     pub(super) fn new(settings: &Settings) -> Self {
         let flag = |key| settings.bool_value(key).unwrap_or(true);
         Self {
+            header_rows: crate::sidebar::HEADER_ROWS,
             uia_key: None,
             width: clamp_width(
                 settings
@@ -228,33 +230,43 @@ impl SidebarState {
     }
 
     fn layout(&self, height: f32) -> SidebarLayout {
+        self.layout_with_groups(height, &self.groups())
+    }
+
+    // The fixed header does not depend on any scrolling entries.
+    pub(super) fn header_layout(&self, height: f32) -> SidebarLayout {
+        self.layout_with_groups(height, &[])
+    }
+
+    fn layout_with_groups(&self, height: f32, groups: &[crate::sidebar::Group]) -> SidebarLayout {
         if !self.collapsed() {
-            return self.full_layout(height);
+            return self.full_layout(height, groups);
         }
         let width = if self.icons_only() {
             crate::sidebar::RAIL
         } else {
             self.width
         };
-        SidebarLayout::rail(
+        SidebarLayout::rail_for_rows(
             width,
             height,
             self.rail_scroll,
             self.show,
-            &self.groups(),
+            groups,
             Self::row_scale(),
+            self.header_rows,
         )
     }
     fn row_scale() -> f32 {
         (26. + appearance_assets::metrics().level() as f32) / 26.
     }
-    fn full_layout(&self, height: f32) -> SidebarLayout {
+    fn full_layout(&self, height: f32, groups: &[crate::sidebar::Group]) -> SidebarLayout {
         SidebarLayout::compute_scaled(
             self.width,
             height,
             self.scroll,
             self.show,
-            &self.groups(),
+            groups,
             Self::row_scale(),
         )
     }
@@ -281,7 +293,8 @@ impl SidebarState {
                         | SideHit::Workspace
                         | SideHit::Help
                 )
-            ) || (hit == Some(SideHit::Settings) && self.pinned()))
+            ) || (hit == Some(SideHit::Home) && self.collapsed())
+                || (hit == Some(SideHit::Settings) && self.pinned()))
     }
 }
 
@@ -648,10 +661,16 @@ impl App {
 
     fn keep_sidebar_scroll(&mut self) {
         let height = self.geometry.height as f32 / self.sidebar_scale();
-        self.sidebar.scroll = keep_scroll(self.sidebar.scroll, &self.sidebar.full_layout(height));
+        let groups = self.sidebar.groups();
+        self.sidebar.scroll = keep_scroll(
+            self.sidebar.scroll,
+            &self.sidebar.full_layout(height, &groups),
+        );
         if self.sidebar.collapsed() {
-            self.sidebar.rail_scroll =
-                keep_scroll(self.sidebar.rail_scroll, &self.sidebar.layout(height));
+            self.sidebar.rail_scroll = keep_scroll(
+                self.sidebar.rail_scroll,
+                &self.sidebar.layout_with_groups(height, &groups),
+            );
         }
     }
 

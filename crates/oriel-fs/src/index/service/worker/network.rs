@@ -73,7 +73,7 @@ impl<R: Fn(IndexEvent)> Worker<'_, R> {
     pub(super) fn follow_share(&mut self) -> Result<Infallible, Stopped> {
         if self.has_index {
             // Searches get the names from the last time before anything asks the server.
-            self.load_saved_index(HashSet::new())?;
+            self.load_saved_index(&mut Work::default())?;
         }
         // Without an index the thread would only wake up for a search.
         self.shared.pending.set_dormant(false);

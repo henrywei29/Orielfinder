@@ -149,6 +149,7 @@ fn control_type(node: Node) -> i32 {
         Kind::View(_) => UIA_ListControlTypeId.0,
         Kind::Header => UIA_HeaderControlTypeId.0,
         Kind::HeaderItem(_) => UIA_HeaderItemControlTypeId.0,
+        Kind::Group { .. } => UIA_GroupControlTypeId.0,
         Kind::Row { .. } if node.view == ViewKind::Details => UIA_DataItemControlTypeId.0,
         Kind::Row { tree: true, .. } => UIA_TreeItemControlTypeId.0,
         Kind::Row { .. } => UIA_ListItemControlTypeId.0,
@@ -310,7 +311,10 @@ impl Simple_Impl for Provider_Impl {
                     Some(self.to_interface::<ITableItemProvider>().cast()?)
                 }
                 UIA_ExpandCollapsePatternId
-                    if matches!(self.node.kind, Kind::Row { tree: true, .. }) =>
+                    if matches!(
+                        self.node.kind,
+                        Kind::Row { tree: true, .. } | Kind::Group { .. }
+                    ) =>
                 {
                     Some(self.to_interface::<IExpandCollapseProvider>().cast()?)
                 }
@@ -396,6 +400,11 @@ impl Simple_Impl for Provider_Impl {
             | UIA_IsEnabledPropertyId => Ok(VARIANT::from(true)),
             UIA_IsKeyboardFocusablePropertyId => {
                 Ok(VARIANT::from(matches!(self.node.kind, Kind::Row { .. })))
+            }
+            UIA_ExpandCollapseExpandCollapseStatePropertyId
+                if matches!(self.node.kind, Kind::Group { .. }) =>
+            {
+                Ok(VARIANT::from(self.ExpandCollapseState()?.0))
             }
             UIA_NamePropertyId
             | UIA_ItemStatusPropertyId

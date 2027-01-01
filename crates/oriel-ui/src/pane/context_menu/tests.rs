@@ -474,6 +474,8 @@ fn recent_card_and_heading_commands() {
 
 #[test]
 fn favorite_and_bin_menus() {
+    let bin_menu =
+        |labels: &dyn Labels, selected, empty| bin_menu_items(labels, selected, empty, true);
     assert_eq!(
         rows(&favorite_menu(&ZH, true, false)),
         [
@@ -509,6 +511,18 @@ fn favorite_and_bin_menus() {
     assert_eq!(
         rows(&bin_menu(&ZH, 0, false)),
         ["Bin(Empty)", "|", "Bin(Refresh)"]
+    );
+}
+
+#[test]
+fn recycle_busy_only_disables_restore_and_empty() {
+    assert_eq!(
+        rows(&bin_menu_items(&ZH, 3, false, false)),
+        ["Bin(Restore)-", "Bin(Delete)"]
+    );
+    assert_eq!(
+        rows(&bin_menu_items(&ZH, 0, false, false)),
+        ["Bin(Empty)-", "|", "Bin(Refresh)"]
     );
 }
 

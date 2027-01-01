@@ -1,5 +1,12 @@
 use super::*;
 
+impl CategoryRow {
+    pub(super) fn clip(&self, mut rect: [f32; 4]) -> [f32; 4] {
+        rect[3] = rect[3].min(self.bottom);
+        rect
+    }
+}
+
 impl View {
     pub fn layout(&mut self, width: f32, level: f32) {
         for b in &mut self.buttons {
@@ -33,6 +40,7 @@ impl View {
             self.buttons[3 + cat].rect = c.rect;
             self.buttons[3 + cat].visible = enabled;
             y += 42. + level;
+            let top = y;
             for row in self.rows.iter_mut().filter(|r| r.category == cat) {
                 row.rect = [0., y, width, y + 36. + level];
                 if !c.collapse.visible() {
@@ -112,7 +120,14 @@ impl View {
                 row.rect[3] = bottom;
                 y = bottom;
             }
-            y += 12.;
+            // Keep full row geometry so labels never recenter during clipping.
+            c.bottom = top + (y - top) * c.collapse.fraction();
+            y = c.bottom + 12.;
+        }
+        for b in &mut self.buttons {
+            if let Some(cat) = b.category {
+                b.visible &= b.rect[1] < self.categories[cat].bottom;
+            }
         }
         self.height = y;
         if self.editor.prompt.is_some() {

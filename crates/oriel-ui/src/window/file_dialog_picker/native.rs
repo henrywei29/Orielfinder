@@ -126,6 +126,120 @@ pub(super) fn create(owner: isize, title: &str) -> Result<HWND> {
     }
 }
 
+fn should_wait_for_owner(
+    native_dialog: bool,
+    exists: bool,
+    enabled: bool,
+    caller_owns: bool,
+    gone: bool,
+    expired: bool,
+) -> bool {
+    // A browser's helper disconnects after reading the result. The browser
+    // itself still needs time to enable its window. A native dialog keeps it disabled.
+    !native_dialog && exists && !enabled && !(caller_owns && gone) && !expired
+}
+
+fn should_return_foreground(in_front: bool, has_owner: bool, caller_owns: bool) -> bool {
+    in_front && (has_owner || caller_owns)
+}
+
+fn window_pid(hwnd: HWND) -> u32 {
+    let mut pid = 0;
+    // SAFETY: a stale window leaves the initialized output at zero.
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    pid
+}
+
+pub(super) fn grant_foreground(picker: HWND, caller_pid: Option<u32>) {
+    let Some(pid) = caller_pid else { return };
+    // SAFETY: only the pipe server may open the replacement dialog in front.
+    unsafe {
+        if GetForegroundWindow() == picker {
+            let _ = AllowSetForegroundWindow(pid);
+        }
+    }
+}
+
+pub(super) struct ForegroundTarget {
+    hwnd: HWND,
+    pid: u32,
+    has_owner: bool,
+    caller_owns: bool,
+}
+
+impl ForegroundTarget {
+    pub(super) fn capture(owner: isize, caller_pid: Option<u32>) -> Self {
+        let hwnd = if owner == 0 {
+            // SAFETY: snapshot before creating the picker, while the caller is still in front.
+            unsafe { GetForegroundWindow() }
+        } else {
+            HWND(owner as _)
+        };
+        let pid = window_pid(hwnd);
+        Self {
+            hwnd,
+            pid,
+            has_owner: owner != 0,
+            caller_owns: Some(pid) == caller_pid,
+        }
+    }
+
+    pub(super) fn return_foreground(self, picker: HWND, native_dialog: bool) {
+        if self.pid == 0 || (!self.has_owner && !self.caller_owns) {
+            return;
+        }
+        // SAFETY: picker is still alive on this STA. Recheck the target after
+        // pumping messages and never enable a window owned by another process.
+        unsafe {
+            wait_with_messages(picker, 500, |gone, expired| {
+                should_wait_for_owner(
+                    native_dialog,
+                    window_pid(self.hwnd) == self.pid,
+                    IsWindowEnabled(self.hwnd).as_bool(),
+                    self.caller_owns,
+                    gone,
+                    expired,
+                )
+            });
+            if window_pid(self.hwnd) == self.pid
+                && should_return_foreground(
+                    GetForegroundWindow() == picker,
+                    self.has_owner,
+                    self.caller_owns,
+                )
+            {
+                let _ = SetForegroundWindow(self.hwnd);
+                // Activation on another input queue can outlive SetForegroundWindow.
+                wait_with_messages(picker, 200, |_, expired| {
+                    !expired && GetForegroundWindow() == picker
+                });
+            }
+        }
+    }
+}
+
+fn wait_with_messages(picker: HWND, millis: u64, waiting: impl Fn(bool, bool) -> bool) {
+    let end = Instant::now() + std::time::Duration::from_millis(millis);
+    let mut msg = MSG::default();
+    // SAFETY: PeekMessage dispatches sent messages on this STA. Leave queued
+    // input alone during teardown. Enabling a remote owner need not wake us.
+    unsafe {
+        loop {
+            let gone = PeekMessageW(&mut msg, picker, CALLER_GONE, CALLER_GONE, PM_NOREMOVE);
+            let remaining = end.saturating_duration_since(Instant::now()).as_millis() as u32;
+            if !waiting(gone.as_bool() && msg.message == CALLER_GONE, remaining == 0) {
+                break;
+            }
+            let _ = MsgWaitForMultipleObjectsEx(
+                None,
+                remaining.min(10),
+                QS_SENDMESSAGE | QS_POSTMESSAGE,
+                Default::default(),
+            );
+        }
+    }
+}
+
 pub(super) fn destroy(hwnd: HWND) {
     // SAFETY: destroy the owned window and all child EDITs on their creating thread.
     unsafe {
@@ -178,7 +292,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             SYSTEM.set(true);
             let _ = platform::post(hwnd, WM_NULL);
         }
-        WM_COMMAND if matches!((wp.0 >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS) => invalidate(hwnd),
+        WM_COMMAND if matches!((wp.0 >> 16) as u32, EN_SETFOCUS | EN_KILLFOCUS) => {
+            if wp.0 & 0xffff == 103 && wp.0 >> 16 == EN_KILLFOCUS as usize {
+                RENAME_BLUR.set(true);
+                let _ = platform::post(hwnd, WM_NULL);
+            }
+            invalidate(hwnd);
+        }
         WM_ACTIVATE if wp.0 & 0xffff != 0 => {
             REFRESH.set(true);
             // SAFETY: wake our outer loop and preserve default activation/focus handling.
@@ -375,6 +495,39 @@ pub(super) fn menu(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wait_for_owner_only_while_it_can_still_be_enabled() {
+        for caller_owns in [false, true] {
+            for gone in [false, true] {
+                let wait = |native, exists, enabled, expired| {
+                    should_wait_for_owner(native, exists, enabled, caller_owns, gone, expired)
+                };
+                assert_eq!(
+                    wait(false, true, false, false),
+                    !caller_owns || !gone,
+                    "disabled owner, caller_owns={caller_owns}, gone={gone}"
+                );
+                assert!(!wait(false, true, true, false), "enabled");
+                assert!(!wait(false, false, false, false), "destroyed");
+                assert!(!wait(false, true, false, true), "timeout");
+                assert!(!wait(true, true, false, false), "native dialog");
+            }
+        }
+    }
+
+    #[test]
+    fn return_foreground_respects_user_switch_and_previous_window_process() {
+        for caller_owns in [false, true] {
+            assert!(should_return_foreground(true, true, caller_owns));
+            assert!(!should_return_foreground(false, true, caller_owns));
+            assert_eq!(
+                should_return_foreground(true, false, caller_owns),
+                caller_owns
+            );
+            assert!(!should_return_foreground(false, false, caller_owns));
+        }
+    }
 
     fn message_box_above(owner: HWND) -> HWND {
         // SAFETY: a window of the class that Windows has for message boxes. It is never shown.

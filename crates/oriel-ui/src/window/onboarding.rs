@@ -438,19 +438,13 @@ impl State {
                 }
                 self.hold = None;
                 self.report_demo(from, !self.demos[from].running);
-                self.demos[to] = animation::Demo::enter(
-                    to,
-                    self.now(),
-                    appearance::animations_enabled(&self.settings),
-                );
+                let now = self.now();
+                let enabled = appearance::animations_enabled(&self.settings);
+                self.transition.navigate(from, to, now, enabled);
+                let visible = self.transition.poses[to].opacity > 0.;
+                self.demos[to].reenter(to, now, enabled, visible);
                 self.demo_times[to] = FrameTimes::default();
                 self.demo_pending[to] = true;
-                self.transition.navigate(
-                    from,
-                    to,
-                    self.now(),
-                    appearance::animations_enabled(&self.settings),
-                );
                 self.transition_event = Some((from, to, Instant::now()));
                 self.transition_warm = self.warmed[to];
                 self.frame_times = FrameTimes::default();

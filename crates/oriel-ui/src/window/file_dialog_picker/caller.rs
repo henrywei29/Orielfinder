@@ -38,6 +38,14 @@ impl Caller {
         })
     }
 
+    pub fn process_id(&self) -> Option<u32> {
+        use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
+        let mut pid = 0;
+        // SAFETY: the session pipe is live and the output is writable.
+        unsafe { GetNamedPipeServerProcessId(self.pipe.raw(), &mut pid) }.ok()?;
+        (pid != 0).then_some(pid)
+    }
+
     /// Calls `gone` from another thread if the program is closed before the result of this
     /// is dropped. Nothing else may read from the program meanwhile.
     pub fn watch(&self, gone: impl FnOnce() + Send + 'static) -> io::Result<CallerWatch> {
@@ -182,14 +190,14 @@ mod tests {
         within_deadline(|| {
             let (program, caller) = program();
             ask(&program);
-            let answered = ipc::answer(&caller, |_| {
+            let answered = ipc::answer(&caller, |_, reply| {
                 let (sender, gone) = mpsc::channel();
                 let watch = caller.watch(move || sender.send(()).unwrap()).unwrap();
                 drop(program);
                 gone.recv_timeout(DEADLINE).unwrap();
                 drop(watch);
                 assert!(gone.recv().is_err());
-                Ok(PickerResponse::Cancelled)
+                reply(PickerResponse::Cancelled)
             });
             // Nobody wants the answer any more. That is not a failure.
             answered.unwrap();
@@ -209,10 +217,10 @@ mod tests {
                 ipc::read_frame(&mut program, MAX_FRAME).unwrap()
             });
             let (sender, gone) = mpsc::channel();
-            ipc::answer(&caller, |_| {
+            ipc::answer(&caller, |_, reply| {
                 let watch = caller.watch(move || sender.send(()).unwrap()).unwrap();
                 drop(watch);
-                Ok(long_answer())
+                reply(long_answer())
             })
             .unwrap();
             let answer = reader.join().unwrap();
@@ -247,7 +255,7 @@ mod tests {
         within_deadline(|| {
             let (program, caller) = program();
             program.write_all(&[0; 4], Some(DEADLINE)).unwrap();
-            assert!(ipc::answer(&caller, |_| unreachable!()).is_err());
+            assert!(ipc::answer(&caller, |_, _| unreachable!()).is_err());
         });
     }
 }

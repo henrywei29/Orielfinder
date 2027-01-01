@@ -1057,8 +1057,12 @@ fn run_window(
 
         if spec.tool.is_none() {
             stall_watch::monitor(spec.no, hwnd, shared);
+            downloads::first_frame(hwnd);
         }
         if spec.primary {
+            if let Some(host) = &cli.download_site {
+                downloads::open_for_site(hwnd, host.clone());
+            }
             let requested = hub::request_tray(startup.then_some(hwnd));
             if startup && !requested {
                 tray::finish_startup(hwnd, false);

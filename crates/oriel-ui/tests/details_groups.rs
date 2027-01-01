@@ -31,7 +31,7 @@ fn grouped() -> Harness<Details> {
 }
 
 #[test]
-fn group_headers_take_rows_and_never_hit_or_focus() {
+fn group_headers_take_rows_and_never_target_files() {
     let mut d = grouped();
     // Groups: "#" (9.txt), "A" (a1, a2), "B" (b1, b2).
     assert_eq!(d.m.indices, [3, 1, 4, 2, 0]);
@@ -53,9 +53,9 @@ fn group_headers_take_rows_and_never_hit_or_focus() {
     assert_eq!(d.m.selection.focus, Some(4));
     d.v.key_move(&mut d.m, Move::Down, false, false);
     assert_eq!(d.m.selection.focus, Some(2), "skips the B header");
-    // A header click clears like a blank click.
-    d.v.select_pointer(&mut d.m, 50.0, y(5), false, false);
-    assert!(d.m.selection.selected.is_empty());
+    // The pane routes a header press before file selection.
+    assert_eq!(d.v.group_header_at(50.0, y(5)), Some(2));
+    assert_eq!(d.v.item_at(&d.m, 50.0, y(5)), None);
     assert_eq!(d.v.visible_range(&d.m), 0..5);
     let cell = d.v.cell_rect(&d.m, 3).unwrap();
     assert_eq!(cell[1], 6.0 * row);

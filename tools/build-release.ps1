@@ -62,6 +62,7 @@ $oldTemp = $env:TEMP
 $oldTmp = $env:TMP
 $oldFlagsX64 = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS
 $oldFlagsX86 = $env:CARGO_TARGET_I686_PC_WINDOWS_MSVC_RUSTFLAGS
+$oldHelperHash = $env:ORIEL_KEYHELPER_SHA256
 try {
     $toml = Get-Content -LiteralPath "$root\Cargo.toml" -Raw -Encoding UTF8
     if ($toml -cnotmatch '(?m)^\[workspace\.package\]\s*$([^\[]*)' -or
@@ -115,7 +116,13 @@ try {
     $env:CARGO_TARGET_I686_PC_WINDOWS_MSVC_RUSTFLAGS = if (Test-Path -LiteralPath $x86Sysroot) { "$flags --sysroot=$x86Sysroot" } else { $flags }
 
     # Dedicated Cargo directory: Release and Dev have identical Cargo filenames.
-    & cargo build --release --locked --offline -j 6 -p oriel-app -p oriel-thumbhost -p oriel-pdfhost -p oriel-officehost -p oriel-filedlg-proxy --features release --target-dir $target
+    & cargo build --release --locked --offline -p oriel-keyhelper --features release --target-dir $target
+    if ($LASTEXITCODE -ne 0) { throw 'Release keyboard helper build failed.' }
+    $helper = "$target\release\$($identityMap.keyHelper.Cargo)"
+    Assert-StaticCrt $helper
+    $helperHash = (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash
+    $env:ORIEL_KEYHELPER_SHA256 = $helperHash
+    & cargo build --release --locked --offline -j 6 -p oriel-app -p oriel-thumbhost -p oriel-browserhost -p oriel-pdfhost -p oriel-officehost -p oriel-filedlg-proxy --features release --target-dir $target
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
     & cargo build --release --locked --offline -p oriel-filedlg-proxy --features release --target i686-pc-windows-msvc --target-dir $target
     if ($LASTEXITCODE -ne 0) { throw 'Release x86 file dialog proxy build failed.' }
@@ -151,6 +158,9 @@ try {
     Copy-Item -LiteralPath "$target\release\$($identityMap.proxy.Cargo)" -Destination (Join-Path $payload $identityMap.proxy.Release)
     Copy-Item -LiteralPath "$target\$($identityMap.proxy32.Cargo)" -Destination (Join-Path $payload $identityMap.proxy32.Release)
     $main = Join-Path $payload $identityMap.bins[0].Release
+    $helperDest = Join-Path $payload $identityMap.keyHelper.Release
+    Copy-CheckedFile $helper $helperDest $helperHash
+    Assert-KeyHelperPair $main $helperDest $helperHash
     $short = $head.Substring(0, 9)
     if (-not [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($main)).Contains($short)) {
         if (-not $Rehearsal) { throw "Embedded git hash does not match HEAD: $short" }
@@ -197,6 +207,7 @@ try {
         "/DHubClass=$($release.hub_class)", "/DExitMessage=$($release.exit_for_update)",
         "/DThumbsExe=$($identityMap.bins[1].Release)", "/DPdfExe=$($identityMap.bins[2].Release)",
         "/DOfficeExe=$($identityMap.bins[3].Release)",
+        "/DBrowserExe=$($identityMap.bins[4].Release)",
         "/DArchivePrefix=$($release.archive_staging_prefix)", "/DArchiveOpen=$($release.archive_open_dir)",
         "/DArchivePreview=$($release.archive_preview_dir)"
     )
@@ -223,6 +234,7 @@ finally {
     $env:TMP = $oldTmp
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = $oldFlagsX64
     $env:CARGO_TARGET_I686_PC_WINDOWS_MSVC_RUSTFLAGS = $oldFlagsX86
+    $env:ORIEL_KEYHELPER_SHA256 = $oldHelperHash
     Pop-Location
     if ($Rehearsal) { Write-Warning '*** 演练包，不可发布 ***' }
 }

@@ -66,12 +66,16 @@ impl View {
         }
         for (i, row) in self.rows.iter().enumerate() {
             let c = &self.categories[row.category];
-            if !c.collapse.visible() {
+            if row.rect[1] >= c.bottom {
                 continue;
             }
             let r = self.translated(row.rect, false);
-            if r[3] < self.frame[1] || r[1] > self.frame[3] {
+            let clip = self.translated(c.clip(row.rect), false);
+            if clip[3] <= self.frame[1] || r[1] >= self.frame[3] {
                 continue;
+            }
+            if clip != r {
+                frame.clip(clip);
             }
             let a = c.collapse.opacity;
             if i % 2 == 1 {
@@ -152,6 +156,9 @@ impl View {
                     false,
                 );
             }
+            if clip != r {
+                frame.unclip();
+            }
         }
         if self.editor.prompt.is_some() {
             frame.fill(self.frame, p.scrim_modal);
@@ -174,6 +181,10 @@ impl View {
             let r = self.translated(b.rect, self.editor.prompt.is_some());
             if r[3] < self.frame[1] || r[1] > self.frame[3] {
                 continue;
+            }
+            let clip = self.button_rect(b);
+            if clip != b.rect {
+                frame.clip(self.translated(clip, false));
             }
             let a = if matches!(b.action, Action::Category(_)) {
                 1.
@@ -234,6 +245,9 @@ impl View {
             }
             if v.focused {
                 frame.rounded_outline(r, 4., p.focus_stroke_width, p.focus_visual);
+            }
+            if clip != b.rect {
+                frame.unclip();
             }
         }
         if let Some(t) = &self.status_text {

@@ -4,6 +4,9 @@
 pub(super) enum Keys {
     #[default]
     Idle,
+    // The other hook may have swallowed the original E-down. Until we
+    // see a new Win press or E-up, a Win+E could still be a repeat.
+    Handoff,
     Passed,
     Swallowed,
 }
@@ -18,13 +21,21 @@ pub(super) struct Modifiers {
 }
 
 impl Keys {
+    pub fn win_down(&mut self) {
+        if *self == Self::Handoff {
+            *self = Self::Idle;
+        }
+    }
+
     pub fn e_down(&mut self, held: Modifiers, post: impl FnOnce() -> bool) -> bool {
         // Recheck even on repeats: we could have missed BOTH releases.
         if !(held.left_win || held.right_win) || held.ctrl || held.alt || held.shift {
             *self = Self::Passed;
             return false;
         }
-        if *self == Self::Idle {
+        if *self == Self::Handoff {
+            *self = Self::Swallowed;
+        } else if *self == Self::Idle {
             *self = if post() {
                 Self::Swallowed
             } else {
@@ -42,8 +53,46 @@ impl Keys {
 // This tag lets the hook recognize keystrokes we send ourselves.
 pub(super) const MASK_TAG: usize = u32::from_be_bytes(*b"OREL") as usize;
 
+pub(crate) fn mask_start_menu() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    // PowerToys HotkeyManager uses a single unmapped key-up. No Ctrl gesture
+    // and no matching release to lose if the foreground changes.
+    let mask = INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(0xff),
+                dwFlags: KEYEVENTF_KEYUP,
+                dwExtraInfo: MASK_TAG,
+                ..Default::default()
+            },
+        },
+    };
+    // SAFETY: Windows copies this one stack input during the call.
+    unsafe { SendInput(&[mask], size_of::<INPUT>() as i32) };
+}
+
 pub(super) fn is_candidate(vk: u32, extra: usize, live: bool) -> bool {
     live && extra != MASK_TAG && vk == u32::from(b'E')
+}
+
+pub(super) fn is_win_down(vk: u32, up: bool) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_RWIN};
+    !up && (vk == u32::from(VK_LWIN.0) || vk == u32::from(VK_RWIN.0))
+}
+
+pub(super) fn modifiers() -> Modifiers {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    // E itself has not yet changed asynchronous state. Only query OTHER keys.
+    // SAFETY: no pointers. A missing/inaccessible Win key reads as up.
+    let down = |vk: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0;
+    Modifiers {
+        left_win: down(VK_LWIN),
+        right_win: down(VK_RWIN),
+        ctrl: down(VK_CONTROL),
+        alt: down(VK_MENU),
+        shift: down(VK_SHIFT),
+    }
 }
 
 #[cfg(test)]
@@ -91,6 +140,36 @@ mod tests {
             assert!(!keys.e_down(held, || panic!()));
             assert!(!keys.e_down(win(), || panic!()));
             assert!(!keys.e_up());
+        }
+    }
+
+    #[test]
+    fn holding_win_e_across_a_handoff_does_not_open_twice() {
+        let mut first = Keys::Idle;
+        assert!(first.e_down(win(), || true));
+        // The first hook swallowed E, so the next one never saw the down.
+        let mut next = Keys::Handoff;
+        assert!(next.e_down(win(), || panic!("auto-repeat opened a second window")));
+        assert!(next.e_up());
+        assert!(next.e_down(win(), || true));
+    }
+
+    #[test]
+    fn handoff_preserves_plain_e_and_a_fresh_win_press() {
+        let mut keys = Keys::Handoff;
+        assert!(!keys.e_down(Modifiers::default(), || panic!()));
+        assert!(!keys.e_up());
+        for vk in [0x5b, 0x5c] {
+            assert!(is_win_down(vk, false));
+            assert!(!is_win_down(vk, true));
+            let mut keys = Keys::Handoff;
+            keys.win_down();
+            let mut posted = false;
+            assert!(keys.e_down(win(), || {
+                posted = true;
+                true
+            }));
+            assert!(posted);
         }
     }
 

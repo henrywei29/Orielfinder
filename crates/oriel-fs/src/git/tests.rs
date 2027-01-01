@@ -1,6 +1,100 @@
 use super::*;
 
 #[test]
+fn git_display_cached_logs_follow_language_and_reject_bad_records() {
+    static CACHE: LazyLock<Discovery> = LazyLock::new(Discovery::default);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let folder = root.join("src");
+    let mut service = Service::new(Control::new(), |_| {});
+    service.discovery = &CACHE;
+    service.repos.put(
+        key(&folder),
+        Some(Repo {
+            root: root.into(),
+            git_dir: root.join(".git"),
+            common_dir: root.join(".git"),
+        }),
+    );
+    service.fake_git = Some(|args| {
+        let has = |s: &str| args.iter().any(|arg| arg == s);
+        if has("status") {
+            return if has("-sb") { "## main\0" } else { "" };
+        }
+        if has("-1") {
+            assert!(has("--format=%ct%x00%s%x00%an"));
+            return if has("src/bad") {
+                "bad\0hidden\0fixture\n"
+            } else if has("src/incomplete") {
+                "42\0hidden\n"
+            } else {
+                "4102444800\0a|b\0fixture|author\n"
+            };
+        }
+        assert!(has("--format=%h|%ct|%s"));
+        if has("--") {
+            "abcdef1|4102444800|a|b\nabcdef2|bad|hidden\n|42|hidden\nmissing\n"
+        } else {
+            "abcdef3|4102444800|root\n"
+        }
+    });
+    let bar = service.bar(&folder).unwrap().unwrap();
+    assert_eq!(bar.folder_commits.len(), 1);
+    assert_eq!(bar.flyout(Lang::En)[1], "abcdef1  just now\n  a|b");
+    assert_eq!(bar.flyout(Lang::ZhHans)[2], "abcdef3  刚刚\n  root");
+    let file = service.last_commit(&folder.join("ok")).unwrap().unwrap();
+    assert_eq!(file.subject, "a|b");
+    assert_eq!(file.author, "fixture|author");
+    assert_eq!(file.text(Lang::En), "just now · a|b · fixture|author");
+    assert_eq!(file.text(Lang::ZhHans), "刚刚 · a|b · fixture|author");
+    assert!(service.last_commit(&folder.join("bad")).unwrap().is_none());
+    assert!(service
+        .last_commit(&folder.join("incomplete"))
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn git_display_time_boundaries_and_plurals() {
+    let day = 86_400;
+    let now = 1000 * day;
+    for (age, expected) in [
+        (0, "just now"),
+        (59, "just now"),
+        (60, "1 minute ago"),
+        (120, "2 minutes ago"),
+        (3599, "59 minutes ago"),
+        (3600, "1 hour ago"),
+        (7200, "2 hours ago"),
+        (day - 1, "23 hours ago"),
+        (day, "1 day ago"),
+        (3 * day, "3 days ago"),
+        (30 * day - 1, "29 days ago"),
+        (30 * day, "1 month ago"),
+        (60 * day, "2 months ago"),
+        (365 * day - 1, "12 months ago"),
+        (365 * day, "1 year ago"),
+        (730 * day, "2 years ago"),
+    ] {
+        assert_eq!(relative_time(Lang::En, now - age, now), expected);
+    }
+    assert_eq!(relative_time(Lang::En, now + 1, now), "just now");
+    assert_eq!(relative_time(Lang::ZhHans, 0, 3 * day), "3 天前");
+    assert_eq!(relative_time(Lang::Pl, 0, 22 * 60), "22 minuty temu");
+    assert_eq!(relative_time(Lang::Pl, 0, 12 * 60), "12 minut temu");
+    for lang in Lang::ALL {
+        for age in [0, 60, 3600, day, 30 * day, 365 * day] {
+            for count in [1, 2, 5] {
+                let text = relative_time(lang, 0, age * count);
+                assert!(!text.is_empty() && !text.contains("{0}"));
+                if lang != Lang::En {
+                    assert_ne!(text, relative_time(Lang::En, 0, age * count));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn xy_table_including_conflict_and_worktree_precedence() {
     for (xy, expected) in [
         (b" M", State::Modified),
@@ -363,6 +457,13 @@ fn real_repo_service_status_cache_invalidation_worktree_detection_and_large_inde
             .subject,
         "fixture"
     );
+    assert!(bar.commits[0].when.parse::<u64>().is_ok());
+    assert_eq!(bar.folder_commits[0].when, bar.commits[0].when);
+    let file = service
+        .last_commit(&f.root.join("sub/tracked.txt"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(file.when, bar.commits[0].when);
     assert_eq!(
         service
             .last_commit(&f.root.join("sub/a[1].txt"))

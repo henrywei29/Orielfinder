@@ -151,6 +151,17 @@ impl SettingSpec {
                 value
             }
             Kind::Json { validate } if validate(&value) => {
+                if self.key == super::KEY_DOWNLOAD_RULES_JSON {
+                    // Imports also pass here. Never persist credentials or URL paths.
+                    return crate::download_rules::Rules::from_value(&value)
+                        .to_json()
+                        .into();
+                }
+                if self.key == super::KEY_DOWNLOAD_EXCLUDED_JSON {
+                    return crate::download_rules::ExcludedSites::from_value(&value)
+                        .to_json()
+                        .into();
+                }
                 if matches!(self.default, DefaultValue::Str(_)) && !value.is_string() {
                     Value::String(value.to_string())
                 } else {
@@ -161,6 +172,13 @@ impl SettingSpec {
         }
     }
 }
+#[test]
+fn verify_after_copy_defaults_off_and_is_backed_up() {
+    let spec = find("VerifyAfterCopy").unwrap();
+    assert_eq!(spec.default_value(), Value::Bool(false));
+    assert!(spec.backup);
+}
+
 pub fn find(key: &str) -> Option<&'static SettingSpec> {
     SETTINGS
         .iter()
@@ -426,6 +444,7 @@ pub static SETTINGS: &[SettingSpec] = &[
     i!("PreviewZoomModifier", 0, 0, 2, [], Instant, true),
     b!("ShelfSaveEnabled", true, NextUse, true),
     b!("SkipOfficeTemporaryFilesDuringCopy", true, NextUse, true),
+    b!("VerifyAfterCopy", false, NextUse, true),
     b!("MinimizeToTray", CURRENT.closes_to_tray, Instant, true),
     b!("StartupShowWindow", false, NextUse, true),
     // The program the logon task was created for; only this PC's registration.
@@ -695,6 +714,14 @@ pub static SETTINGS: &[SettingSpec] = &[
     j!("IndexExcludedPathsJson", "[]", paths, Instant, false),
     b!("SearchWindowEnabled", false, Instant, true),
     t!("SearchWindowShortcut", "DoubleCtrl", [], Instant, true),
+    t!(
+        "SearchWindowShortcutMode",
+        "Single",
+        ["Single", "Both", "None"],
+        Instant,
+        true
+    ),
+    t!("SearchWindowLastShortcut", "", [], Instant, true),
     b!("SearchWindowIgnoreFullscreen", true, Instant, true),
     j!("SearchWindowPosition", "", valid_position, Instant, true),
     j!(
@@ -709,6 +736,24 @@ pub static SETTINGS: &[SettingSpec] = &[
     j!("SearchWindowWebJson", "", usual_or_own, NextUse, true),
     j!("SearchWindowCommandsJson", "", usual_or_own, NextUse, true),
     j!("SearchWindowActionsJson", "", usual_or_own, NextUse, true),
+    // Download rules and their global switch.
+    j!("DownloadRulesJson", "[]", usual_or_own, Instant, true),
+    b!("DownloadRulesEnabled", false, Instant, true),
+    b!("DownloadTakeover", false, Instant, true),
+    j!("DownloadTakeoverExcludedJson", "[]", array, Instant, true),
+    // Completed download organization tasks, in days.
+    i!("DownloadHistoryDays", 7, 1, 90, [], Instant, true),
+    // Built-in downloader. A zero byte rate is unlimited.
+    i!("DownloaderMaxActive", 10, 1, 10, [], Instant, true),
+    i!(
+        "DownloaderSpeedLimit",
+        0,
+        0,
+        9_007_199_254_740_991,
+        [],
+        Instant,
+        true
+    ),
     j!("SearchFiltersJson", "", usual_or_own, NextUse, true),
     s!(
         "RecentItemsJson",

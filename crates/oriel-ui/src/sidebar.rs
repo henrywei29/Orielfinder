@@ -1,7 +1,9 @@
 //! Sidebar layout and event rules in window DIPs, with no HWND dependencies.
 
+use crate::demo::{ADDRESS_BUTTON_DIP, ADDRESS_ROW_DIP, TAB_ROW_DIP};
 use crate::geometry::Rect;
 pub use oriel_core::sidebar_arrangement::Section;
+use oriel_core::tags::DOT_COLORS;
 use oriel_ops::jobs::JobSpec;
 use std::path::PathBuf;
 
@@ -12,6 +14,7 @@ pub const SPLITTER: f32 = 6.0;
 /// Total width of the icon rail that replaces the collapsed sidebar.
 pub const RAIL: f32 = 56.0;
 pub(crate) const RAIL_ROW: f32 = 38.0;
+pub(crate) const HEADER_ROWS: [f32; 2] = [TAB_ROW_DIP, TAB_ROW_DIP + ADDRESS_ROW_DIP];
 /// Dots are smaller than icons, so seven of them in a column should not fill
 /// the icon bar.
 pub(crate) const RAIL_LABEL_ROW: f32 = 28.0;
@@ -215,6 +218,7 @@ pub struct EntrySlot {
 /// same `rows`, so they can never disagree about what is where.
 #[derive(Clone)]
 pub struct SidebarLayout {
+    header_rows: [f32; 2],
     /// The icon bar or the panel with the names beside the same icons.
     rail: bool,
     row_scale: f32,
@@ -233,6 +237,21 @@ pub struct SidebarLayout {
 
 const ENTRY_HEIGHT: f32 = 26.;
 const HEADER_HEIGHT: f32 = 24.;
+
+// The splitter shares the sidebar background. Align the outside edges of
+// the dots with the row icons, 12 DIPs from the visible edges.
+fn dot_position(width: f32, count: usize, index: usize) -> Option<(f32, f32)> {
+    if index >= count {
+        return None;
+    }
+    let panel = width + SPLITTER;
+    if count == 1 {
+        return Some((panel / 2., panel));
+    }
+    let inset = 12. + 6.;
+    let step = (panel - 2. * inset) / (count - 1) as f32;
+    Some((inset + step * index as f32, step))
+}
 
 impl SidebarLayout {
     pub fn compute_scaled(
@@ -328,6 +347,7 @@ impl SidebarLayout {
         let max_scroll = (content + separator + bin_height - (bottom - top)).max(0.);
         let scroll = scroll.clamp(0.0, max_scroll);
         Self {
+            header_rows: HEADER_ROWS,
             rail: false,
             row_scale: 1.,
             viewport: [0.0, top, width, bottom],
@@ -353,6 +373,18 @@ impl SidebarLayout {
         show: Show,
         groups: &[Group],
         row_scale: f32,
+    ) -> Self {
+        Self::rail_for_rows(width, height, scroll, show, groups, row_scale, HEADER_ROWS)
+    }
+
+    pub(crate) fn rail_for_rows(
+        width: f32,
+        height: f32,
+        scroll: f32,
+        show: Show,
+        groups: &[Group],
+        row_scale: f32,
+        header_rows: [f32; 2],
     ) -> Self {
         let width = width.max(RAIL);
         let scale = row_scale.max(1.);
@@ -384,16 +416,22 @@ impl SidebarLayout {
                 content += row_height;
             }
         }
-        let top = 49. * scale;
+        let line = if show.home {
+            header_rows[1]
+        } else {
+            header_rows[0]
+        };
+        let top = line + 1.;
         let bottom_line = (height - pitch - 9.).max(0.);
         let group_line = show.bin.then_some(bottom_line - pitch - 10.);
         let bottom = group_line.unwrap_or(bottom_line).max(top);
         let max_scroll = (content - (bottom - top)).max(0.);
         Self {
+            header_rows,
             rail: true,
             row_scale: scale,
             viewport: [0., top, width, bottom],
-            header_line: Some(top - 1.),
+            header_line: Some(line),
             group_line,
             bottom_line,
             scroll: scroll.clamp(0., max_scroll),
@@ -459,9 +497,16 @@ impl SidebarLayout {
         }
     }
     fn rail_button(&self, item: SideHit) -> Option<[f32; 4]> {
+        let [tabs, address] = self.header_rows;
+        let button = |y: f32| {
+            let l = (RAIL - ADDRESS_BUTTON_DIP) / 2.;
+            let t = y - ADDRESS_BUTTON_DIP / 2.;
+            [l, t, l + ADDRESS_BUTTON_DIP, t + ADDRESS_BUTTON_DIP]
+        };
         let cell = |y: f32| [8., y, self.viewport[2] - 8., y + RAIL_ROW * self.row_scale];
         match item {
-            SideHit::Toggle => Some([14., 12. * self.row_scale, 42., 40. * self.row_scale]),
+            SideHit::Toggle => Some(button(tabs / 2.)),
+            SideHit::Home if self.show.home => Some(button((tabs + address) / 2.)),
             SideHit::Bin => Some(cell(self.group_line? + 5.)),
             SideHit::Settings => Some(cell(self.bottom_line + 5.)),
             _ => None,
@@ -488,9 +533,10 @@ impl SidebarLayout {
                 let [l, t, r, b] = row(12. * scale, 28.);
                 Some([l, t, r - 32., b])
             }
-            TagDot(i) if self.show.home && self.show.dots && i < 8 => {
-                let w = self.viewport[2] / 8.;
-                Some([w * i as f32, 42. * scale, w * (i + 1) as f32, 68. * scale])
+            TagDot(i) if self.show.home && self.show.dots => {
+                let (x, step) = dot_position(self.viewport[2], DOT_COLORS.len(), i)?;
+                let half = (step / 2.).min(12.);
+                Some([x - half, 42. * scale, x + half, 68. * scale])
             }
             Bin if self.show.bin => {
                 let top = self.content_y(0.);
@@ -540,19 +586,12 @@ impl SidebarLayout {
             return on_bin.then_some(Bin);
         }
         if self.rail {
-            return [Toggle, Bin, Settings].into_iter().find(contains);
+            return [Toggle, Home, Bin, Settings].into_iter().find(contains);
         }
-        [
-            Toggle,
-            Home,
-            TagDot((x / (self.viewport[2] / 8.)).floor() as usize),
-            Help,
-            Log,
-            Workspace,
-            Settings,
-        ]
-        .into_iter()
-        .find(contains)
+        [Toggle, Home, Help, Log, Workspace, Settings]
+            .into_iter()
+            .chain((0..DOT_COLORS.len()).map(TagDot))
+            .find(contains)
     }
 
     pub fn visible_sections(&self) -> impl Iterator<Item = Section> + '_ {

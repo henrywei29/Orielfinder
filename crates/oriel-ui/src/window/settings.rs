@@ -253,6 +253,9 @@ fn broadcasts() -> &'static Mutex<Broadcasts> {
     STATE.get_or_init(Mutex::default)
 }
 pub(super) fn publish(change: ChangeRecord) {
+    if downloads::affects(&change.keys) {
+        hub::post(downloads::RELOAD);
+    }
     if change.keys.iter().any(|key| key == "ExplorerTakeover") {
         explorer::cancel_pending();
     }

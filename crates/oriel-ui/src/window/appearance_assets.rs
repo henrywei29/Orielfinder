@@ -64,6 +64,19 @@ pub(crate) fn chrome_font(base: f32) -> f32 {
 pub(crate) fn has_icon_pack() -> bool {
     ICON.with(|i| i.borrow().is_some())
 }
+pub(super) fn file_glyph(ext: &str) -> &'static str {
+    match ext.to_ascii_lowercase().as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" => "\u{eb9f}",
+        "mp4" | "mkv" | "avi" | "mov" => "\u{e714}",
+        "wav" | "mp3" | "flac" | "m4a" => "\u{e8d6}",
+        "zip" | "rar" | "7z" | "tar" | "gz" => "\u{f012}",
+        "pdf" => "\u{ea90}",
+        "txt" | "md" | "doc" | "docx" => "\u{e8a5}",
+        "rs" | "cpp" | "cs" | "js" | "html" | "json" => "\u{e943}",
+        _ => "\u{e7c3}",
+    }
+}
+
 pub(crate) fn file_icon(
     frame: &Frame<'_>,
     extension: &[u16],

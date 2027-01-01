@@ -5,6 +5,10 @@ use super::*;
 // A second window opened by a repeated click is in front until its own HIDE.
 const SETTLE: Duration = Duration::from_millis(300);
 
+// Nobody can aim at a window this soon after it appears. A click or key press
+// right then was meant for the application before it.
+const REACTION: Duration = Duration::from_millis(150);
+
 #[derive(Default)]
 pub(super) struct Front {
     known: Vec<u32>,
@@ -46,12 +50,16 @@ impl Candidate {
     // Once hidden, a repeated click or key press no longer returns Explorer.
     pub(super) fn check_input(&self) -> Check<()> {
         let result = self.input.get().check();
-        if let Ok(next) = result {
-            self.input.set(next);
-        } else if self.covered.is_none() {
-            return result.map(|_| ()).map_err(|reason| (reason, 0));
-        } else if let Some((next, _)) = Input::read() {
-            self.input.set(next);
+        match result {
+            Ok(next) => self.input.set(next),
+            Err(reason) if self.covered.is_none() && self.shown.elapsed() >= REACTION => {
+                return Err((reason, 0));
+            }
+            Err(_) => {
+                if let Some((next, _)) = Input::read() {
+                    self.input.set(next);
+                }
+            }
         }
         // Oriel already shows the archive. Where the user goes next is irrelevant.
         if self.covered.is_none() || self.lease.displayed.get().is_some() {

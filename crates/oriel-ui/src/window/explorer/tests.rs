@@ -126,7 +126,7 @@ fn bug068_opening_the_same_archive_again_keeps_the_hidden_window_ours() {
     expect_hide.store(true, Ordering::Release);
     events.hidden(7, 11);
     assert!(live.load(Ordering::Acquire));
-    // And again, long after the one second for an automatic SHOW.
+    // And again, long after the automatic SHOW of a new window.
     assert!(events.opened_again(7, (10, 11)).is_some());
     live.store(false, Ordering::Release);
     assert!(events.opened_again(7, (10, 11)).is_none(), "given back");
@@ -362,13 +362,13 @@ fn bug054_fresh_show_after_our_hide_keeps_only_the_original_lease_once() {
         assert_eq!(r.first_view.get(), Some(&42));
         r.state.store(Reshow::ARMED, Ordering::Release);
         e.hidden(7, 11);
-        assert_eq!(r.take(432), Ok(false));
+        assert_eq!(r.take(), Ok(false));
         assert!(e.shown(7, 10, 11, 433).is_none());
         assert!(
             live.load(Ordering::Acquire),
             "Shell SHOW revoked the fresh frame"
         );
-        assert_eq!(r.take(450), Ok(true));
+        assert_eq!(r.take(), Ok(true));
         e.births[&7].expect_hide.store(true, Ordering::Release);
         e.hidden(7, 11);
         assert!(e.shown(7, 10, 11, 470).is_none());
@@ -400,7 +400,7 @@ fn bug054_fresh_reshow_rejects_missing_hide_changes_duplicates_and_late_events()
             _ => {}
         }
         let pid = if case == "identity" { 12 } else { 10 };
-        let tick = if case == "late" { 1120 } else { 433 };
+        let tick = if case == "late" { 4120 } else { 433 };
         assert!(e.shown(7, pid, 11, tick).is_none());
         assert!(!live.load(Ordering::Acquire), "{case}");
     }
@@ -411,12 +411,12 @@ fn bug053_preloaded_reshow_keeps_original_lease_after_view_swap() {
     for event_first in [false, true] {
         let (mut e, live, r) = preloaded_after_hide();
         if !event_first {
-            assert_eq!(r.take(502), Ok(false));
+            assert_eq!(r.take(), Ok(false));
         }
         assert!(e.shown(7, 10, 11, 502).is_none());
         assert!(live.load(Ordering::Acquire), "automatic SHOW at +313 ms");
-        assert_eq!(r.take(518), Ok(true));
-        assert!(r.take(519).is_err());
+        assert_eq!(r.take(), Ok(true));
+        assert!(r.take().is_err());
         e.births[&7].expect_hide.store(true, Ordering::Release);
         e.hidden(7, 11);
         assert!(live.load(Ordering::Acquire));
@@ -446,19 +446,35 @@ fn preloaded_after_hide() -> (Events, Arc<AtomicBool>, Arc<Reshow>) {
 }
 
 #[test]
-fn bug053_preloaded_reshow_expires_at_first_snapshot_or_one_second() {
-    for tick in [502, 1189] {
+fn bug053_preloaded_reshow_ends_with_the_takeover_or_just_before_closing() {
+    for tick in [502, 4189] {
         let (mut e, live, r) = preloaded_after_hide();
         if tick == 502 {
-            assert!(r.advance(Reshow::ARMED, Reshow::CLOSED));
+            assert!(r.stop());
         }
         assert!(e.shown(7, 10, 11, tick).is_none());
         assert!(!live.load(Ordering::Acquire));
-        assert!(r.take(tick).is_err());
     }
-    let (mut e, _, r) = preloaded_after_hide();
+}
+
+// Measured: a busy Explorer shows its new window again 1.1 to 1.7 s after the first time.
+#[test]
+fn slow_explorer_may_show_its_new_window_again_after_more_than_a_second() {
+    for after in [1140, 1719, 3999] {
+        let (mut e, live, r) = preloaded_after_hide();
+        assert!(e.shown(7, 10, 11, 189 + after).is_none());
+        assert!(live.load(Ordering::Acquire), "+{after} ms");
+        assert_eq!(r.take(), Ok(true), "+{after} ms");
+    }
+}
+
+#[test]
+fn a_show_that_came_before_closing_asks_for_another_check() {
+    let (mut e, live, r) = preloaded_after_hide();
     assert!(e.shown(7, 10, 11, 502).is_none());
-    assert_eq!(r.take(1189), Err("reshow_late"));
+    assert!(!r.stop(), "the selection may have changed with it");
+    assert!(live.load(Ordering::Acquire));
+    assert_eq!(r.take(), Ok(true));
 }
 
 #[test]

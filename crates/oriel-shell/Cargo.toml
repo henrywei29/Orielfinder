@@ -11,6 +11,7 @@ oriel-core.workspace = true
 oriel-preview = { path = "../oriel-preview" }
 serde_json.workspace = true
 windows-core.workspace = true
+zeroize = "1.9"
 
 [dependencies.windows]
 workspace = true
@@ -49,12 +50,15 @@ features = [
     "Win32_System_Variant",
     "Win32_System_SystemServices",
     "Win32_System_IO",
+    "Win32_System_Ioctl",
     "Win32_System_LibraryLoader",
     "Win32_System_JobObjects",
     "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_UI_Controls",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
     "Win32_UI_Shell_PropertiesSystem",

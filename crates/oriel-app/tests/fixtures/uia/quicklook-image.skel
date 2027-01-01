@@ -1,4 +1,5 @@
 Window "tree-image.bmp"
   ToolBar "Command bar"
     Button "*" {Invoke}
+    Slider "*" {RangeValue}
   Image "tree-image.bmp"

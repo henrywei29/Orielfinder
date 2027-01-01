@@ -2,6 +2,21 @@ use super::*;
 use crate::pane::recycle_page::RecyclePage;
 use oriel_core::view_mode::Metrics;
 
+#[test]
+fn recycle_header_uses_the_user_sort_reset() {
+    crate::window::marquee_tests::with_pane(|owned, ctx| {
+        let mut pane = owned.as_pane();
+        pane.s.location = super::super::special::Location::RecycleBin;
+        pane.s.recycle.set_items(fake::items(100), vec![None; 100]);
+        pane.s.recycle.layout([0., 0., 1000., 260.], pane.s.metrics);
+        pane.s.recycle.bench_scroll(300.);
+        assert_eq!(pane.s.recycle.hit(60., 10.), Hit::Header(Column::Name));
+        pane.bin_press(ctx, 60., 10., 0, false);
+        assert_eq!(pane.s.recycle.scroll, 0.);
+        assert_eq!(pane.s.user_sort_revision, 1);
+    });
+}
+
 fn chord(ctrl: bool, alt: bool, shift: bool, vk: u16) -> KeyChord {
     KeyChord {
         ctrl,
@@ -242,4 +257,214 @@ fn fake_backend_flow_through_the_service_and_the_page() {
         "restored items left the selection"
     );
     assert!(service.shutdown(Duration::from_secs(1)));
+}
+
+// Never construct NativeBin. The fake can hold the STA until the test has
+// inspected progress, closed the owner or attempted a second confirmation.
+type Contents = Arc<std::sync::Mutex<Vec<oriel_shell::BinItem>>>;
+
+struct SlowBin {
+    started: mpsc::Sender<()>,
+    finish: mpsc::Receiver<Result<(), BinError>>,
+    items: Contents,
+}
+
+impl BinBackend for SlowBin {
+    fn empty(&mut self, _: isize) -> Result<(), BinError> {
+        self.started.send(()).unwrap();
+        self.finish.recv_timeout(Duration::from_secs(5)).unwrap()
+    }
+    fn enumerate(&mut self, _: &dyn Fn() -> bool) -> Result<Vec<oriel_shell::BinItem>, BinError> {
+        Ok(self.items.lock().unwrap().clone())
+    }
+    fn restore(&mut self, _: &[BinItemId]) -> Vec<oriel_shell::ItemResult> {
+        panic!("unexpected restore")
+    }
+    fn delete(&mut self, _: &[BinItemId]) -> Vec<oriel_shell::ItemResult> {
+        panic!("unexpected delete")
+    }
+    fn totals(&mut self) -> Result<oriel_shell::BinTotals, BinError> {
+        panic!("the page must not wait for a totals query")
+    }
+    fn properties(&mut self, _: &BinItemId, _: isize) -> Result<(), BinError> {
+        panic!("unexpected properties")
+    }
+}
+
+fn slow_bin(items: Contents) -> (Bin, mpsc::Receiver<()>, mpsc::Sender<Result<(), BinError>>) {
+    let (started, entered) = mpsc::channel();
+    let (release, finish) = mpsc::channel();
+    let mut bin = bin();
+    bin.factory = Some(Box::new(move || {
+        Ok(Box::new(SlowBin {
+            started,
+            finish,
+            items,
+        }))
+    }));
+    (bin, entered, release)
+}
+
+fn wait_for<T>(mut read: impl FnMut() -> Option<T>) -> T {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(value) = read() {
+            return value;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn slow_empty_keeps_progress_and_owns_the_result_after_tab_close() {
+    use crate::pane::progress::Panel;
+    use crate::workspace::PaneId;
+
+    let (mut owner, entered, release) = slow_bin(Contents::default());
+    let (mut other, _, _) = slow_bin(Contents::default());
+    let mut panel = Panel::default();
+    panel.area = [0., 0., 900., 600.];
+    let items = fake::items(3);
+    assert!(owner.remember_epoch());
+    assert!(other.remember_epoch());
+    let mut job = Emptying::begin(&mut owner, PaneId(1), &items);
+    panel.set_jobs(vec![], job.is_some(), &crate::strings::ZH);
+    assert_eq!(panel.rows[0].description, "正在清空回收站");
+    assert!(panel.animating() && !panel.any_cancellable());
+    assert!(!panel.rows[0].can_pause() && !panel.rows[0].show_pause);
+    assert!(!panel.show_cancel_all());
+    let task = job.as_ref().unwrap();
+    assert_eq!(task.before.len(), 3);
+    task.submit(0);
+    entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(emptying());
+    assert!(Emptying::begin(&mut other, PaneId(2), &items).is_none());
+    assert!(task.poll_closed_pane().is_none());
+    panel.set_jobs(vec![], true, &crate::strings::EN);
+    assert_eq!(panel.rows.len(), 1);
+    assert!(crate::window::defer_close(job.as_mut(), 1));
+    owner.shutdown();
+    release.send(Ok(())).unwrap();
+    let mut task = job.take().unwrap();
+    assert_eq!(wait_for(|| task.poll_closed_pane()), Ok(()));
+    assert!(task.elapsed() > Duration::ZERO);
+    assert_eq!(task.close, Some(1));
+    let check = task.verify();
+    drop(task);
+    assert!(!emptying());
+    assert!(wait_for(|| check.poll_closed_pane()));
+    assert!(!crate::window::defer_close(job.as_mut(), 0));
+    assert!(Emptying::begin(&mut other, PaneId(2), &items).is_none());
+    panel.set_jobs(vec![], false, &crate::strings::EN);
+    assert!(!panel.visible());
+}
+
+#[test]
+fn failed_empty_keeps_the_page_until_the_fresh_listing_arrives() {
+    let (mut bin, entered, release) = slow_bin(Arc::new(std::sync::Mutex::new(fake::items(1))));
+    let mut page = RecyclePage::default();
+    page.set_items(fake::items(3), vec![]);
+    bin.service().empty(0);
+    entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    release.send(Err(BinError::Failed(-7))).unwrap();
+    let result = wait_for(|| bin.service().take_results().pop());
+    assert!(matches!(
+        result,
+        BinEvent::Emptied(Err(BinError::Failed(-7)))
+    ));
+    bin.after_empty(&mut page, false, true);
+    assert_eq!(page.items.len(), 3);
+    let BinEvent::Listing { items, .. } = wait_for(|| bin.service().take_results().pop()) else {
+        panic!("missing reload")
+    };
+    assert_eq!(items.len(), 1);
+}
+
+#[test]
+fn two_bin_windows_clear_old_rows_and_only_accept_the_new_generation() {
+    let old = fake::items(2);
+    let shared = Arc::new(std::sync::Mutex::new(old.clone()));
+    let (mut owner, entered, release) = slow_bin(shared.clone());
+    let (mut other, _, _) = slow_bin(shared.clone());
+    let stale = other.service().enumerate();
+    owner.service().empty(0);
+    entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    let mut arrival = old[0].clone();
+    arrival.id = id(99); // Same name as a deleted item, different Shell identity.
+    *shared.lock().unwrap() = vec![arrival.clone()];
+    release.send(Ok(())).unwrap();
+    assert!(matches!(
+        wait_for(|| owner.service().take_results().pop()),
+        BinEvent::Emptied(Ok(()))
+    ));
+
+    let ids = old.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
+    for (window, before) in [(&mut owner, Some(ids)), (&mut other, None)] {
+        let mut page = RecyclePage::default();
+        page.set_items(old.clone(), vec![]);
+        let check = before.map(|ids| {
+            EmptyCheck::start(window.worker().clone(), crate::workspace::PaneId(1), ids)
+        });
+        window.after_empty(&mut page, true, check.is_none());
+        assert!(page.items.is_empty() && page.loaded);
+        let events = wait_for(|| {
+            let events = window.service().take_results();
+            (!events.is_empty()).then_some(events)
+        });
+        let [BinEvent::Listing {
+            generation, items, ..
+        }] = events.as_slice()
+        else {
+            panic!("expected just the fresh listing")
+        };
+        assert!(*generation > stale);
+        if let Some(check) = check {
+            assert_eq!(check.outcome(&events[0]), Some(true));
+        }
+        page.set_items(items.clone(), vec![]);
+        assert_eq!(page.items[0].id, arrival.id);
+    }
+}
+
+#[test]
+fn partial_empty_is_checked_even_after_leaving_the_bin() {
+    let mut window = bin();
+    window.factory = Some(Box::new(|| {
+        Ok(Box::new(fake::FakeBin {
+            items: fake::items(1),
+        }))
+    }));
+    let check = EmptyCheck::start(
+        window.worker().clone(),
+        crate::workspace::PaneId(1),
+        vec![id(0)],
+    );
+    window.shutdown();
+    assert!(!wait_for(|| check.poll_closed_pane()));
+}
+
+#[test]
+fn partial_empty_reports_a_surviving_identity_even_after_shell_success() {
+    let mut window = bin();
+    window.factory = Some(Box::new(|| {
+        Ok(Box::new(fake::FakeBin {
+            items: fake::items(1),
+        }))
+    }));
+    let mut page = RecyclePage::default();
+    page.set_items(fake::items(2), vec![]);
+    let check = EmptyCheck::start(
+        window.worker().clone(),
+        crate::workspace::PaneId(1),
+        vec![id(0), id(1)],
+    );
+    window.after_empty(&mut page, true, false);
+    let event = wait_for(|| window.service().take_results().pop());
+    assert_eq!(check.outcome(&event), Some(false));
+    let BinEvent::Listing { items, .. } = event else {
+        panic!("missing reload")
+    };
+    page.set_items(items, vec![]);
+    assert_eq!(page.items.len(), 1);
 }

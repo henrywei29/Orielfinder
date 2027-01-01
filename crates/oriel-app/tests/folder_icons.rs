@@ -174,7 +174,7 @@ fn the_open_dialog_shows_the_same_icons() {
     let dialog = picker::Picker::open(&fixture, &fixture.folder);
     park(dialog.hwnd);
     let [in_sidebar] = wait_for(dialog.hwnd, CYAN, [16]);
-    let [in_list] = wait_for(dialog.hwnd, MAGENTA, [20]);
+    let [in_list] = wait_for(dialog.hwnd, MAGENTA, [16]);
     assert!(in_sidebar.left < in_list.left);
     dialog.cancel();
     drop(client);

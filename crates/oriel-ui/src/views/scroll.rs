@@ -165,6 +165,45 @@ impl Axis {
     }
 }
 
+pub(crate) fn bar_thickness(scale: f32) -> f32 {
+    (14.0 * scale).round()
+}
+
+pub(crate) enum BarPress {
+    Grab(f32),
+    Page(f32),
+}
+
+/// The body excludes the header and both tracks. Keep the corner out of both bars.
+pub(crate) fn list_bars(
+    rect: [f32; 4],
+    body: [f32; 4],
+    content: [f32; 2],
+    offset: [f32; 2],
+    scale: f32,
+) -> impl Iterator<Item = Bar> {
+    [false, true].into_iter().filter_map(move |horizontal| {
+        let axis = usize::from(!horizontal);
+        let viewport = (body[axis + 2] - body[axis]).max(0.0);
+        if content[axis] <= viewport {
+            return None;
+        }
+        let track = if horizontal {
+            [body[0], body[3], body[2], rect[3]]
+        } else {
+            [body[2], body[1], rect[2], body[3]]
+        };
+        Some(Bar::new(
+            track,
+            horizontal,
+            viewport,
+            content[axis],
+            offset[axis],
+            24.0 * scale,
+        ))
+    })
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Bar {
     pub track: [f32; 4],
@@ -175,6 +214,28 @@ pub fn contains(r: [f32; 4], x: f32, y: f32) -> bool {
     x >= r[0] && x < r[2] && y >= r[1] && y < r[3]
 }
 impl Bar {
+    pub(crate) fn press(&self, x: f32, y: f32) -> Option<BarPress> {
+        if !contains(self.track, x, y) {
+            return None;
+        }
+        let axis = usize::from(!self.horizontal);
+        let distance = [x, y][axis] - self.thumb[axis];
+        if contains(self.thumb, x, y) {
+            Some(BarPress::Grab(distance))
+        } else {
+            Some(BarPress::Page(distance.signum()))
+        }
+    }
+    pub(crate) fn draw(
+        &self,
+        frame: &oriel_render::Frame<'_>,
+        palette: &crate::theme::Palette,
+        scale: f32,
+    ) {
+        frame.fill(self.track.map(|v| v / scale), palette.bg_layer2.rgb);
+        frame.fill(self.thumb.map(|v| v / scale), palette.scrollbar_thumb.rgb);
+    }
+
     pub fn new(
         track: [f32; 4],
         horizontal: bool,

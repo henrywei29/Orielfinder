@@ -44,3 +44,14 @@ pub use sort::{
 pub use watch_policy::{WatchAction, WatchPolicy};
 pub use watcher::{Change, ChangeKind, WatchEvent, Watcher};
 pub mod git;
+
+fn lower_worker_priority() {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
+
+    // SAFETY: the current thread's pseudo-handle is valid for this call.
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+}

@@ -40,6 +40,10 @@ impl Picker {
         EDITED.set(false);
     }
     pub(super) fn load(&mut self, folder: PathBuf, back: bool) {
+        self.finish_rename(true);
+        self.confirm_after_load = false;
+        self.reveal = None;
+        self.after_delete = None;
         self.notice = None;
         self.found_name = None;
         self.pending = Some((folder.clone(), back));
@@ -66,6 +70,7 @@ impl Picker {
         }
     }
     pub(super) fn receive(&mut self) {
+        self.dirty |= self.model.icons.receive();
         while let Ok(update) = self.jobs.rx.try_recv() {
             self.dirty = true;
             match update {
@@ -102,6 +107,9 @@ impl Picker {
                 Update::Listing(id, folder, entries, back) if id == self.jobs.generation => {
                     self.pending = None;
                     let found_name = self.found_name.take();
+                    let reveal = self.reveal.take();
+                    let after_delete = self.after_delete.take();
+                    let confirm = std::mem::take(&mut self.confirm_after_load);
                     if let Some(entries) = entries {
                         if back {
                             self.history.pop();
@@ -116,9 +124,32 @@ impl Picker {
                         }
                         self.model.folder = folder;
                         self.model.replace(entries);
+                        if self.model.req.mode == PickerMode::PickFolders {
+                            edit::set_cue_banner(self.name.hwnd, &self.model.folder_label());
+                        }
                         self.list_axis = Default::default();
-                        if let Some(name) = found_name {
+                        if let Some(row) = after_delete {
+                            if self.model.req.mode != PickerMode::Save {
+                                self.set_name("");
+                            }
+                            if let Some(row) = self.model.focus_near(row) {
+                                self.scroll_to_row(row);
+                            }
+                        } else if let Some((name, created)) = reveal {
+                            if let Some(row) = self.model.row_named(&name) {
+                                self.select(row, false, false);
+                                self.scroll_to_row(row);
+                                if created {
+                                    self.start_rename();
+                                }
+                            } else {
+                                self.set_name(&name);
+                            }
+                        } else if let Some(name) = found_name {
                             self.choose_found(&name);
+                        }
+                        if confirm && self.renaming.is_none() {
+                            self.confirm(false);
                         }
                     } else {
                         self.notice(
@@ -128,8 +159,11 @@ impl Picker {
                         )
                     }
                 }
-                Update::Confirm(id, action) if id == self.jobs.revision => {
+                Update::Confirm(id, action) if self.confirming == Some(id) => {
                     self.confirming = None;
+                    if id != self.jobs.revision {
+                        continue;
+                    }
                     match action {
                         Action::Navigate(path) => {
                             self.set_name("");
@@ -152,10 +186,47 @@ impl Picker {
                         }
                     }
                 }
-                Update::Created(id, path, result) if id == self.jobs.generation => match result {
-                    Ok(()) => self.load(path, false),
-                    Err(e) => self.notice(e.to_string()),
-                },
+                Update::Changed(id, created, result) => {
+                    self.changing = false;
+                    match result {
+                        Ok(path) if id == self.jobs.generation => {
+                            let confirm = self.confirm_after_load;
+                            self.load(self.model.folder.clone(), false);
+                            self.reveal = path
+                                .file_name()
+                                .map(|name| (name.to_string_lossy().into_owned(), created));
+                            self.confirm_after_load = confirm && !created;
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            self.confirm_after_load = false;
+                            self.notice(e);
+                        }
+                    }
+                }
+                Update::Deleted(folder, row, failed) => {
+                    self.changing = false;
+                    let confirm = std::mem::take(&mut self.confirm_after_load);
+                    let here =
+                        self.pending.as_ref().map_or(&self.model.folder, |p| &p.0) == &folder;
+                    if here && self.model.folder == folder {
+                        if self.model.req.mode != PickerMode::Save {
+                            self.set_name("");
+                        }
+                        self.model.replace(Vec::new());
+                    }
+                    if here {
+                        self.load(folder, false);
+                        self.after_delete = Some(row);
+                        self.confirm_after_load = confirm;
+                    } else if confirm {
+                        self.confirm(false);
+                    }
+                    if failed > 0 {
+                        use oriel_core::catalogue::{current, Key};
+                        self.notice(format!("{} ({failed})", current(Key::Downloads_Recycle)));
+                    }
+                }
                 Update::Found(item) => self.go_to_found(item),
                 _ => {}
             }
@@ -184,43 +255,28 @@ impl Picker {
         // SAFETY: the address EDIT is private to this STA, shown only for inline input.
         unsafe {
             if mode == Address::Crumbs {
-                let _ = ShowWindow(self.address.hwnd, SW_HIDE);
-                edit::focus(self.hwnd, false);
+                if IsWindowVisible(self.hwnd).as_bool() {
+                    let _ = ShowWindow(self.address.hwnd, SW_HIDE);
+                    edit::focus(self.hwnd, false);
+                }
             } else {
-                let text = if mode == Address::Path {
-                    self.model.folder.to_string_lossy().into_owned()
-                } else {
-                    self.labels.new_folder.into()
-                };
-                let _ = SetWindowTextW(self.address.hwnd, &HSTRING::from(text));
-                let _ = ShowWindow(self.address.hwnd, SW_SHOWNA);
-                edit::focus(self.address.hwnd, true);
+                let text = self.model.folder.to_string_lossy();
+                let _ = SetWindowTextW(self.address.hwnd, &HSTRING::from(text.as_ref()));
+                if IsWindowVisible(self.hwnd).as_bool() {
+                    let _ = ShowWindow(self.address.hwnd, SW_SHOWNA);
+                    edit::focus(self.address.hwnd, true);
+                }
             }
         }
     }
     fn submit_address(&mut self) {
         let text = edit::text(self.address.hwnd);
         let name = text.trim();
-        if self.mode == Address::NewFolder {
-            if name.contains(['\\', '/', ':', '"'])
-                || oriel_core::file_dialog::resolve_save_file_name(name, None, &[], 1).is_err()
-            {
-                self.notice(self.labels.invalid_file_name);
-                return;
+        if let Ok(path) = oriel_fs::resolve_path(name, &self.model.folder) {
+            if self.model.req.mode == PickerMode::PickFolders {
+                self.set_name("");
+                self.model.clear_selection();
             }
-            let path = self.model.folder.join(name);
-            let id = self.jobs.generation;
-            if self
-                .jobs
-                .spawn(move || {
-                    let result = std::fs::create_dir(&path);
-                    Update::Created(id, path, result)
-                })
-                .is_err()
-            {
-                self.failure()
-            }
-        } else if let Ok(path) = oriel_fs::resolve_path(name, &self.model.folder) {
             self.load(path, false)
         } else {
             self.notice(self.labels.path_not_found.replace("{0}", name));
@@ -229,6 +285,12 @@ impl Picker {
         self.address(Address::Crumbs);
     }
     fn confirm(&mut self, list: bool) {
+        // Accept only after the requested directory has loaded. A failed load must
+        // never fall back to the previous folder or its selected child.
+        if self.changing || self.pending.is_some() {
+            self.confirm_after_load = true;
+            return;
+        }
         if list && self.model.req.mode != PickerMode::PickFolders {
             if let Some(path) = self.focused_dir() {
                 self.load(path, false);
@@ -236,6 +298,9 @@ impl Picker {
             }
         }
         let text = edit::text(self.name.hwnd);
+        if text.trim().is_empty() && self.model.req.mode != PickerMode::PickFolders {
+            return;
+        }
         let Some(paths) = self.model.targets(&text) else {
             self.notice(self.labels.invalid_file_name);
             return;
@@ -259,7 +324,10 @@ impl Picker {
         }
     }
     fn focused_dir(&self) -> Option<PathBuf> {
-        let row = self.model.focus?;
+        let row = self
+            .model
+            .focus
+            .filter(|r| self.model.selected.contains(r))?;
         if !self.model.entry(row)?.is_dir() {
             return None;
         }
@@ -343,7 +411,8 @@ impl Picker {
             WM_LBUTTONDBLCLK if on_splitter => self.resize_sidebar(None)?,
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 if on_splitter {
-                    self.dragging_splitter = Some(x - g.side[2]);
+                    self.finish_rename(true);
+                    self.dragging_splitter = Some(x - self.geo.side[2]);
                 } else {
                     self.pressed = [
                         g.ok,
@@ -354,6 +423,8 @@ impl Picker {
                         g.arrow,
                         g.native,
                         g.new_folder,
+                        g.rename,
+                        g.delete,
                         g.filter,
                     ]
                     .into_iter()
@@ -392,10 +463,29 @@ impl Picker {
     fn click(&mut self, msg: &MSG) {
         let [x, y] = self.point(msg.lParam);
         let hit = |r| scroll::contains(r, x, y);
+        if (hit(self.geo.rename) && !self.can_rename())
+            || (hit(self.geo.delete) && !self.can_delete())
+        {
+            return;
+        }
+        if self.renaming.is_some() {
+            self.finish_rename(!hit(self.geo.cancel));
+        }
+        if self.mode == Address::Path
+            && hit(self.geo.ok)
+            && self.model.req.mode == PickerMode::PickFolders
+        {
+            self.submit_address();
+            self.confirm_after_load = self.mode == Address::Crumbs && self.pending.is_some();
+            return;
+        }
         if self.mode != Address::Crumbs {
             self.address(Address::Crumbs)
         }
-        edit::focus(self.hwnd, false);
+        // SAFETY: focus only our own visible picker.
+        if unsafe { IsWindowVisible(self.hwnd) }.as_bool() {
+            edit::focus(self.hwnd, false);
+        }
         let g = &self.geo;
         if hit(g.cancel) {
             self.response = Some(PickerResponse::Cancelled)
@@ -430,7 +520,11 @@ impl Picker {
                 self.load(path.clone(), false)
             }
         } else if hit(g.new_folder) {
-            self.address(Address::NewFolder)
+            self.new_folder()
+        } else if hit(g.rename) {
+            self.start_rename()
+        } else if hit(g.delete) {
+            self.delete_selection()
         } else if hit(g.address) {
             if let Some((_, path)) = self.cache.crumbs.iter().find(|(r, _)| hit(*r)) {
                 self.load(path.clone(), false)
@@ -473,14 +567,35 @@ impl Picker {
     pub(super) fn key(&mut self, msg: &MSG) -> bool {
         let vk = VIRTUAL_KEY(msg.wParam.0 as u16);
         let (ctrl, alt, shift) = (down(VK_CONTROL), down(VK_MENU), down(VK_SHIFT));
+        if self.enter.key_down(vk.0) {
+            return true;
+        }
+        if self.renaming.is_some() {
+            if edit::composing(self.rename.hwnd) {
+                return false;
+            }
+            match vk {
+                VK_RETURN | VK_TAB | VK_ESCAPE => {
+                    if vk == VK_RETURN {
+                        self.enter.committed();
+                    }
+                    self.finish_rename(vk != VK_ESCAPE);
+                }
+                VK_A if ctrl => edit::select(self.rename.hwnd, 0, -1),
+                _ => return false,
+            }
+            return true;
+        }
         let editor = msg.hwnd == self.name.hwnd || msg.hwnd == self.address.hwnd;
         if editor && edit::composing(msg.hwnd) {
             return false;
         }
         if (ctrl && vk == VK_L) || (alt && vk == VK_D) {
             self.address(Address::Path)
+        } else if vk == VK_F2 && self.mode == Address::Crumbs {
+            self.start_rename()
         } else if ctrl && shift && vk == VK_N {
-            self.address(Address::NewFolder)
+            self.new_folder()
         } else if alt && vk == VK_N {
             self.address(Address::Crumbs);
             edit::focus(self.name.hwnd, true)
@@ -511,6 +626,11 @@ impl Picker {
                 return true;
             }
             return false;
+        } else if vk == VK_DELETE && msg.hwnd == self.hwnd && self.mode == Address::Crumbs {
+            if edit::composing(self.hwnd) {
+                return false;
+            }
+            self.delete_selection()
         } else if vk == VK_BACK {
             self.parent()
         } else if matches!(vk, VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT | VK_HOME | VK_END) {

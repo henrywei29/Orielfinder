@@ -293,6 +293,12 @@ fn general() -> Vec<Control> {
             TextKey::Settings_SkipOfficeTemporary,
             TextKey::Settings_NextCopy,
         ),
+        toggle(
+            "general.verifyAfterCopy",
+            "VerifyAfterCopy",
+            TextKey::Settings_VerifyAfterCopy,
+            TextKey::Settings_NextCopy,
+        ),
         {
             let strings = language::strings();
             let modes = [
@@ -940,5 +946,19 @@ mod tests {
                 .value(),
             Value::from(0)
         );
+    }
+    #[test]
+    fn verify_after_copy_sits_next_to_skip_office_temporary_and_defaults_off() {
+        let settings = Settings::default();
+        let mut controls = general();
+        Binding::default().load(&mut controls, &settings);
+        let skip_idx = controls
+            .iter()
+            .position(|c| c.id == "general.skipOfficeTemporary")
+            .unwrap();
+        let verify = &controls[skip_idx + 1];
+        assert_eq!(verify.id, "general.verifyAfterCopy");
+        assert_eq!(verify.binding, Some("VerifyAfterCopy"));
+        assert_eq!(verify.value(), Value::Bool(false));
     }
 }

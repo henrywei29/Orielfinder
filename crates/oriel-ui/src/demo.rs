@@ -21,6 +21,9 @@ mod multi;
 use multi::MultiHost;
 
 pub const EDIT_FONT_DIP: f32 = 13.0;
+pub(crate) const TAB_ROW_DIP: f32 = 40.;
+pub(crate) const ADDRESS_ROW_DIP: f32 = 36.;
+pub(crate) const ADDRESS_BUTTON_DIP: f32 = 28.;
 /// Classic split pane header height (05 §经典分割窗格头部 / 02 §5.2).
 pub const HEADER_DIP: f32 = 32.0;
 /// Pane header buttons (02 §5.2: 26×26).
@@ -218,7 +221,7 @@ impl Demo {
             main,
             Kind::Container,
             Layout {
-                height: Size::Fixed(40.0),
+                height: Size::Fixed(TAB_ROW_DIP),
                 ..Layout::default()
             },
             "",
@@ -228,7 +231,7 @@ impl Demo {
             main,
             Kind::Container,
             Layout {
-                height: Size::Fixed(36.0),
+                height: Size::Fixed(ADDRESS_ROW_DIP),
                 axis: Axis::Horizontal,
                 padding: 8.0,
                 padding_y: Some(4.0),
@@ -237,7 +240,10 @@ impl Demo {
             },
             "",
         );
-        let button = |tree: &mut Tree| insert(tree, toolbar, Kind::Button, fixed(28.0, 28.0), "");
+        let button = |tree: &mut Tree| {
+            let size = ADDRESS_BUTTON_DIP;
+            insert(tree, toolbar, Kind::Button, fixed(size, size), "")
+        };
         let back = button(&mut tree);
         let forward = button(&mut tree);
         let up = button(&mut tree);

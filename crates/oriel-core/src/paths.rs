@@ -36,6 +36,54 @@ impl AppPaths {
         self.data.join("settings.json")
     }
 
+    pub fn download_inbox(&self) -> PathBuf {
+        self.data.join("download-inbox")
+    }
+
+    pub fn browser_link(&self) -> PathBuf {
+        self.data.join("browser-link.json")
+    }
+
+    pub fn save_browser_link(&self, bytes: &[u8]) -> io::Result<()> {
+        fs::create_dir_all(&self.data)?;
+        crate::settings::write_atomic(&self.browser_link(), bytes)
+    }
+
+    pub fn download_state(&self) -> PathBuf {
+        self.data.join("download-state.json")
+    }
+
+    pub fn save_download_state(&self, bytes: &[u8]) -> io::Result<()> {
+        fs::create_dir_all(&self.data)?;
+        crate::settings::write_atomic(&self.download_state(), bytes)
+    }
+
+    pub fn download_tasks(&self) -> PathBuf {
+        self.data.join("download-tasks.json")
+    }
+
+    pub fn downloader_queue(&self) -> PathBuf {
+        self.data.join("downloader.json")
+    }
+
+    pub fn downloader_program(&self) -> PathBuf {
+        self.data.join("downloader-program.json")
+    }
+
+    pub fn save_downloader_program(&self, bytes: &[u8]) -> io::Result<()> {
+        fs::create_dir_all(&self.data)?;
+        crate::settings::write_atomic(&self.downloader_program(), bytes)
+    }
+
+    pub fn save_downloader_queue(&self, bytes: &[u8]) -> io::Result<()> {
+        crate::settings::write_atomic(&self.downloader_queue(), bytes)
+    }
+
+    pub fn save_download_tasks(&self, bytes: &[u8]) -> io::Result<()> {
+        fs::create_dir_all(&self.data)?;
+        crate::settings::write_atomic(&self.download_tasks(), bytes)
+    }
+
     pub fn favorites_snapshot(&self) -> PathBuf {
         self.data
             .join(identity::CURRENT.favorites_snapshot_file_name)

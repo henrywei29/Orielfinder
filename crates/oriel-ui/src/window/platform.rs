@@ -146,8 +146,7 @@ pub(crate) fn client_to_screen(hwnd: HWND, at: [i32; 2]) -> [i32; 2] {
     }
     [p.x, p.y]
 }
-/// Posts a message with both parameters (Dev hook: a right-button-up at a point).
-#[cfg(not(feature = "release"))]
+/// Posts two integer parameters, such as a download action and its task ID.
 pub(crate) fn post_params(hwnd: HWND, msg: u32, wparam: usize, lparam: isize) -> Result<()> {
     // SAFETY: asynchronous post of plain integers to our own window.
     unsafe { PostMessageW(hwnd, msg, WPARAM(wparam), LPARAM(lparam)) }

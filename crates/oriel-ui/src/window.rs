@@ -22,6 +22,7 @@ mod appearance;
 pub(crate) mod appearance_assets;
 mod autostart_hook;
 mod batch;
+mod caption;
 pub(crate) mod cloud;
 mod dialogs;
 pub(crate) mod folder_icons;
@@ -46,6 +47,7 @@ mod drag;
 pub(crate) mod explorer;
 mod file_dialog_picker;
 pub use file_dialog_picker::run_file_dialog_picker;
+pub(crate) mod downloads;
 mod filter;
 mod forwarding;
 mod frame;
@@ -58,10 +60,14 @@ mod hold_bench;
 mod host;
 pub mod hub;
 mod icon_picker;
+#[cfg(test)]
+pub(crate) mod icon_position;
 pub(crate) mod index;
 mod jump_list;
 #[cfg(test)]
 mod jump_list_tests;
+mod key_helper;
+pub use key_helper::control::uninstall_key_helper;
 mod language;
 #[cfg(test)]
 pub(crate) mod marquee_tests;
@@ -74,6 +80,7 @@ pub(crate) mod platform;
 mod popup;
 pub(crate) mod preview;
 mod recycle;
+pub(crate) use recycle::defer_close;
 pub(crate) mod registry;
 mod rename;
 mod render;
@@ -289,10 +296,12 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|cell| {
         cell.try_borrow_mut().ok().and_then(|mut a| {
             a.as_deref_mut().map(|app| {
+                caption::begin_update();
                 let result = f(app);
                 if uia::active() {
                     uia::observe(app);
                 }
+                caption::sync(app);
                 result
             })
         })
@@ -625,9 +634,7 @@ fn nc_hit(hwnd: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
             Ok(rects) => hit_test(&geometry, pt.x, pt.y, maximized, &rects),
             Err(_) => hit_test(&geometry, pt.x, pt.y, maximized, &[]),
         });
-        if hit == Hit::Caption && with_app(|a| a.over_sidebar(pt)).unwrap_or(false) {
-            return LRESULT(HTCLIENT as isize);
-        }
+        let hit = caption::resolve(hit, pt.x, pt.y);
         LRESULT(native_hit(hit) as isize)
     }
 }
@@ -721,6 +728,11 @@ unsafe extern "system" fn dispatch_window_message(
         return result;
     }
     sidebar::observe(msg, wp, lp);
+    match msg {
+        WM_ENTERMENULOOP => caption::IN_MENU.set(true),
+        WM_EXITMENULOOP => caption::IN_MENU.set(false),
+        _ => {}
+    }
     if let Some(result) = frame::message(hwnd, msg, wp, lp) {
         return result;
     }
@@ -815,6 +827,13 @@ unsafe extern "system" fn dispatch_window_message(
     }
     if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR) {
         with_app(App::hide_search_tooltip);
+    }
+    if crate::pane::menus::input_ends_loading(msg, wp.0) {
+        with_app(|a| {
+            if a.win.active_pane().waits_for_shell_menu() {
+                a.with_pane(|p, ctx| p.give_up_loading_shell_menu(ctx));
+            }
+        });
     }
     if msg == tags::WM_TAGS_CHANGED {
         sidebar::tags_changed(hwnd, wp);
@@ -1175,6 +1194,10 @@ unsafe extern "system" fn dispatch_window_message(
             with_app(|a| a.win.active_pane().cancel_shell_menus());
             return LRESULT(0);
         }
+        WM_TIMER if wp.0 == crate::pane::menus::TIMER_SHELL_MENU_NOTICE => {
+            with_app(|a| a.with_pane(|p, ctx| p.shell_menu_notice_tick(ctx)));
+            return LRESULT(0);
+        }
         WM_TIMER if wp.0 == crate::pane::menus::TIMER_PREWARM => {
             with_app(|a| a.with_pane(|p, ctx| p.prewarm_tick(ctx)));
             return LRESULT(0);
@@ -1227,6 +1250,10 @@ unsafe extern "system" fn dispatch_window_message(
             with_app(|a| a.log_multi_state());
             return LRESULT(0);
         }
+        downloads::UPDATE => {
+            downloads::receive(wp.0, lp.0);
+            return LRESULT(0);
+        }
         hub::WM_RECENT => {
             with_app(|a| {
                 #[cfg(not(feature = "release"))]
@@ -1253,7 +1280,11 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         crate::pane::recycle_view::WM_RECYCLE => {
-            with_app(|a| a.with_wake(wp, |p, ctx| p.poll_recycle(ctx)));
+            with_app(|a| a.poll_recycle(wp));
+            return LRESULT(0);
+        }
+        recycle::WM_BIN_CHANGED => {
+            with_app(|a| a.other_window_bin_changed(wp.0));
             return LRESULT(0);
         }
         crate::pane::recycle_view::WM_RECYCLE_CONFIRM => return recycle::confirm(hwnd, wp),
@@ -1602,6 +1633,11 @@ unsafe extern "system" fn dispatch_window_message(
             return LRESULT(0);
         }
         WM_CLOSE => {
+            // The Shell borrows this HWND. Defer only the owner's close and
+            // continue pumping messages until Emptied, without waiting on the STA.
+            if with_app(|a| defer_close(a.win.services.emptying.as_mut(), wp.0)).unwrap_or(false) {
+                return LRESULT(0);
+            }
             if popup::preparing_connect() {
                 popup::close();
             }

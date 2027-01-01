@@ -546,10 +546,11 @@ impl App {
         self.tabs.layout.hit(x, y)
     }
     pub(super) fn strip_blocked(&self) -> bool {
-        self.in_size_move
-            || self.closing
-            || self.win.services.edit.dialog_open
-            || self.win.active().bin.dialog_open
+        self.in_size_move || self.closing || self.chrome_blocked(self.win.active())
+    }
+    pub(super) fn chrome_blocked(&self, pane: &crate::pane::PaneState) -> bool {
+        self.win.services.edit.dialog_open
+            || pane.bin.dialog_open
             || self.win.services.ops.dialog.is_some()
             || self.win.services.ops.batch.is_some()
             || self.icon_picker.is_some()

@@ -39,7 +39,7 @@ pub(super) struct State {
     /// The next focus puts the caret after the text instead of selecting it.
     caret_to_end: bool,
     focused: bool,
-    syncing: bool,
+    pub(super) syncing: bool,
     text_posted: bool,
     text_change: Option<(PaneId, String, Instant)>,
     sync_posted: bool,
@@ -109,7 +109,8 @@ impl App {
             0,
             UIA_GroupControlTypeId,
             s.search_placeholder(
-                pane.location == crate::pane::special::Location::Home,
+                pane.location == crate::pane::special::Location::Home
+                    || pane.search.is_whole_computer(),
                 pane.log_page.open,
             ),
             self.search.rect,
@@ -255,7 +256,13 @@ impl App {
             }
         }
         if self.search.show_tooltip {
-            let text = strings.search_tooltip();
+            let text = if pane.location == crate::pane::special::Location::Home
+                || pane.search.is_whole_computer()
+            {
+                strings.t(oriel_core::catalogue::Key::HomeSearch)
+            } else {
+                strings.search_tooltip()
+            };
             if self.search.tooltip_key != text || self.search.tooltip.is_none() {
                 self.search.tooltip = self.text.as_ref().and_then(|engine| {
                     engine
@@ -506,8 +513,7 @@ pub(super) fn changed_text() -> LRESULT {
     });
     LRESULT(0)
 }
-/// An input method removes the selected text before it has a new one. That must not end a search
-/// of the whole computer: the page below it is Home, which has no search box to go on writing in.
+/// Keep the results in place while an input method replaces the selected text.
 fn is_replacing_text(pane: PaneId) -> bool {
     let edit = with_app(|a| {
         let is_whole_computer = a.win.panes.get(pane)?.search.is_whole_computer();

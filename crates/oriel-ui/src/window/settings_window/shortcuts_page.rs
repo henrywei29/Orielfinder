@@ -39,6 +39,7 @@ struct CategoryRow {
     name: TextKey,
     glyph: u16,
     collapse: Collapse,
+    bottom: f32,
     rect: [f32; 4],
     text: Option<TextLayout>,
     icon: Option<TextLayout>,
@@ -178,12 +179,16 @@ impl View {
                 .scoped(pane, generation),
             );
             for (i, row) in self.rows.iter().enumerate() {
-                if !self.categories[row.category].collapse.visible() {
+                let rect = self.categories[row.category].clip(row.rect);
+                if rect[3] <= rect[1] {
                     continue;
                 }
-                let mut r = self.translated(row.rect, false);
+                let mut r = self.translated(rect, false);
                 if r[3] <= self.frame[1] || r[1] >= self.frame[3] {
                     r = [0.; 4];
+                } else {
+                    r[1] = r[1].max(self.frame[1]);
+                    r[3] = r[3].min(self.frame[3]);
                 }
                 let recording = self.editor.recording() && self.editor.target == Some(row.entry.id);
                 let mut e = ElementInfo::new(
@@ -217,10 +222,12 @@ impl View {
             }
         }
         for (i, button) in self.buttons.iter().enumerate().filter(|(_, b)| b.visible) {
-            let r = self.translated(button.rect, self.editor.prompt.is_some());
+            let mut r = self.translated(self.button_rect(button), self.editor.prompt.is_some());
             if r[3] <= self.frame[1] || r[1] >= self.frame[3] {
                 continue;
             }
+            r[1] = r[1].max(self.frame[1]);
+            r[3] = r[3].min(self.frame[3]);
             let mut e = ElementInfo::new(
                 Surface::Settings,
                 65536 + i as u32,
@@ -240,7 +247,7 @@ impl View {
                 e = e.parent(Surface::Settings, 65534, 0);
             }
             if let Action::Category(c) = button.action {
-                e.expanded = Some(self.categories[c].collapse.visible());
+                e.expanded = Some(self.categories[c].collapse.fraction() > 0.);
             }
             out.push(e);
         }
@@ -257,6 +264,7 @@ impl View {
                     name,
                     glyph,
                     collapse: Collapse::default(),
+                    bottom: 0.,
                     rect: [0.; 4],
                     text: None,
                     icon: None,
@@ -464,6 +472,11 @@ impl View {
             row.notice_text = None;
         }
         if self.editor.recording() {
+            let category = self
+                .rows
+                .iter()
+                .find(|row| Some(row.entry.id) == self.editor.target)
+                .map(|row| row.category);
             if self.editor.pending.is_some() {
                 self.button(
                     "shortcuts.replace",
@@ -471,7 +484,7 @@ impl View {
                     t(TextKey::Settings_KeysReplace),
                     true,
                     Action::Replace,
-                    None,
+                    category,
                 );
             }
             self.button(
@@ -480,7 +493,7 @@ impl View {
                 t(TextKey::Settings_KeysCancel),
                 true,
                 Action::Cancel,
-                None,
+                category,
             );
         }
         if let Some(prompt) = self.editor.prompt {
@@ -543,6 +556,10 @@ impl View {
             y + r[3],
         ]
     }
+    fn button_rect(&self, b: &Button) -> [f32; 4] {
+        b.category
+            .map_or(b.rect, |cat| self.categories[cat].clip(b.rect))
+    }
     pub fn hit(&self, point: [f32; 2]) -> Option<usize> {
         if !contains(self.frame, point) {
             return None;
@@ -553,7 +570,10 @@ impl View {
             .find(|(_, b)| {
                 b.visible
                     && (b.control.enabled || !b.control.tooltip.is_empty())
-                    && contains(self.translated(b.rect, self.editor.prompt.is_some()), point)
+                    && contains(
+                        self.translated(self.button_rect(b), self.editor.prompt.is_some()),
+                        point,
+                    )
             })
             .map(|(i, _)| i)
     }
@@ -594,7 +614,7 @@ impl View {
         self.tip
             .and_then(|i| self.buttons.get(i))
             .filter(|b| b.visible)
-            .map(|b| self.translated(b.rect, false))
+            .map(|b| self.translated(self.button_rect(b), false))
     }
     #[cfg(not(feature = "release"))]
     pub fn accessibility(&self) -> Vec<(String, Accessibility)> {

@@ -321,6 +321,101 @@ fn installed_views(root: &ClassesRoot, id: &Identity, dll: &Path) -> Vec<(REG_SA
     views
 }
 
+fn local_proxy(exe: &Path, identity: &Identity, registered: &Path) -> Option<PathBuf> {
+    if !exe.is_absolute() || owner(identity, KEY_WOW64_64KEY, registered) == Owner::Foreign {
+        return None;
+    }
+    expected_proxy_dll(exe, identity)
+}
+
+fn companion(save: bool) -> Option<PathBuf> {
+    let view = View {
+        root: &ClassesRoot::current_user_classes(),
+        flags: KEY_WOW64_64KEY,
+    };
+    let key = RegKey::open(view, SLOTS[usize::from(!save)]).ok()??;
+    let registered = key.string("").ok()??;
+    local_proxy(
+        &std::env::current_exe().ok()?,
+        CURRENT,
+        Path::new(&registered),
+    )
+}
+
+/// Use registration only to detect takeover. It may point at an older sibling
+/// whose picker and owner-activation protocol differ from this process.
+pub fn create_dialog<T: windows::core::Interface>() -> windows::core::Result<T> {
+    use oriel_core::file_dialog::{ORIEL_OPEN, ORIEL_SAVE};
+    use windows::{
+        core::Interface,
+        Win32::{
+            System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER},
+            UI::Shell::{FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog},
+        },
+    };
+    let save = T::IID == IFileSaveDialog::IID;
+    if !save && T::IID != IFileOpenDialog::IID {
+        return Err(E_NOINTERFACE.into());
+    }
+    if let Some(path) = companion(save) {
+        let class = if save { ORIEL_SAVE } else { ORIEL_OPEN };
+        if let Ok(dialog) = from_companion(&path, &class) {
+            return Ok(dialog);
+        }
+    }
+    let class = if save { FileSaveDialog } else { FileOpenDialog };
+    // SAFETY: the requesting STA owns the returned dialog.
+    unsafe { CoCreateInstance(&class, None, CLSCTX_INPROC_SERVER) }
+}
+
+fn from_companion<T: windows::core::Interface>(
+    path: &Path,
+    class: &windows::core::GUID,
+) -> windows::core::Result<T> {
+    use windows::{
+        core::{s, Interface, GUID},
+        Win32::System::{
+            Com::IClassFactory,
+            LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32},
+        },
+    };
+    type GetClass = unsafe extern "system" fn(
+        *const GUID,
+        *const GUID,
+        *mut *mut std::ffi::c_void,
+    ) -> windows::core::HRESULT;
+    // Keep the module loaded as long as any STA can hold a proxy interface.
+    static GET_CLASS: std::sync::OnceLock<Option<GetClass>> = std::sync::OnceLock::new();
+    let get_class = GET_CLASS
+        .get_or_init(|| {
+            // SAFETY: absolute sibling path from current_exe, dependencies from System32.
+            // DllGetClassObject has the standard COM export ABI.
+            unsafe {
+                let module = LoadLibraryExW(
+                    &HSTRING::from(path.as_os_str()),
+                    None,
+                    LOAD_LIBRARY_SEARCH_SYSTEM32,
+                )
+                .ok()?;
+                let address = GetProcAddress(module, s!("DllGetClassObject"))?;
+                Some(std::mem::transmute::<
+                    unsafe extern "system" fn() -> isize,
+                    GetClass,
+                >(address))
+            }
+        })
+        .ok_or(CLASS_E_CLASSNOTAVAILABLE)?;
+    let mut raw = std::ptr::null_mut();
+    // SAFETY: the live export writes an owned factory reference on success.
+    unsafe {
+        get_class(class, &IClassFactory::IID, &mut raw).ok()?;
+        if raw.is_null() {
+            return Err(E_POINTER.into());
+        }
+        IClassFactory::from_raw(raw).CreateInstance(None)
+    }
+}
+
 pub fn query_at(
     root: &ClassesRoot,
     identity: &Identity,

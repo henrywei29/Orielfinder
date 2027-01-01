@@ -212,6 +212,24 @@ fn next_ticket() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
+/// What the paste buttons know about the system clipboard. It is kept per sequence
+/// number, so that drawing the buttons never reads clipboard data.
+#[derive(Clone, Copy)]
+struct SystemClip {
+    sequence: u32,
+    pasteable: bool,
+}
+struct PendingPaste {
+    serial: u64,
+    /// The folder on screen when the user pasted.
+    folder: PathBuf,
+    dest: PathBuf,
+    started: Instant,
+}
+/// The answer arrives later. By then the user may be renaming or in another folder.
+fn may_open_link(renaming: bool, current: Option<&Target>, pasted_in: &Path) -> bool {
+    !renaming && current.is_some_and(|t| t.folder == pasted_in)
+}
 enum Done {
     Written {
         serial: u64,
@@ -220,6 +238,10 @@ enum Done {
     Read {
         serial: u64,
         result: Result<oriel_shell::clipboard::Contents, String>,
+    },
+    Links {
+        sequence: u32,
+        found: bool,
     },
 }
 /// What the pane put on the clipboard (internal copy / cut), plus worker plumbing.
@@ -230,7 +252,8 @@ pub(crate) struct Clip {
     pub sequence: Option<u32>,
     serial: u64,
     pending_archive: Option<u32>,
-    pending_paste: Option<(u64, PathBuf, Instant)>,
+    pending_paste: Option<PendingPaste>,
+    system: std::cell::Cell<Option<SystemClip>>,
     tx: std::sync::mpsc::Sender<Done>,
     rx: std::sync::mpsc::Receiver<Done>,
     window: Arc<AtomicIsize>,
@@ -245,9 +268,36 @@ impl Clip {
             pending_archive: None,
             serial: 0,
             pending_paste: None,
+            system: Default::default(),
             tx,
             rx,
             window,
+        }
+    }
+    /// Whether another program left files or download links on the clipboard.
+    /// Text counts as "no" until a worker has read it, because the program that owns
+    /// it may take its time to hand it over.
+    pub(crate) fn system_can_paste(&self, sequence: u32) -> bool {
+        if let Some(known) = self.system.get().filter(|k| k.sequence == sequence) {
+            return known.pasteable;
+        }
+        let pasteable = oriel_shell::clipboard::has_files();
+        self.system.set(Some(SystemClip {
+            sequence,
+            pasteable,
+        }));
+        if !pasteable && oriel_shell::clipboard::has_text() {
+            self.spawn(move || Done::Links {
+                sequence,
+                found: oriel_shell::clipboard::has_links_at(sequence),
+            });
+        }
+        pasteable
+    }
+    fn links_checked(&self, sequence: u32, found: bool) {
+        if let Some(mut known) = self.system.get().filter(|k| k.sequence == sequence) {
+            known.pasteable |= found;
+            self.system.set(Some(known));
         }
     }
     fn spawn(&self, work: impl FnOnce() -> Done + Send + 'static) {
@@ -392,11 +442,7 @@ impl Pane<'_> {
         ctx: &mut PaneContext<'_>,
         target: Option<&Path>,
     ) -> bool {
-        let path = target.unwrap_or_else(|| {
-            self.target_miller_column()
-                .and_then(|(_, p)| p)
-                .unwrap_or(&self.s.navigation.current)
-        });
+        let path = target.unwrap_or_else(|| self.write_target());
         if let Err(reason) = oriel_fs::route::write_gate(path) {
             self.toast(
                 ctx,
@@ -408,6 +454,25 @@ impl Pane<'_> {
         }
         false
     }
+    fn write_target(&self) -> &Path {
+        self.target_miller_column()
+            .and_then(|(_, path)| path)
+            .unwrap_or(&self.s.navigation.current)
+    }
+
+    pub(crate) fn restrict_toolbar_actions(&self, state: &mut crate::command_bar::ToolbarState) {
+        // The same provider capabilities as refuse_write. Copy and sort need no write access.
+        let writable = oriel_fs::route::write_gate(self.write_target()).is_ok();
+        if !writable || self.s.has_no_folder() {
+            state.new_folder = false;
+            state.new_dropdown = false;
+            state.paste = false;
+        }
+        state.cut &= writable;
+        state.delete &= writable;
+        state.rename = state.rename && writable && self.can_rename_selection();
+    }
+
     fn target_miller_column(&self) -> Option<(usize, Option<&Path>)> {
         self.in_miller().then(|| {
             let i = self.s.views.miller.active_index();
@@ -616,6 +681,15 @@ impl Pane<'_> {
         self.toast(ctx, text, toast::ToastKind::Success, None);
         ctx.changed(true);
     }
+    pub(crate) fn download_link(&self, ctx: &PaneContext<'_>, text: String) {
+        let folder =
+            if self.s.location == super::special::Location::Folder && !self.s.has_no_folder() {
+                self.s.model.root.clone()
+            } else {
+                PathBuf::new()
+            };
+        crate::window::downloads::open_link(ctx.hwnd, text, folder);
+    }
     pub(crate) fn clip_paste(&mut self, ctx: &mut PaneContext<'_>) {
         if self.refuse_write(ctx, None) {
             return;
@@ -626,6 +700,7 @@ impl Pane<'_> {
         let Some(t) = self.file_target(ctx) else {
             return;
         };
+        let folder = t.folder.clone();
         let dest = t.paste_folder();
         if let Some((paths, cut)) = remote_clipboard() {
             if cut {
@@ -652,7 +727,12 @@ impl Pane<'_> {
         }
         self.w.clip.serial = next_ticket();
         let serial = self.w.clip.serial;
-        self.w.clip.pending_paste = Some((serial, dest, Instant::now()));
+        self.w.clip.pending_paste = Some(PendingPaste {
+            serial,
+            folder,
+            dest,
+            started: Instant::now(),
+        });
         self.w.clip.spawn(move || Done::Read {
             serial,
             result: oriel_shell::clipboard::read().map_err(|e| e.message()),
@@ -749,25 +829,33 @@ impl Pane<'_> {
                         }
                     }
                 }
+                Done::Links { sequence, found } => self.w.clip.links_checked(sequence, found),
                 Done::Read { serial, result } => {
-                    let Some((pending, dest, started)) = self.w.clip.pending_paste.take() else {
+                    let Some(paste) = self.w.clip.pending_paste.take() else {
                         continue;
                     };
-                    if pending != serial {
-                        self.w.clip.pending_paste = Some((pending, dest, started));
+                    if paste.serial != serial {
+                        self.w.clip.pending_paste = Some(paste);
                         continue;
                     }
-                    if started.elapsed() > Duration::from_secs(5) {
+                    if paste.started.elapsed() > Duration::from_secs(5) {
                         self.toast(ctx, strings.paste_failed(), toast::ToastKind::Error, None);
                         continue;
                     }
                     match result {
                         Ok(oriel_shell::clipboard::Contents::Files { paths, cut }) => {
                             let seq = oriel_shell::clipboard::sequence();
-                            self.paste_files(ctx, paths, cut, dest, Some(seq));
+                            self.paste_files(ctx, paths, cut, paste.dest, Some(seq));
                         }
                         Ok(oriel_shell::clipboard::Contents::Virtual) => {
-                            self.start_job(ctx, JobSpec::PasteVirtual { dest });
+                            self.start_job(ctx, JobSpec::PasteVirtual { dest: paste.dest });
+                        }
+                        Ok(oriel_shell::clipboard::Contents::Links(links)) => {
+                            let renaming = self.s.rename.editor.is_some();
+                            let current = self.file_target(ctx);
+                            if may_open_link(renaming, current.as_ref(), &paste.folder) {
+                                crate::window::downloads::open_link(ctx.hwnd, links.0, paste.dest);
+                            }
                         }
                         Ok(oriel_shell::clipboard::Contents::Nothing) => {}
                         Err(e) => {
@@ -1296,17 +1384,14 @@ impl Pane<'_> {
             return;
         };
         if oriel_ops::remote::is_remote(&t.folder) {
-            let (path, dir, size, modified) =
-                t.items.first().map_or((t.folder.clone(), true, 0, 0), |i| {
-                    let entry = self.interaction_model().entry(i.id);
-                    (
-                        i.path.clone(),
-                        i.is_dir,
-                        entry.map_or(0, |e| e.size),
-                        entry.map_or(0, |e| e.modified),
-                    )
-                });
-            crate::window::remote::request_properties(ctx.hwnd, path, dir, size, modified);
+            let item = t.items.first();
+            let entry = item.and_then(|i| self.interaction_model().entry(i.id));
+            let path = item.map_or(t.folder, |i| i.path.clone());
+            let dir = item.is_none_or(|i| i.is_dir);
+            let link = entry.is_some_and(|e| e.is_reparse_point());
+            let size = entry.map_or(0, |e| e.size);
+            let modified = entry.map_or(0, |e| e.modified);
+            crate::window::remote::request_properties(ctx.hwnd, path, dir, link, size, modified);
             return;
         }
         if let Some(loc) = t
@@ -1341,6 +1426,14 @@ impl Pane<'_> {
         if let Err(e) = oriel_shell::fileops::properties(ctx.hwnd.0 as isize, &paths) {
             error(ctx.diag, &format!("properties: {e}"));
         }
+    }
+}
+
+#[cfg(test)]
+impl Clip {
+    /// Stands in for files that another program put on the clipboard.
+    pub(crate) fn assume_system_can_paste(&self) {
+        self.links_checked(oriel_shell::clipboard::sequence(), true);
     }
 }
 
@@ -1561,5 +1654,38 @@ mod tests {
         assert_eq!(cut_factor(|| Some(PathBuf::from(r"c:\t\b.txt"))), 1.0);
         set_cut(&[]);
         assert_eq!(cut_factor(|| None), 1.0);
+    }
+
+    #[test]
+    fn downloader_link_paste_ignores_the_selection_but_not_a_new_folder() {
+        let mut here = model(r"D:\folder", &[("file.txt", false), ("child", true)]);
+        let indices = here.indices.clone();
+        let target = |m: &FolderModel| {
+            capture(crate::workspace::PaneId(1), ViewMode::Details, None, m).unwrap()
+        };
+        for index in &indices {
+            here.selection.click(&indices, *index, false, false);
+            let now = target(&here);
+            assert_eq!(now.items.len(), 1);
+            assert!(may_open_link(false, Some(&now), Path::new(r"D:\folder")));
+            assert!(!may_open_link(true, Some(&now), Path::new(r"D:\folder")));
+        }
+        let moved = target(&model(r"D:\other", &[("x.txt", false)]));
+        assert!(!may_open_link(false, Some(&moved), Path::new(r"D:\folder")));
+        assert!(!may_open_link(false, None, Path::new(r"D:\folder")));
+    }
+
+    #[test]
+    fn downloader_text_enables_paste_only_after_it_proved_to_be_a_link() {
+        let clip = Clip::new(Default::default());
+        clip.system.set(Some(SystemClip {
+            sequence: 7,
+            pasteable: false,
+        }));
+        assert!(!clip.system_can_paste(7));
+        clip.links_checked(6, true);
+        assert!(!clip.system_can_paste(7), "an answer about older contents");
+        clip.links_checked(7, true);
+        assert!(clip.system_can_paste(7));
     }
 }

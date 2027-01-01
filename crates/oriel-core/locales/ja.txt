@@ -100,7 +100,7 @@ Disk_Failed	スキャンに失敗しました（エラー {0}）
 Disk_Files	ファイル数：{0}
 Disk_Link	リンク
 Disk_Map	ディスク使用状況のツリーマップ
-HomeSearch	ホーム検索
+HomeSearch	PC 全体を検索
 Host	ホスト
 Icons	アイコン
 InvertSelection	選択の反転
@@ -173,6 +173,7 @@ QuickLook_Title	クイックルック
 RecycleBin_Emptied	ごみ箱を空にしました
 RecycleBin_Empty	ごみ箱を空にする
 RecycleBin_EmptyState	ごみ箱は空です
+RecycleBin_Emptying	ごみ箱を空にしています
 Refresh	更新
 Register	登録
 RemotePath	リモートパス
@@ -335,13 +336,29 @@ Ui_menu_cmd_9	降順
 Ui_menu_color_labels_1	カラー ラベル
 Ui_menu_plain_path_copied_1	パスをコピーしました
 Ui_menu_shell_action_failed_1	操作に失敗しました：{0}
-Ui_menu_shell_menu_busy_1	Windows メニューを開けません
+Ui_menu_shell_menu_busy_1	Windows メニューはまだ読み込み中です。しばらくしてからもう一度お試しください
 Ui_menu_shell_menu_failed_1	Windows メニューでエラーが発生しました
+Ui_menu_shell_menu_loading_1	Windows メニューを読み込んでいます…
 Ui_menu_sub_1	並べ替え
 Ui_menu_sub_2	カラー ラベル
 Ui_menu_terminal_failed_1	ターミナルを開けません（{0}）
 Ui_mod_flyout_1	リポジトリ
 Ui_mod_flyout_2	他 {0} ファイル
+GitJustNow	たった今
+GitMinuteOne	{0}分前
+GitMinuteFew	{0}分前
+GitMinuteOther	{0}分前
+GitHourOne	{0}時間前
+GitHourFew	{0}時間前
+GitHourOther	{0}時間前
+GitDayOne	{0}日前
+GitDayOther	{0}日前
+GitMonthOne	{0}か月前
+GitMonthFew	{0}か月前
+GitMonthOther	{0}か月前
+GitYearOne	{0}年前
+GitYearFew	{0}年前
+GitYearOther	{0}年前
 Ui_mod_flyout_4	\n…他 {0} 件
 Ui_mod_text_1	変更なし
 Ui_mod_text_2	{0}件の変更
@@ -782,6 +799,10 @@ Settings_ThemeLight	ライト
 Settings_ThemeDark	ダーク
 Settings_KeysShelf	シェルフ
 Settings_ExplorerTakeover	新しいエクスプローラー ウィンドウを引き継ぐ
+Settings_KeyHelper	管理者権限のウィンドウでショートカットを使う
+Settings_KeyHelperCancelled	管理者の承認がキャンセルされました。
+Settings_KeyHelperMismatch	ショートカットヘルパーが見つからないか、検証に失敗しました。
+Settings_KeyHelperFailed	ヘルパーを変更できません。現在の管理者アカウントで承認してください。
 Settings_ExplorerTakeoverNote	OrielFolder を既定のファイル マネージャーに設定し、圧縮ファイルを開くアプリとして登録します。システムの「開く」と「保存」のダイアログと、他のアプリが開くエクスプローラー ウィンドウを引き継ぎ、選択状態を保ちます。有効にすると Windows の「既定のアプリ」が開きます。.zip、.rar、.7z に OrielFolder を選んでください。メイン ウィンドウを閉じても通知領域で動作し、アプリを終了すると引き継ぎを停止します。
 Settings_ExplorerTakeoverPartial	一部のみ有効です。詳細設定の「修復」で残りを有効にできます。
 Settings_DefaultFMDevDisabled	Dev では既定のファイル関連付けを変更できません。
@@ -998,6 +1019,12 @@ Settings_ModifierShift	Shift
 Settings_ShelfSave	シェルフの項目を保存
 Settings_NextExit	次回の終了時に項目を保存し、次回の起動時に復元します。
 Settings_SkipOfficeTemporary	コピー時に Office 一時ファイルを除外
+Settings_VerifyAfterCopy	コピー後に検証
+Op_Verifying	検証中
+Op_ContentMismatch	内容が一致しません
+Op_VerifyReadFailed	検証時にファイルを読み取れません
+Op_CopySourceChanged	コピー中に元のファイルが変更されました
+Op_CopyFlushFailed	コピーをディスクに書き込めません
 Settings_NextCopy	次のコピー操作に適用します。
 Settings_AutostartDescription	Windows へのサインイン時に {0} を起動します。
 Settings_AutostartReading	スタートアップの状態を読み取り中…
@@ -1024,7 +1051,7 @@ Settings_BackupLater	持ち運び可能な設定と名前付きワークスペ�
 Backup_Ready	設定ファイルをエクスポートまたはインポートできます。
 Backup_Working	処理中…
 Backup_Exported	{0} にエクスポートしました
-Backup_Imported	{0} 件の設定をインポートしました。安全用コピー：{1}
+Backup_Imported	設定を {0} 件変更し、ワークスペースを {1} 件追加、{2} 件更新しました。安全用コピー：{3}
 Backup_Failed	失敗：{0}
 Backup_TooLarge	設定ファイルが 8 MiB を超えています。
 Backup_NotJson	このファイルは有効な UTF-8 JSON ではありません。
@@ -1037,7 +1064,8 @@ Backup_SafetyFailed	安全用コピーを作成できませんでした。何も
 Backup_DialogFailed	ファイルまたは確認ダイアログを開けませんでした。
 Backup_JsonFilter	JSON 設定ファイル（*.json）
 Backup_ConfirmHeading	設定のインポート内容を確認
-Backup_ConfirmBody	{0} 件の設定と {1} 個のワークスペースをインポートします。含まれる設定は上書きし、ワークスペースは統合のみ行います。
+Backup_ConfirmBody	設定を {0} 件変更し、ワークスペースを {1} 件追加、{2} 件更新します。
+Backup_NoChanges	設定とワークスペースに変更はありません。
 Backup_ConfirmImport	インポート
 Backup_Ignored	無視しました（サポート終了）：{0}
 Backup_Adjusted	調整しました：{0}
@@ -1074,9 +1102,9 @@ Settings_IndexRebuild	今すぐ再構築
 Settings_IndexRebuildNote	すべてのルート フォルダーを再スキャンします。
 Settings_IndexIdle	インデックス：待機中
 Settings_SearchWindow	ショートカットで検索ウィンドウを開く
-Settings_SearchWindowShortcut	ショートカット
+Settings_SearchWindowShortcut	キーの組み合わせ
 Settings_SearchWindowDoubleCtrl	Ctrl を 2 回押す
-Settings_SearchWindowFullScreen	全画面表示中は反応しない
+Settings_SearchWindowFullScreen	全画面ゲーム中は反応しない
 Settings_SearchWindowResetPosition	既定の位置に戻す
 Settings_SearchWindowIgnoredPrograms	反応しないプログラム
 Settings_SearchWindowAddProgram	プログラムを追加…
@@ -1187,6 +1215,8 @@ Settings_NextPreview	次にプレビューを開くときに適用します。
 Settings_IsolatedThumbs	サムネイルの分離（推奨）
 Settings_IsolatedThumbsHybrid	サムネイルの分離は自動管理されます。
 Settings_AdvancedLogs	ログ
+Settings_RecentStalls	最近の画面の応答遅延
+Settings_StallDuration	約 {0} ミリ秒
 Settings_AdvancedDumps	クラッシュ ダンプ
 Settings_OpenLogs	ログ フォルダーを開く
 Settings_OpenDumps	クラッシュ ダンプ フォルダーを開く
@@ -1415,3 +1445,108 @@ IconName_Sun	太陽
 IconName_Moon	月
 IconName_Fire	炎
 IconName_Earth	地球
+Downloads_History	ダウンロード履歴
+Downloads_Organize	サイト別にダウンロードを整理
+Downloads_Takeover	ブラウザーのダウンロードを引き継ぐ
+Downloads_LeftToBrowser	引き継がないサイト
+Downloads_Sites	サイトのルール
+Downloads_Retention	履歴の保存期間
+Downloads_Attention	ダウンロードの確認が必要です
+Downloads_Count	整理したダウンロード：{0} 件
+Downloads_Full	履歴がいっぱいです
+Downloads_Storage	履歴を保存できません
+Downloads_Missing	ダウンロードフォルダーが見つかりません
+Downloads_Offline	接続待ち
+Downloads_Copy	コピー中
+Downloads_Waiting	待機中
+Downloads_Paused	一時停止中
+Downloads_Done	完了
+Downloads_Failed	失敗
+Downloads_Cancelled	キャンセル済み
+Downloads_Recycling	ごみ箱へ移動中
+Downloads_Recycled	ごみ箱に移動済み
+Downloads_Returned	元に戻しました
+Downloads_Kept	保持しました
+Downloads_Unmarked	Windows のセキュリティ情報がなく、開くときに警告が出ない場合があります
+Downloads_Busy	使用中です。後でお試しください
+Downloads_Space	空き容量不足
+Downloads_Source	元のファイルが変更または削除されました
+Downloads_Changed	コピーが変更されました
+Downloads_Drive	元のドライブを確認できません
+Downloads_Folder	フォルダーを使用できません
+Downloads_Verify	コピーを確認できません
+Downloads_Restore	元に戻せません
+Downloads_Recycle	ごみ箱に移動できません
+Downloads_Write	書き込めません
+Downloads_Empty	履歴はありません
+Downloads_Add	サイトを追加
+Downloads_Site	サイト
+Downloads_Invalid	portal.test のような完全なホスト名を入力してください
+Downloads_Network	ローカルまたは外付けドライブのフォルダーを選択してください
+Downloads_Absent	フォルダーが見つかりません
+Downloads_UseDrive	このドライブを使う
+Downloads_Older	以前のダウンロードを整理
+Downloads_Select	ファイルを選択
+Downloads_Apply	選択したファイルを整理
+Downloads_NoMatch	一致するファイルはありません
+Downloads_Rejected	整理できませんでした
+Downloads_Days	{0} 日
+Downloads_Folders	{0} 個のフォルダー
+Downloads_Up	上へ
+Downloads_Down	下へ
+Downloads_Expand	展開
+Downloads_Collapse	折りたたむ
+Downloads_Monitor	ダウンロードフォルダーを監視できません
+Downloads_Original	元のファイルを保持
+
+Browser_Title	ブラウザー拡張機能
+Browser_Connected	接続済み
+Browser_CopyUrl	URL をコピー
+Browser_Copied	コピー済み
+Browser_Copy	場所をコピー
+Browser_EdgeMode	Edge のアドレスバーに URL を貼り付けて「開発者モード」をオンにします
+Browser_ChromeMode	Chrome のアドレスバーに URL を貼り付けて「デベロッパー モード」をオンにします
+Browser_EdgeLoad	「展開して読み込み」をクリックして、この場所を貼り付けます
+Browser_ChromeLoad	「パッケージ化されていない拡張機能を読み込む」をクリックして、この場所を貼り付けます
+Browser_SiteDataAccess	ウェブサイトのデータを読み取る権限は、ログインが必要なファイルのダウンロードにのみ使います。
+Browser_Removed	アドレスバーに URL を貼り付けて拡張機能を削除します
+Browser_PrepareFailed	ファイルの準備または通信プログラムの登録に失敗しました
+Browser_RemoveFailed	ブラウザーの登録を解除できません
+Downloader_Link	リンクからダウンロード
+Downloader_Concurrent	同時ダウンロード数
+Downloader_Program	ダウンローダー
+Downloader_AddProgram	追加…
+Downloader_Executable	プログラム
+Downloader_Arguments	引数
+Downloader_ChooseExe	ローカルの .exe ファイルを選択してください。
+Downloader_ArgumentError	引数は1行に1つずつ入力し、{url} を含めてください。
+Downloader_ProgramMissing	プログラムが見つかりません
+Downloader_Secret	シークレットキー
+Downloader_SecretRequired	シークレットキーを入力
+Downloader_NoProgress	キーなしでもダウンロードできますが、進捗は表示されません。
+Downloader_NotRunning	{0} が起動していません
+Downloader_WrongSecret	シークレットキーが違います
+Downloader_Uncertain	{0} がダウンロードを受け付けたか確認できません
+Downloader_HandedOff	{0} に引き渡しました
+Downloader_LikelyComplete	完了した可能性があります
+Downloader_MarkDone	完了済み
+Downloader_FileNotFound	ファイルがまだ見つかりません
+Downloader_UseBuiltIn	内蔵に切り替え
+Downloader_SwitchWarning	{0} がダウンロードを開始している可能性があります。内蔵ダウンローダーに切り替えると重複する場合があります。
+Downloader_Limit	速度制限
+Downloader_Unlimited	無制限
+Downloader_Invalid	有効な HTTP または HTTPS リンクを入力してください
+Downloader_Replace	リンクを変更
+Downloader_Expired	リンクの期限切れ
+Downloader_Queued	{0} 件待機中
+Downloader_Browser	ブラウザーでダウンロードしてください
+Downloader_BrowserWait	ブラウザーのログイン情報を待っています
+Downloader_ClickAgain	ブラウザーでもう一度ダウンロードをクリックしてください
+Downloader_AttachmentBlocked	Windows がこのファイルをブロックしました
+Downloader_Changed	ファイルが変更されました。最初からダウンロードしますか？
+Downloader_Response	サーバーの応答が無効です
+Downloader_Active	ダウンロード中
+Downloader_Single	変更できるリンクは一度に 1 件です
+Downloader_Downloaded	ダウンロード完了
+Downloader_FileMissing	ファイルが見つかりません
+Downloader_AlreadyThere	既に「{0}」フォルダーにあります

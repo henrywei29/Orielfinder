@@ -20,10 +20,15 @@ use std::{
     time::Instant,
 };
 
+mod loading;
+pub(crate) use loading::input_ends_loading;
+use loading::LoadingMenu;
+
 pub(crate) const WM_SHELL_MENU: u32 = WM_APP + 36;
 pub(crate) const WM_SHELLNEW: u32 = WM_APP + 37;
 pub(crate) const WM_MENU_CLOSE: u32 = WM_APP + 38;
 pub(crate) const TIMER_PREWARM: usize = 21;
+pub(crate) const TIMER_SHELL_MENU_NOTICE: usize = 62;
 /// The idle ShellNew scan: ~2 s after the first list frame.
 const PREWARM_DELAY_MS: u32 = 2000;
 
@@ -123,6 +128,8 @@ struct ShellPending {
     folder: PathBuf,
     items: Vec<PathBuf>,
     extended: bool,
+    /// How long Windows took to build the menu; none until it appears.
+    build: Option<Duration>,
 }
 enum ActionKind {
     Terminal(String),
@@ -141,6 +148,8 @@ pub(crate) struct Menus {
     icon_px: u32,
     next_id: u64,
     pending: HashMap<u64, ShellPending>,
+    /// The latest Shell menu, until it appears or is given up.
+    loading: Option<LoadingMenu>,
     actions: HashMap<u64, ActionKind>,
     prewarm_armed: bool,
     /// The Shell-menu pre-warm ran (once, after the first user-opened Shell menu).
@@ -164,6 +173,7 @@ impl Menus {
             icon_px: 16,
             next_id: 0,
             pending: HashMap::new(),
+            loading: None,
             actions: HashMap::new(),
             prewarm_armed: false,
             shell_prewarmed: false,
@@ -296,16 +306,13 @@ impl Pane<'_> {
             icons: self.w.menus.icons.clone(),
         }
     }
-    /// The clipboard holds files (enables 粘贴).
-    fn clipboard_has_files(&self) -> bool {
-        let ours = self
-            .w
-            .clip
-            .sequence
-            .is_some_and(|s| s == oriel_shell::clipboard::sequence());
+    /// The clipboard holds files or download links (enables 粘贴).
+    fn clipboard_can_paste(&self) -> bool {
+        let sequence = oriel_shell::clipboard::sequence();
+        let ours = self.w.clip.sequence == Some(sequence);
         super::edit_ops::remote_clipboard().is_some()
             || (ours && !self.w.clip.paths.is_empty())
-            || oriel_shell::clipboard::has_files()
+            || self.w.clip.system_can_paste(sequence)
     }
 
     pub(crate) fn toolbar_popup(
@@ -650,17 +657,17 @@ impl Pane<'_> {
             blank,
             items,
             clicked,
+            folder,
             ..
         } = &origin
         else {
             return None;
         };
         let strings = self.s.model.strings;
-        if matches!(&origin,Origin::Folder{folder,..} if oriel_core::location::VirtualLocation::from_path(folder).is_some())
-        {
-            let writable_remote = matches!(&origin,Origin::Folder{folder,..} if oriel_ops::remote::is_remote(folder) && oriel_fs::route::write_gate(folder).is_ok());
-            let nodes = if writable_remote {
-                cm::remote_menu(strings, *blank)
+        let can_rename = items.len() < 2 || self.can_rename_selection();
+        if oriel_core::location::VirtualLocation::from_path(folder).is_some() {
+            let nodes = if oriel_fs::route::write_gate(folder).is_ok() {
+                with_rename_state(cm::remote_menu(strings, *blank), can_rename)
             } else {
                 cm::provider_menu(strings, *blank)
             };
@@ -683,7 +690,7 @@ impl Pane<'_> {
             return Some(self.popup(nodes, at, origin, "provider", keyboard));
         }
         let has_folder = !self.s.has_no_folder();
-        let paste = has_folder && self.clipboard_has_files();
+        let paste = has_folder && self.clipboard_can_paste();
         let mut probe = None;
         let (mut nodes, kind) = if *blank {
             if has_folder && self.w.menus.entries.is_none() {
@@ -742,7 +749,7 @@ impl Pane<'_> {
             } else if disk {
                 cm::with_disk_usage(info.menu(strings, pinned), strings)
             } else {
-                info.menu(strings, pinned)
+                with_rename_state(info.menu(strings, pinned), can_rename)
             };
             (nodes, if dir { "folder" } else { "file" })
         };
@@ -771,7 +778,7 @@ impl Pane<'_> {
                 self.s.model.listing_generation,
                 move |s| {
                     info.tag = oriel_core::tags::is_taggable(&path).then(|| s.get_tag(&path));
-                    let nodes = info.menu(strings, pinned);
+                    let nodes = with_rename_state(info.menu(strings, pinned), can_rename);
                     popup.nodes.extend(if disk {
                         cm::with_disk_usage(nodes, strings)
                     } else {
@@ -1014,6 +1021,7 @@ impl Pane<'_> {
             origin @ Origin::Folder { .. } => self.folder_command(ctx, origin, point, cmd),
             Origin::Toolbar { pane, folder } if pane == self.s.id => match cmd {
                 Cmd::View(mode) => self.switch_view(ctx, mode, "toolbar"),
+                Cmd::DownloadHistory => crate::window::downloads::open(ctx.hwnd),
                 Cmd::OpenActionLog => self.open_action_log(ctx),
                 Cmd::NewFolder if !self.s.has_no_folder() => {
                     if let Some(folder) = folder {
@@ -1189,15 +1197,22 @@ impl Pane<'_> {
             _ => {}
         }
     }
+    pub(crate) fn eject_drive(&mut self, path: PathBuf) {
+        self.run_shell(
+            Action::Verb {
+                path,
+                verb: "eject".into(),
+            },
+            ActionKind::Other,
+        );
+    }
     fn drive_command(&mut self, ctx: &mut PaneContext<'_>, path: &Path, letter: char, cmd: Cmd) {
         match cmd {
-            Cmd::Eject => self.run_shell(
-                Action::Verb {
-                    path: path.to_path_buf(),
-                    verb: "eject".into(),
-                },
-                ActionKind::Other,
-            ),
+            Cmd::Eject => {
+                if !crate::window::downloads::eject(letter, ctx.hwnd) {
+                    self.eject_drive(path.to_owned());
+                }
+            }
             Cmd::Format => self.run_shell(Action::Format(letter), ActionKind::Other),
             Cmd::DiskCleanup => self.run_shell(
                 Action::Launch {
@@ -1399,22 +1414,7 @@ impl Pane<'_> {
             }
             _ => return,
         }
-        self.apply_sort_order(ctx, order);
-    }
-    fn apply_sort_order(&mut self, ctx: &mut PaneContext<'_>, order: oriel_fs::SortOrder) {
-        if self.s.model.in_downloads() {
-            if self.s.model.set_downloads_order(order) {
-                self.ensure_focus_visible();
-            }
-            ctx.changed(true);
-            return;
-        }
-        self.s.sort.set(self.s.views.sort_slot(), order);
-        if self.s.model.set_order(order) {
-            self.sync_miller_options();
-            self.ensure_focus_visible();
-        }
-        ctx.changed(true);
+        self.apply_user_sort(ctx, super::view_ops::UserSort::Order(order));
     }
     /// 新建 ▸ ShellNew entry: `{显示名} (2){ext}` naming, undoable job, then select +
     /// rename like a new folder. Command-type entries run and select nothing.
@@ -1492,6 +1492,11 @@ impl Pane<'_> {
         let Some(target) = shell_target(*blank, background, items) else {
             return;
         };
+        if self.is_loading_shell_menu(&target, extended) {
+            self.show_loading_notice(ctx);
+            return;
+        }
+        self.give_up_loading_shell_menu(ctx);
         let point = platform::client_to_screen(ctx.hwnd, at);
         let id = self.w.menus.id();
         let pending_items = match &target {
@@ -1515,7 +1520,18 @@ impl Pane<'_> {
                 folder: folder.clone(),
                 items: pending_items,
                 extended,
+                build: None,
             },
+        );
+        self.w.menus.loading = Some(LoadingMenu {
+            id,
+            target: target.clone(),
+            extended,
+        });
+        platform::set_timer(
+            ctx.hwnd,
+            TIMER_SHELL_MENU_NOTICE,
+            loading::NOTICE_AFTER.as_millis() as u32,
         );
         record(
             ctx.diag,
@@ -1539,6 +1555,58 @@ impl Pane<'_> {
         });
     }
 
+    pub(crate) fn waits_for_shell_menu(&self) -> bool {
+        self.w.menus.loading.is_some()
+    }
+
+    fn is_loading_shell_menu(&self, target: &ShellTarget, extended: bool) -> bool {
+        let loading = self.w.menus.loading.as_ref();
+        loading.is_some_and(|menu| menu.is_for(target, extended))
+    }
+
+    fn show_loading_notice(&mut self, ctx: &mut PaneContext<'_>) {
+        let text = self.s.model.strings.shell_menu_loading();
+        // It leaves with the menu; the time limit is only a safeguard.
+        let limit = Duration::from_secs(120);
+        self.toast(ctx, text, toast::ToastKind::Info, Some(limit));
+    }
+
+    /// The menu is taking long: say so, or the right click looks ignored.
+    pub(crate) fn shell_menu_notice_tick(&mut self, ctx: &mut PaneContext<'_>) {
+        platform::kill_timer(ctx.hwnd, TIMER_SHELL_MENU_NOTICE);
+        if self.waits_for_shell_menu() {
+            self.show_loading_notice(ctx);
+        }
+    }
+
+    fn stop_waiting_for_shell_menu(&mut self, ctx: &mut PaneContext<'_>) {
+        self.w.menus.loading = None;
+        platform::kill_timer(ctx.hwnd, TIMER_SHELL_MENU_NOTICE);
+        let notice = self.s.model.strings.shell_menu_loading();
+        if self.w.ops.toast.dismiss(notice, Instant::now()) {
+            self.schedule_feedback(ctx);
+            ctx.changed(true);
+        }
+    }
+
+    /// Windows cannot be stopped from building the menu, but it will not appear.
+    pub(crate) fn give_up_loading_shell_menu(&mut self, ctx: &mut PaneContext<'_>) {
+        if self.waits_for_shell_menu() {
+            self.cancel_shell_menus();
+            self.stop_waiting_for_shell_menu(ctx);
+        }
+    }
+
+    /// False for a menu that a later request has already replaced.
+    fn shell_menu_arrived(&mut self, ctx: &mut PaneContext<'_>, id: u64) -> bool {
+        let loading = self.w.menus.loading.as_ref();
+        let expected = loading.is_some_and(|menu| menu.id == id);
+        if expected {
+            self.stop_waiting_for_shell_menu(ctx);
+        }
+        expected
+    }
+
     /// `WM_APP+36`: Shell menu / action results.
     pub(crate) fn poll_shell_menus(&mut self, ctx: &mut PaneContext<'_>) {
         self.w.menus.shell_wake.clear();
@@ -1555,6 +1623,10 @@ impl Pane<'_> {
                     build,
                     warm,
                 } => {
+                    self.shell_menu_arrived(ctx, id);
+                    if let Some(pending) = self.w.menus.pending.get_mut(&id) {
+                        pending.build = Some(build);
+                    }
                     let extended = self.w.menus.pending.get(&id).is_some_and(|p| p.extended);
                     let target = match self.w.menus.pending.get(&id) {
                         Some(p) if p.items.is_empty() => "background".to_string(),
@@ -1574,6 +1646,7 @@ impl Pane<'_> {
                     );
                 }
                 Event::Closed { id, outcome } => {
+                    let expected = self.shell_menu_arrived(ctx, id);
                     let pending = self.w.menus.pending.remove(&id);
                     record(
                         ctx.diag,
@@ -1585,14 +1658,12 @@ impl Pane<'_> {
                     // automatically at startup — an automatic pre-warm intermittently
                     // hung inside a third-party extension (m4.5-notes, open issue).
                     let prewarm = !self.w.menus.shell_prewarmed
-                        && !matches!(outcome, Outcome::Busy | Outcome::Failed(_));
+                        && !matches!(outcome, Outcome::Busy | Outcome::Failed(_))
+                        && loading::may_prewarm(pending.as_ref().and_then(|p| p.build));
                     match outcome {
-                        Outcome::Busy => self.toast(
-                            ctx,
-                            strings.shell_menu_busy(),
-                            toast::ToastKind::Error,
-                            None,
-                        ),
+                        Outcome::Busy if expected => {
+                            self.toast(ctx, strings.shell_menu_busy(), toast::ToastKind::Info, None)
+                        }
                         Outcome::Failed(e) => {
                             error(ctx.diag, &format!("Shell menu: {e}"));
                             self.toast(
@@ -1619,7 +1690,7 @@ impl Pane<'_> {
                                     ]));
                             }
                         }
-                        Outcome::Cancelled => {}
+                        Outcome::Busy | Outcome::Cancelled => {}
                     }
                     if prewarm {
                         self.w.menus.shell_prewarmed = true;
@@ -1843,6 +1914,20 @@ pub(crate) enum QuickLookCommand {
     Properties,
     NewTab,
     Terminal,
+}
+
+fn with_rename_state(mut nodes: Vec<Node>, can_rename: bool) -> Vec<Node> {
+    for node in &mut nodes {
+        if let Node::Item {
+            cmd: Cmd::Rename,
+            enabled,
+            ..
+        } = node
+        {
+            *enabled &= can_rename;
+        }
+    }
+    nodes
 }
 
 #[cfg(test)]

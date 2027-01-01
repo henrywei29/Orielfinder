@@ -424,9 +424,9 @@ impl Drop for JobManager {
 }
 
 #[cfg(test)]
-mod remote_exit_tests {
+pub(crate) mod remote_exit_tests {
     use super::*;
-    struct Unused;
+    pub(crate) struct Unused;
     impl ShellOps for Unused {
         fn remote_connections(&self) -> Option<Arc<oriel_fs::remote::Table>> {
             None

@@ -1,0 +1,53 @@
+{
+  "title": {
+    "message": "OrielFolder · Pobieranie"
+  },
+  "choose": {
+    "message": "Wybierz folder dla tej witryny"
+  },
+  "downloadWithOriel": {
+    "message": "Pobierz w OrielFolder"
+  },
+  "allowTakeover": {
+    "message": "Zezwól na przejmowanie pobierania"
+  },
+  "offline": {
+    "message": "Brak połączenia z OrielFolder"
+  },
+  "change": {
+    "message": "Zmień"
+  },
+  "empty": {
+    "message": "Brak historii"
+  },
+  "downloadsFolder": {
+    "message": "Folder „Pobrane”"
+  },
+  "allowAllQuestion": {
+    "message": "Czy OrielFolder ma przejmować pobieranie ze wszystkich witryn?"
+  },
+  "allowAll": {
+    "message": "Zezwól na wszystkie"
+  },
+  "later": {
+    "message": "Nie teraz"
+  },
+  "stopTakeover": {
+    "message": "Nie przejmuj z tej witryny"
+  },
+  "pauseOnce": {
+    "message": "Wstrzymaj tym razem"
+  },
+  "pauseAlways": {
+    "message": "Wstrzymaj na stałe"
+  },
+  "notTakenOver": {
+    "message": "Bez przejmowania"
+  },
+  "resumeTakeover": {
+    "message": "Przejmuj ponownie"
+  },
+  "clickAgain": {
+    "message": "Trwające pobieranie przejdzie do przeglądarki dopiero po ponownym kliknięciu pliku na stronie."
+  }
+}

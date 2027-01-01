@@ -8,12 +8,15 @@ pub(super) enum Group {
     Column(u8),
     Rest,
     DraggedTab,
+    FollowingTab,
     Detached,
     Shelf,
     Option(u8),
     Shortcut(u8),
 }
 impl Group {
+    pub const COUNT: usize = 19;
+
     pub fn index(self) -> usize {
         match self {
             Self::Still => 0,
@@ -27,6 +30,7 @@ impl Group {
             Self::Shelf => 10,
             Self::Option(i) => 11 + usize::from(i),
             Self::Shortcut(i) => 14 + usize::from(i),
+            Self::FollowingTab => 18,
         }
     }
 }
@@ -74,6 +78,13 @@ impl Demo {
             duration,
         }
     }
+    pub fn reenter(&mut self, page: usize, now: u64, enabled: bool, visible: bool) {
+        // Reversing a fade must not reopen the gap while the tabs are still visible.
+        if page == 2 && enabled && visible {
+            return;
+        }
+        *self = Self::enter(page, now, enabled);
+    }
     /// Keep a running demo at its first frame (start = `now`); used while the
     /// window is still on the software target right after it opens.
     pub fn rebase(&mut self, now: u64) {
@@ -105,7 +116,8 @@ impl Demo {
             }
         };
         match group {
-            Group::Still => Motion::default(),
+            // The scene derives the following tab's offset from the two tab positions.
+            Group::Still | Group::FollowingTab => Motion::default(),
             Group::Icon => {
                 let t = progress(0, 800);
                 if t >= 1. {
@@ -271,6 +283,30 @@ mod tests {
         near(shelf.motion(Group::Shelf).offset[0], -0.06);
         shelf.tick(950, true);
         assert_eq!(shelf.motion(Group::Shelf), Motion::default());
+    }
+    #[test]
+    fn quick_return_preserves_visible_tabs_until_the_page_is_hidden() {
+        let mut demo = Demo::enter(2, 0, true);
+        demo.tick(1250, true);
+        demo.reenter(2, 1250, true, true);
+        near(demo.motion(Group::Detached).opacity, 0.68464);
+        demo.tick(1600, true);
+        demo.reenter(2, 1650, true, true);
+        assert!(!demo.running);
+        demo.reenter(2, 2200, true, false);
+        assert_eq!(demo.motion(Group::DraggedTab), Motion::default());
+        near(demo.motion(Group::Detached).opacity, 0.);
+        demo.reenter(2, 2300, false, true);
+        assert_eq!(demo.motion(Group::Detached), Motion::default());
+    }
+    #[test]
+    fn other_pages_still_replay_on_quick_return() {
+        for page in [0, 1, 3, 4, 5] {
+            let mut demo = Demo::enter(page, 0, true);
+            demo.tick(500, true);
+            demo.reenter(page, 500, true, true);
+            assert_eq!(demo.elapsed, 0);
+        }
     }
     #[test]
     fn motion_off_snaps_and_enabling_waits_for_reentry() {

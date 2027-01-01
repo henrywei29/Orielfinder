@@ -421,9 +421,13 @@ fn run_deferred(link: &Arc<WindowLink>) {
                     Deferred::Expand(_, expand) => {
                         let current = model::data(app, node).ok().and_then(|d| d.expanded);
                         if current.is_some_and(|now| now != *expand) {
-                            if let node::Kind::Row { key, .. } = node.kind {
-                                app.with_pane_id(node.pane, |pane, ctx| pane.toggle_tree(ctx, key));
-                            }
+                            app.with_pane_id(node.pane, |pane, ctx| match node.kind {
+                                node::Kind::Row { key, .. } => pane.toggle_tree(ctx, key),
+                                node::Kind::Group { index, .. } => {
+                                    pane.toggle_group(ctx, index as usize)
+                                }
+                                _ => {}
+                            });
                         }
                     }
                 }

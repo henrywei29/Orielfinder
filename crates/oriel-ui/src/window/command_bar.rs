@@ -35,7 +35,7 @@ pub(super) struct CommandBarState {
     expanded: Option<BarHit>,
     state: ToolbarState,
     /// The panel of folded buttons is open.
-    overflow: bool,
+    pub(super) overflow: bool,
     hover: Option<BarHit>,
     /// A15: hover overlay fade (150 ms ease-out in and out); press is instant.
     pub(super) fade: crate::anim::HoverFade<BarHit>,
@@ -312,10 +312,8 @@ impl App {
         }
         if self.first_frame {
             let seq = oriel_shell::clipboard::sequence();
-            if self.command_bar.clip_seq != Some(seq) {
-                self.command_bar.clip_seq = Some(seq);
-                self.command_bar.clip_has_files = oriel_shell::clipboard::has_files();
-            }
+            self.command_bar.clip_seq = Some(seq);
+            self.command_bar.clip_has_files = self.win.active_pane().w.clip.system_can_paste(seq);
         }
         use crate::workspace::{Layout, Workspace};
         let split = self.ui.has_headers();
@@ -331,19 +329,23 @@ impl App {
             }),
             _ => None,
         };
-        let mut state = toolbar_state(crate::command_bar::ToolbarInput {
+        let pane = self.win.active_pane();
+        let input = ToolbarInput {
             split,
             multi,
-            ..self.win.active_pane().toolbar_input(
+            ..pane.toolbar_input(
                 self.command_bar.clip_seq,
                 self.command_bar.clip_has_files,
                 self.first_frame,
             )
-        });
-        if self.win.active().has_no_folder() {
-            state.new_folder = false;
-            state.new_dropdown = false;
-            state.paste = false;
+        };
+        let mut state = toolbar_state(input);
+        if state.bin_empty && crate::pane::recycle_view::emptying() {
+            state.bin_empty = false;
+            state.bin_restore = false;
+        }
+        if input.has_target {
+            pane.restrict_toolbar_actions(&mut state);
         }
         state.preview_enabled &= !self.win.active().log_page.open;
         state.preview_on = state.preview_enabled && self.win.active().preview.enabled;

@@ -97,6 +97,7 @@ impl ExtractBatch {
 
 pub(crate) struct Info {
     purpose: Purpose,
+    verify_after_copy: bool,
     description: String,
     /// Folders to refresh afterwards (destination, sources' parents; captured at
     /// start — prd decision 12), plus parents of the affected paths at the end.
@@ -138,10 +139,11 @@ pub(crate) struct Ops {
 impl Ops {
     #[cfg(not(feature = "release"))]
     pub(crate) fn show_progress_demo(&mut self, strings: &crate::strings::Strings) -> bool {
-        if self
-            .manager
-            .as_ref()
-            .is_some_and(|m| m.snapshots().iter().any(|s| s.visible))
+        if self.panel.rows.iter().any(progress::Row::is_emptying_bin)
+            || self
+                .manager
+                .as_ref()
+                .is_some_and(|m| m.snapshots().iter().any(|s| s.visible))
         {
             return false;
         }
@@ -211,7 +213,7 @@ impl Ops {
 }
 
 /// `ShellOps` on top of `oriel_shell::fileops` (plain data in, plain data out).
-struct ShellBackend;
+pub(crate) struct ShellBackend;
 fn shell_delete(
     total: usize,
     progress: &mut dyn FnMut(oriel_ops::progress::Progress),
@@ -474,6 +476,42 @@ fn same_path(a: &Path, b: &Path) -> bool {
         .trim_end_matches('\\')
         .eq_ignore_ascii_case(b.as_os_str().to_string_lossy().trim_end_matches('\\'))
 }
+fn panel_speed(status: Status, verifying: bool, speed_bps: f64) -> String {
+    if status == Status::Running && verifying {
+        current(Key::Op_Verifying).to_string()
+    } else if status == Status::Running {
+        crate::strings::speed(speed_bps)
+    } else {
+        String::new()
+    }
+}
+fn finish_redo_history(
+    history: &mut History,
+    op: &Op,
+    outcome: &Outcome,
+    verify_after_copy: bool,
+) -> bool {
+    // A cross-volume move also checks for source changes with verification off.
+    let verification_failed = verify_after_copy
+        && outcome.errors.iter().any(|e| {
+            use oriel_ops::jobs::ErrorKind;
+            matches!(
+                e.kind,
+                ErrorKind::ContentMismatch
+                    | ErrorKind::VerificationRead
+                    | ErrorKind::VerificationFlush
+                    | ErrorKind::Modified
+            )
+        });
+    let done = outcome
+        .record
+        .clone()
+        .and_then(Op::from_record)
+        .filter(|_| (outcome.success || verification_failed) && !outcome.cancelled);
+    let ok = done.is_some() && !verification_failed;
+    history.finish_redo(op, done);
+    ok
+}
 
 impl Pane<'_> {
     fn ops_strings(&self) -> &'static crate::strings::Strings {
@@ -604,6 +642,7 @@ impl Pane<'_> {
                 .settings
                 .bool_value("SkipOfficeTemporaryFilesDuringCopy")
                 .unwrap_or(true),
+            verify_after_copy: ctx.settings.bool_value("VerifyAfterCopy").unwrap_or(false),
             force_cross_volume: false,
         };
         let folders = folders_of(&spec);
@@ -622,6 +661,7 @@ impl Pane<'_> {
             _ => None,
         };
         let transfer = crate::window::Transfer::track(source_spec);
+        let verify_after_copy = options.verify_after_copy;
         match self.w.ops.manager().start(spec, options, texts) {
             Ok(id) => {
                 record(ctx.diag, "op_started", &[("job", &id.to_string())]);
@@ -629,6 +669,7 @@ impl Pane<'_> {
                     id,
                     Info {
                         purpose,
+                        verify_after_copy,
                         description: base,
                         folders,
                         native_extract,
@@ -996,13 +1037,12 @@ impl Pane<'_> {
                 }
             }
             Purpose::Redo(op) => {
-                let done = outcome
-                    .record
-                    .clone()
-                    .and_then(Op::from_record)
-                    .filter(|_| outcome.success && !outcome.cancelled);
-                let ok = done.is_some();
-                self.w.ops.history.finish_redo(op, done);
+                let ok = finish_redo_history(
+                    &mut self.w.ops.history,
+                    op,
+                    &outcome,
+                    info.verify_after_copy,
+                );
                 if ok {
                     self.toast(
                         ctx,
@@ -1121,9 +1161,9 @@ impl Pane<'_> {
         ctx.changed(true);
     }
     /// Panel rows from the manager's snapshots (visible jobs only).
-    fn sync_panel(&mut self) {
+    pub(crate) fn sync_panel(&mut self) {
         #[cfg(not(feature = "release"))]
-        if self.w.ops.panel.demo {
+        if self.w.ops.panel.demo && self.w.emptying.is_none() {
             if self
                 .w
                 .ops
@@ -1136,14 +1176,13 @@ impl Pane<'_> {
             self.w.ops.panel.demo = false;
         }
         crate::window::uia::progress_changed();
-        let Some(manager) = &self.w.ops.manager else {
-            self.w.ops.panel.rows.clear();
-            return;
-        };
         let strings = self.s.model.strings;
-        let rows: Vec<progress::Row> = manager
-            .snapshots()
-            .into_iter()
+        let rows: Vec<progress::Row> = self
+            .w
+            .ops
+            .manager
+            .iter()
+            .flat_map(JobManager::snapshots)
             .filter(|s| s.visible)
             .map(|s| {
                 let p = &s.progress;
@@ -1159,11 +1198,7 @@ impl Pane<'_> {
                         .unwrap_or_default(),
                     index: p.index,
                     total: p.total_files,
-                    speed: if s.status == Status::Running {
-                        crate::strings::speed(p.speed_bps)
-                    } else {
-                        String::new()
-                    },
+                    speed: panel_speed(s.status, p.verifying, p.speed_bps),
                     remaining: if s.status == Status::Running {
                         p.remaining
                             .map(|r| strings.remaining(r.as_secs_f64()))
@@ -1178,8 +1213,10 @@ impl Pane<'_> {
                 }
             })
             .collect();
-        self.w.ops.panel.rows = rows;
-        self.w.ops.panel.clamp_scroll();
+        self.w
+            .ops
+            .panel
+            .set_jobs(rows, self.w.emptying.is_some(), strings);
     }
     pub(crate) fn schedule_feedback(&mut self, ctx: &mut PaneContext<'_>) {
         let now = Instant::now();
@@ -1248,6 +1285,9 @@ impl Pane<'_> {
                 result = b.prepare(text, strings);
             }
         }
+        if self.w.ops.phase_start.is_some() != self.w.ops.panel.animating() {
+            self.schedule_feedback(ctx);
+        }
         if let Err(e) = result {
             error(ctx.diag, &format!("feedback text layout: {e}"));
         }
@@ -1299,7 +1339,8 @@ impl Pane<'_> {
             ctx.changed(true);
             return Some(true);
         }
-        self.w.ops.panel.press(x, y)?;
+        self.w.ops.panel.press_with_pointer(x, y, point)?;
+        self.hide_tooltip(ctx);
         ctx.changed(true);
         Some(true)
     }
@@ -1345,24 +1386,65 @@ impl Pane<'_> {
             ctx.changed(true);
             return;
         }
-        if let Some(m) = &self.w.ops.manager {
-            match hit {
-                progress::Hit::CancelAll => m.cancel_all(),
-                progress::Hit::Cancel(job) => m.cancel(job),
-                progress::Hit::Pause(job) => {
-                    if m.snapshots()
-                        .iter()
-                        .any(|s| s.id == job && s.status == Status::Paused)
-                    {
-                        m.resume(job)
+        match hit {
+            progress::Hit::Download(id, slot, action) => {
+                crate::window::downloads::control(id, slot, action)
+            }
+            progress::Hit::Folder(id, slot) => {
+                if let Some(path) = self.w.ops.panel.download_path(id, Some(slot)) {
+                    self.navigate_address_folder(ctx, path);
+                }
+            }
+            progress::Hit::File(id) => {
+                if let Some(path) = self.w.ops.panel.download_path(id, None) {
+                    self.open_file(
+                        ctx,
+                        path.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned(),
+                        path,
+                    );
+                }
+            }
+            progress::Hit::AddDownload => self.download_link(ctx, String::new()),
+            progress::Hit::ToggleQueue => self.w.ops.panel.toggle_queue(),
+            progress::Hit::Transfer(id, action) => {
+                use crate::window::downloads::{self, direct::Action};
+                if let Some(folder) = self.w.ops.panel.transfer_folder(id) {
+                    if action == Action::Folder {
+                        self.navigate_address_folder(ctx, folder);
                     } else {
-                        m.pause(job)
+                        downloads::transfer(ctx.hwnd, id, action, folder);
                     }
                 }
-                progress::Hit::Card => {}
+            }
+            progress::Hit::CloseDownloads => self.w.ops.panel.close_downloads(),
+            progress::Hit::Mark(..) | progress::Hit::Card | progress::Hit::TransferFile(_) => {
+                return
+            }
+            _ => {
+                if let Some(m) = &self.w.ops.manager {
+                    match hit {
+                        progress::Hit::CancelAll => m.cancel_all(),
+                        progress::Hit::Cancel(job) => m.cancel(job),
+                        progress::Hit::Pause(job) => {
+                            if m.snapshots()
+                                .iter()
+                                .any(|s| s.id == job && s.status == Status::Paused)
+                            {
+                                m.resume(job)
+                            } else {
+                                m.pause(job)
+                            }
+                        }
+                        _ => {}
+                    }
+                    self.sync_panel();
+                }
             }
         }
-        self.sync_panel();
+        crate::window::uia::progress_changed();
         ctx.changed(true);
     }
     /// Hover over the panel / dialog; true when the pointer is over an overlay.
@@ -1385,9 +1467,22 @@ impl Pane<'_> {
             }
             return true;
         }
+        if let Some(path) = self.w.ops.panel.download_drag_move(point) {
+            self.w.drag.start = Some(super::drag::DragStart::Download(path));
+            self.hide_tooltip(ctx);
+            ctx.changed(true);
+            return true;
+        }
         let hit = self.w.ops.panel.hit(x, y);
-        if hit != self.w.ops.panel.hover {
-            self.w.ops.panel.hover = hit;
+        if self.w.ops.panel.point_at(hit) {
+            self.hide_tooltip(ctx);
+            if self.w.ops.panel.has_tip(self.s.model.strings) {
+                platform::set_timer(
+                    ctx.hwnd,
+                    super::TIMER_TOOLTIP,
+                    crate::window::tooltip::DELAY_MS,
+                );
+            }
             ctx.changed(true);
         }
         hit.is_some()
@@ -2088,6 +2183,7 @@ mod tests {
                 job,
                 Info {
                     purpose: Purpose::Run,
+                    verify_after_copy: false,
                     description: String::new(),
                     folders: vec![],
                     native_extract: false,
@@ -2195,5 +2291,92 @@ mod tests {
         };
         assert_eq!(describe(&delete, &ZH), "永久删除 a.txt");
         assert!(same_path(Path::new(r"D:\S\"), Path::new(r"d:\s")));
+    }
+    #[test]
+    fn unverified_redo_with_retained_moves_keeps_partial_success() {
+        let from = PathBuf::from(r"D:\s\a");
+        let dest = PathBuf::from(r"E:\d");
+        let retained = oriel_ops::jobs::Record {
+            spec: Box::new(JobSpec::Move {
+                sources: vec![from.clone(), PathBuf::from(r"D:\s\b")],
+                dest: dest.clone(),
+            }),
+            changes: vec![oriel_ops::jobs::Change::Moved {
+                from,
+                to: dest.join("a"),
+            }],
+            answers: vec![],
+        };
+        let mut original = retained.clone();
+        original.changes.push(oriel_ops::jobs::Change::Moved {
+            from: PathBuf::from(r"D:\s\b"),
+            to: dest.join("b"),
+        });
+        let op = Op::from_record(original).unwrap();
+        let mut history = History::default();
+        history.push(op.clone());
+        history.finish_undo(&op, None);
+        let mut partial = outcome(true, false, 0);
+        let mut changed = OpError::new(1, r"D:\s\b", "modified");
+        changed.kind = oriel_ops::jobs::ErrorKind::Modified;
+        partial.errors.push(changed);
+        partial
+            .errors
+            .push(OpError::new(5, r"D:\s\a", "restore failed"));
+        partial.record = Some(retained.clone());
+        assert!(finish_redo_history(&mut history, &op, &partial, false));
+        assert_eq!(history.peek_undo(), Some(&Op::Move(retained)));
+        assert!(history.peek_redo().is_none());
+    }
+
+    #[test]
+    fn verifying_panel_status_and_redo_undo_record() {
+        assert_eq!(
+            panel_speed(Status::Running, true, 1_048_576.0),
+            current(Key::Op_Verifying)
+        );
+        assert_ne!(
+            panel_speed(Status::Running, false, 1_048_576.0),
+            current(Key::Op_Verifying)
+        );
+        assert_eq!(panel_speed(Status::Paused, true, 1_048_576.0), "");
+
+        let record = oriel_ops::jobs::Record {
+            spec: Box::new(JobSpec::Copy {
+                sources: vec![PathBuf::from(r"D:\s\a.txt")],
+                dest: PathBuf::from(r"D:\d"),
+            }),
+            changes: vec![oriel_ops::jobs::Change::Created {
+                path: PathBuf::from(r"D:\d\a.txt"),
+                stamp: oriel_ops::jobs::Stamp {
+                    size: 4,
+                    modified: std::time::SystemTime::UNIX_EPOCH,
+                    is_dir: false,
+                },
+                empty_only: false,
+            }],
+            answers: vec![],
+        };
+        let op = Op::from_record(record.clone()).unwrap();
+
+        let mut history = History::default();
+        history.push(op.clone());
+        history.finish_undo(&op, None);
+        assert_eq!(history.peek_redo(), Some(&op));
+
+        let mut denied = outcome(false, false, 1);
+        denied.record = Some(record.clone());
+        assert!(!finish_redo_history(&mut history, &op, &denied, true));
+        assert!(history.is_empty());
+        assert_eq!(history.peek_redo(), Some(&op));
+
+        let mut mismatch = outcome(false, false, 0);
+        let mut err = OpError::new(23, r"D:\d\a.txt", "mismatch");
+        err.kind = oriel_ops::jobs::ErrorKind::ContentMismatch;
+        mismatch.errors.push(err);
+        mismatch.record = Some(record);
+        assert!(!finish_redo_history(&mut history, &op, &mismatch, true));
+        assert_eq!(history.peek_undo(), Some(&op));
+        assert!(history.peek_redo().is_none());
     }
 }

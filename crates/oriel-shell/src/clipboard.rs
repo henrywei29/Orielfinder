@@ -45,9 +45,9 @@ pub const DROPEFFECT_MOVE: u32 = 2;
 pub const DROPEFFECT_LINK: u32 = 4;
 
 /// OLE on this thread for the guard's lifetime (`OleInitialize` is reference counted).
-struct Ole;
+pub(crate) struct Ole;
 impl Ole {
-    fn new() -> windows::core::Result<Self> {
+    pub(crate) fn new() -> windows::core::Result<Self> {
         // SAFETY: balanced by Drop on the same thread; no interface outlives it.
         unsafe { OleInitialize(None)? };
         Ok(Self)
@@ -225,8 +225,63 @@ pub fn set_text(owner: isize, text: &str) -> windows::core::Result<u32> {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct Links(pub String);
+
+impl std::fmt::Debug for Links {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Links(..)")
+    }
+}
+
+pub(crate) fn unicode_text(data: &IDataObject) -> Option<String> {
+    // SAFETY: GetData returns an owned HGLOBAL. medium_bytes releases it.
+    let medium = unsafe {
+        data.GetData(&etc(CF_UNICODETEXT.0, TYMED_HGLOBAL, -1))
+            .ok()?
+    };
+    let bytes = medium_bytes(medium);
+    let units: Vec<_> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_le_bytes)
+        .take_while(|&u| u != 0)
+        .collect();
+    String::from_utf16(&units).ok()
+}
+
+pub(crate) fn link_text(text: &str) -> bool {
+    !text.trim().is_empty()
+        && text.encode_utf16().count() < 32000
+        && text
+            .lines()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .all(|line| {
+                line.split_once("://").is_some_and(|(scheme, _)| {
+                    scheme.len() > 1
+                        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                        && scheme
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"+.-".contains(&c))
+                })
+            })
+}
+
+#[test]
+fn downloader_link_text_excludes_paths_and_debug_redacts_queries() {
+    let link = format!("{}://portal.test/sample?private", "https");
+    assert!(link_text(&link));
+    assert!(!link_text(r"D:\Sample"));
+    assert!(!link_text(&format!("{link}\nnotes")));
+    assert!(!format!("{:?}", Links(link)).contains("private"));
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Contents {
+    Links(Links),
     Files {
         paths: Vec<PathBuf>,
         cut: bool,
@@ -281,6 +336,9 @@ pub fn read() -> windows::core::Result<Contents> {
         {
             return Ok(Contents::Virtual);
         }
+        if let Some(text) = unicode_text(&data).filter(|text| link_text(text)) {
+            return Ok(Contents::Links(Links(text)));
+        }
         Ok(Contents::Nothing)
     }
 }
@@ -302,8 +360,25 @@ pub fn finish_cut_paste(sequence: u32) -> windows::core::Result<()> {
     }
     Ok(())
 }
-/// The clipboard holds files (`CF_HDROP` or virtual files): enables 粘贴 in menus.
-/// A cheap format query; no OLE, no data is read.
+pub fn has_text() -> bool {
+    // SAFETY: format query only. Text is read on paste by the clipboard worker.
+    unsafe { IsClipboardFormatAvailable(u32::from(CF_UNICODETEXT.0)).is_ok() }
+}
+
+fn data_has_links(data: &IDataObject) -> bool {
+    unicode_text(data).is_some_and(|text| link_text(&text))
+}
+
+/// Whether the clipboard still is at `expected` and holds only links. Blocks until its
+/// owner hands over the text, so call it on a worker. The text itself is not kept.
+pub fn has_links_at(expected: u32) -> bool {
+    let Ok(_ole) = Ole::new() else { return false };
+    // SAFETY: OLE stays initialized on this thread until the data object is released.
+    let found = unsafe { OleGetClipboard() }.is_ok_and(|data| data_has_links(&data));
+    found && sequence() == expected
+}
+
+/// A cheap format query for CF_HDROP or virtual files. No data is read.
 pub fn has_files() -> bool {
     // SAFETY: plain queries of the clipboard's format list; the name is a static
     // terminated string.
@@ -880,5 +955,25 @@ mod tests {
         assert_eq!(safe_relative("C:\\Windows\\x", 0), None);
         assert_eq!(safe_relative("\\root.txt", 0), None);
         assert_eq!(safe_relative("./ok.txt", 0), Some(PathBuf::from("ok.txt")));
+    }
+
+    #[test]
+    fn downloader_data_object_link_probe_accepts_only_links_without_exposing_url() {
+        let _ole = Ole::new().unwrap();
+        let file = oriel_core::test_root::TestDir::new("clipboard", "probe");
+        let sample = file.path().join("sample.txt");
+        std::fs::write(&sample, b"x").unwrap();
+        let make = |value: &str| {
+            let data = data_object(std::slice::from_ref(&sample)).unwrap();
+            let wide: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
+            let bytes: Vec<u8> = wide.iter().flat_map(|u| u.to_le_bytes()).collect();
+            set_bytes(&data, CF_UNICODETEXT.0, &bytes).unwrap();
+            data
+        };
+        assert!(!data_has_links(&make("plain notes")));
+        assert!(!data_has_links(&make(r"D:\Sample\file.txt")));
+        let valid = format!("{}://portal.test/a", "https");
+        assert!(!data_has_links(&make(&format!("{valid}\nplain"))));
+        assert!(data_has_links(&make(&valid)));
     }
 }

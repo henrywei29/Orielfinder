@@ -42,6 +42,153 @@ fn select_the_result(pane: &mut Pane<'_>) {
 }
 
 #[test]
+fn imp072_only_home_adds_a_computer_search() {
+    with_pane(|owned, ctx| {
+        let mut pane = owned.as_pane();
+        for path in [r"\\server\share", "ftp://host", "log://"] {
+            pane.s.navigation.current = path.into();
+            assert!(!pane.s.can_search());
+        }
+        pane.s.location = Location::DiskUsage;
+        assert!(!pane.s.can_search());
+        pane.s.location = Location::RecycleBin;
+        pane.search_text(ctx, "report", false, Instant::now());
+        assert!(pane.s.can_search());
+        assert!(!pane.s.search.active());
+        assert_eq!(pane.s.location, Location::RecycleBin);
+        pane.s.location = Location::Home;
+        assert_eq!(
+            crate::strings::ZH.search_placeholder(true, false),
+            "搜索此电脑"
+        );
+        assert_eq!(
+            crate::strings::EN.search_placeholder(true, false),
+            "Search this PC"
+        );
+        pane.search_text(ctx, "   ", false, Instant::now());
+        assert_eq!(pane.s.location, Location::Home);
+        assert!(!pane.s.search.active());
+    });
+}
+
+#[test]
+fn imp072_typing_on_home_keeps_the_pane_scroll_and_history() {
+    with_pane(|owned, ctx| {
+        let mut pane = owned.as_pane();
+        pane.s.location = Location::Home;
+        pane.s.home_page.data.favorites = (0..80)
+            .map(|i| oriel_core::favorites::QuickFolder {
+                path: format!("D:/test/{i}").into(),
+                name: format!("Example {i}"),
+            })
+            .collect();
+        pane.layout(ctx);
+        assert!(pane.s.home_page.max_scroll() > 60.);
+        pane.s.home_page.scroll = 60.;
+        let id = pane.s.id;
+        assert!(pane.s.can_search());
+        pane.search_text(ctx, "report", false, Instant::now());
+        assert!(pane.s.search.is_whole_computer());
+        assert_eq!(pane.s.id, id);
+        assert_eq!(pane.s.tab_snapshot_for_session().kind, TabKind::Home);
+        let first = pane.s.search.generation;
+        pane.search_text(ctx, "reports", false, Instant::now());
+        assert!(!pane.s.search.accepts(first));
+        assert!(pane.s.search.is_whole_computer());
+        pane.search_text(ctx, "", false, Instant::now());
+        assert_eq!(pane.s.location, Location::Home);
+        assert_eq!(pane.s.home_page.scroll, 60.);
+        assert_eq!(pane.s.navigation.current, Path::new(FOLDER_BELOW));
+        assert!(pane.s.search.token.is_cancelled());
+    });
+}
+
+#[test]
+fn imp072_returning_home_closes_the_results_filter_bar() {
+    with_pane(|owned, ctx| {
+        let mut pane = owned.as_pane();
+        pane.s.location = Location::Home;
+        pane.search_text(ctx, "notes", false, Instant::now());
+        pane.toggle_filter_bar(ctx);
+        assert!(pane.s.filter_bar.open);
+        pane.search_text(ctx, "", false, Instant::now());
+        assert_eq!(pane.s.location, Location::Home);
+        assert!(!pane.s.filter_bar.open);
+        assert_eq!(pane.s.filter_bar.focus, Some(false));
+    });
+}
+
+#[test]
+fn imp072_returning_to_an_interrupted_pane_resumes_and_escape_restores_home() {
+    with_pane(|owned, ctx| {
+        let mut pane = owned.as_pane();
+        pane.s.location = Location::Home;
+        pane.s.home.from_bin = true;
+        pane.search_text(ctx, "notes", false, Instant::now());
+        let run = pane.s.search.run;
+        // A completed index walk can still be filtering the next keystroke.
+        pane.w.search.active = Some((pane.s.id, run, pane.s.search.token.clone()));
+        pane.s.search.done = true;
+        pane.search_text(ctx, "notes2", false, Instant::now());
+        assert_eq!(pane.s.search.run, run);
+        pane.w.search.cancel(pane.s.id);
+        pane.pane_activated(ctx, crate::pane::split::PaneFocus::Content);
+        assert_ne!(pane.s.search.run, run);
+        assert_eq!(pane.s.search.text, "notes2");
+        assert!(pane.s.search.is_whole_computer());
+        assert!(pane.browse_key(ctx, "Esc".parse().unwrap()));
+        assert_eq!(pane.s.location, Location::Home);
+        assert!(pane.s.home.from_bin);
+    });
+}
+
+#[test]
+fn imp072_back_returns_to_home_and_forward_repeats_the_last_query() {
+    use crate::{
+        command::Command,
+        demo::Slot,
+        workspace::{PaneId, Side, Workspace},
+    };
+    with_pane(|owned, ctx| {
+        let mut pane = owned.as_pane();
+        pane.s.location = Location::Home;
+        pane.s.visible = true;
+        ctx.ui.set_workspace(&mut Workspace::Classic {
+            left: PaneId(42),
+            right: pane.s.id,
+            ratio: 0.5,
+            active: Side::Right,
+        });
+        ctx.ui.select(Slot::Left);
+        ctx.ui.set_navigation(false, true, true, true);
+        let left = ctx.ui.current();
+        ctx.ui.select(Slot::Right);
+        pane.search_text(ctx, "report", false, Instant::now());
+        let run = pane.s.search.run;
+        assert_eq!(ctx.ui.button_command(ctx.ui.back), Some(Command::Back));
+        assert_eq!(ctx.ui.button_command(ctx.ui.forward), None);
+        pane.execute(ctx, &Command::Back, false);
+        assert_eq!(pane.s.location, Location::Home);
+        assert!(!pane.s.search.active());
+        assert_eq!(
+            ctx.ui.button_command(ctx.ui.forward),
+            Some(Command::Forward)
+        );
+        pane.execute(ctx, &Command::Forward, false);
+        assert!(pane.s.search.is_whole_computer());
+        assert_eq!(pane.s.search.text, "report");
+        assert_ne!(pane.s.search.run, run);
+        pane.cancel_search(ctx, true);
+        pane.execute(ctx, &Command::Forward, false);
+        assert!(!pane.s.search.active());
+        assert_eq!(ctx.ui.button_command(ctx.ui.forward), None);
+        assert!(!ctx.ui.tree.get(left.back).unwrap().enabled);
+        assert!(ctx.ui.tree.get(left.forward).unwrap().enabled);
+        assert!(ctx.ui.tree.get(left.up).unwrap().enabled);
+    });
+}
+
+#[test]
 fn the_page_replaces_home_and_searches_the_whole_computer() {
     with_pane(|owned, ctx| {
         search_from_home(owned, ctx);

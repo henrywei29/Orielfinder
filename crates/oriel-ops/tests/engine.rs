@@ -154,6 +154,8 @@ fn run(spec: JobSpec, options: &Options, shell: &Fake, answers: &[Answer]) -> Ou
 }
 #[path = "archive/otterzip.rs"]
 mod otterzip;
+#[path = "copy/verify.rs"]
+mod verify;
 fn archive_temp() -> Temp {
     let p = oriel_core::test_root::create(&oriel_core::test_root::runs("m84-job"), "archive");
     Temp(p.canonicalize().unwrap())

@@ -1,6 +1,8 @@
 //! Shared native modal host for M8.5 and M8.7. Parent keeps pumping worker/hook messages.
 //! Remote ids: primary/cancel 200/201; fields 202..217; labels 220..239; timer 41 spinner.
+use super::downloads::link;
 use super::remote::WM_REMOTE;
+use super::settings_window::{self, download_page::program};
 use oriel_core::catalogue::{current, Key};
 use oriel_fs::remote::Secret;
 use std::{
@@ -77,7 +79,89 @@ fn measure(hwnd: HWND, font: HFONT, text: &str, width: Option<i32>) -> Result<SI
     }
 }
 
+/// Rows of the link box that are visible at once.
+const LINK_ROWS: usize = 3;
+
+fn link_layout(multiple: bool) -> DialogLayout {
+    let h = if multiple { 68 } else { 28 };
+    let y = 46 + h;
+    DialogLayout {
+        width: 520,
+        height: y + 126,
+        fields: vec![
+            ([18, 19, 82, 24], [106, 16, 380, h]),
+            // The folder has no border, so its text starts at the top of its box.
+            ([18, y + 5, 82, 24], [106, y + 5, 276, 23]),
+            ([0; 4], [390, y, 96, 28]),
+        ],
+        primary: [366, y + 44, 120, 30],
+        cancel: [236, y + 44, 120, 30],
+        status: [106, 18 + h, 388, 24],
+    }
+}
+
+pub(super) fn link_state(valid: bool, rows: usize, error: &str, folder: &str) {
+    let Some((hwnd, _, children)) = handles() else {
+        return;
+    };
+    let layout = link_layout(rows > 1);
+    // SAFETY: the controls belong to this modal and this thread. No application
+    // borrow is held across synchronous control messages.
+    unsafe {
+        let scale = GetDpiForWindow(hwnd) as f32 / 96.;
+        let px = |n: i32| (n as f32 * scale).round() as i32;
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        let _ = SetWindowPos(
+            hwnd,
+            HWND::default(),
+            0,
+            0,
+            px(layout.width),
+            px(layout.height),
+            flags | SWP_NOMOVE,
+        );
+        let place = |control, [x, y, w, h]: [i32; 4]| {
+            let _ = SetWindowPos(control, HWND::default(), px(x), px(y), px(w), px(h), flags);
+        };
+        for (i, c) in children.iter().enumerate() {
+            let rect = match c.id {
+                OK => {
+                    let _ = EnableWindow(c.hwnd, valid);
+                    layout.primary
+                }
+                CANCEL => layout.cancel,
+                STATUS => layout.status,
+                _ => {
+                    let Some((label, field)) = layout.fields.get(i) else {
+                        continue;
+                    };
+                    if !c.label.is_invalid() {
+                        place(c.label, *label);
+                    }
+                    *field
+                }
+            };
+            place(c.hwnd, rect);
+            if c.id == link::LINKS {
+                // A multiline EDIT otherwise shows a grey bar even with nothing to scroll.
+                let _ = ShowScrollBar(c.hwnd, SB_VERT, rows > LINK_ROWS);
+            }
+            let value = match c.id {
+                STATUS => error,
+                208 => folder,
+                _ => continue,
+            };
+            if text(c.hwnd) != value {
+                let _ = SetWindowTextW(c.hwnd, PCWSTR(wide(value).as_ptr()));
+            }
+        }
+    }
+}
+
 fn measured_layout(hwnd: HWND, font: HFONT, spec: &Spec, scale: f32) -> Result<DialogLayout> {
+    if spec.fields.first().is_some_and(|f| f.id == link::LINKS) {
+        return Ok(link_layout(false));
+    }
     let dip = |px: i32| (px as f32 / scale).ceil() as i32;
     let width_of = |text: &str| measure(hwnd, font, text, None).map(|s| dip(s.cx));
     let mut label_width = 130;
@@ -107,7 +191,9 @@ fn measured_layout(hwnd: HWND, font: HFONT, spec: &Spec, scale: f32) -> Result<D
     let field_x = 20 + label_width + 8;
     let mut extra = BTreeMap::new();
     for f in &spec.fields {
-        if let Kind::Label(value) = &f.kind {
+        if matches!(f.kind, Kind::Multiline(_)) {
+            extra.insert(f.row, 50);
+        } else if let Kind::Label(value) = &f.kind {
             let size = measure(
                 hwnd,
                 font,
@@ -127,6 +213,7 @@ fn measured_layout(hwnd: HWND, font: HFONT, spec: &Spec, scale: f32) -> Result<D
                 Kind::List { .. } => (field_x, field_width, 250),
                 Kind::Choice { .. } => (field_x, field_width, 180),
                 Kind::Label(_) => (field_x, field_width, 34 + extra[&f.row]),
+                Kind::Multiline(_) => (field_x, field_width, 78),
                 _ => (
                     field_x,
                     if f.id == 208 {
@@ -172,6 +259,7 @@ pub(super) enum Kind {
         value: String,
         secret: bool,
     },
+    Multiline(String),
     Choice {
         items: Vec<&'static str>,
         selected: usize,
@@ -328,7 +416,7 @@ pub(super) fn input() -> Input {
         .collect()
 }
 pub(super) fn take_actions() -> VecDeque<Action> {
-    if is_network() {
+    if is_network() || link::active() {
         return VecDeque::new();
     }
     drain_actions()
@@ -339,7 +427,7 @@ pub(super) fn take_network_actions() -> VecDeque<Action> {
     }
     drain_actions()
 }
-fn drain_actions() -> VecDeque<Action> {
+pub(super) fn drain_actions() -> VecDeque<Action> {
     ACTIONS.with(|s| {
         s.try_borrow_mut()
             .map(|mut s| std::mem::take(&mut *s))
@@ -355,6 +443,14 @@ fn action(action: Action) {
             s.push_back(action);
         }
     });
+    if link::active() {
+        link::post(owner);
+        return;
+    }
+    if program::active() {
+        super::hub::settings_message(settings_window::Message::DownloadProgramAction);
+        return;
+    }
     // SAFETY: asynchronous wake on the live owner. No payload pointer or APP borrow.
     let _ = unsafe {
         PostMessageW(
@@ -545,6 +641,15 @@ impl Prepared {
                 HWND::default()
             };
             let (class, style, value, kind) = match &f.kind {
+                Kind::Edit { value, .. } if f.id == link::LINKS => (
+                    w!("EDIT"),
+                    WS_TABSTOP
+                        | WS_BORDER
+                        | WS_VSCROLL
+                        | WINDOW_STYLE((ES_MULTILINE | ES_AUTOHSCROLL | ES_AUTOVSCROLL) as u32),
+                    value.as_str(),
+                    InputKind::Text,
+                ),
                 Kind::Edit { value, secret } => (
                     w!("EDIT"),
                     WS_TABSTOP
@@ -558,6 +663,17 @@ impl Prepared {
                     } else {
                         InputKind::Text
                     },
+                ),
+                Kind::Multiline(value) => (
+                    w!("EDIT"),
+                    WS_TABSTOP
+                        | WS_BORDER
+                        | WS_VSCROLL
+                        | WINDOW_STYLE(
+                            (ES_MULTILINE | ES_AUTOHSCROLL | ES_AUTOVSCROLL | ES_WANTRETURN) as u32,
+                        ),
+                    value.as_str(),
+                    InputKind::Text,
                 ),
                 Kind::Choice { .. } => (
                     w!("COMBOBOX"),
@@ -615,6 +731,10 @@ impl Prepared {
                 label,
                 kind,
             });
+            if f.id == link::LINKS || matches!(f.kind, Kind::Multiline(_)) {
+                // The only box here with a scroll bar of its own to darken.
+                oriel_shell::dark_mode::apply_window(control, oriel_shell::dark_mode::is_active());
+            }
             // SAFETY: initialized controls on this thread; pointers to strings live through their synchronous messages.
             unsafe {
                 match &f.kind {
@@ -877,11 +997,24 @@ pub(super) fn close(restore_focus: bool) {
 pub(super) fn set_value(id: u16, value: &str) {
     if let Some((_, _, children)) = handles() {
         if let Some(c) = children.iter().find(|c| {
-            c.id == id && (matches!(c.kind, InputKind::Text) || matches!(id, STATUS | 244))
+            c.id == id
+                && (matches!(c.kind, InputKind::Text)
+                    || matches!(id, STATUS | 244)
+                    || (id == 208 && program::active()))
         }) {
             // SAFETY: live UI child, string is copied synchronously.
             let _ = unsafe { SetWindowTextW(c.hwnd, PCWSTR(wide(value).as_ptr())) };
         }
+    }
+}
+
+pub(super) fn validate_form(valid: bool, error: &str) {
+    if let Some((_, _, children)) = handles() {
+        if let Some(primary) = children.iter().find(|c| c.id == OK) {
+            // SAFETY: this modal owns the primary button on the current thread.
+            let _ = unsafe { EnableWindow(primary.hwnd, valid) };
+        }
+        set_value(STATUS, error);
     }
 }
 pub(super) fn set_choice(id: u16, selected: usize) {
@@ -1153,7 +1286,75 @@ pub(super) fn retheme() {
     }
 }
 #[cfg(test)]
-fn with_owner(test: impl FnOnce(HWND)) {
+pub(super) fn push_test_action(action: Action) {
+    ACTIONS.with(|s| s.borrow_mut().push_back(action));
+}
+#[cfg(test)]
+pub(super) fn with_hidden_desktop(test: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    #[link(name = "user32")]
+    extern "system" {
+        fn CreateDesktopW(
+            desktop: PCWSTR,
+            device: PCWSTR,
+            devmode: *const core::ffi::c_void,
+            flags: u32,
+            desired_access: u32,
+            sa: *const core::ffi::c_void,
+        ) -> isize;
+        fn SetThreadDesktop(desktop: isize) -> BOOL;
+        fn CloseDesktop(desktop: isize) -> BOOL;
+    }
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let name = wide(&format!(
+        "oriel-link-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    // SAFETY: NUL-terminated desktop name, no SwitchDesktop call so user screen/focus is untouched.
+    let desktop = unsafe {
+        CreateDesktopW(
+            PCWSTR(name.as_ptr()),
+            PCWSTR::null(),
+            std::ptr::null(),
+            0,
+            0x01FF,
+            std::ptr::null(),
+        )
+    };
+    if desktop == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    struct Guard(isize);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            // SAFETY: worker thread has already exited before this guard drops.
+            unsafe {
+                let _ = CloseDesktop(self.0);
+            }
+        }
+    }
+    let _guard = Guard(desktop);
+    let result = std::thread::Builder::new()
+        .name("hidden-desktop-test".into())
+        .spawn(move || {
+            // SAFETY: fresh thread before any window/hook creation on it.
+            if !unsafe { SetThreadDesktop(desktop).as_bool() } {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(std::panic::catch_unwind(std::panic::AssertUnwindSafe(test)))
+        })?
+        .join();
+    match result {
+        Ok(Ok(Ok(()))) => Ok(()),
+        Ok(Ok(Err(panic))) => std::panic::resume_unwind(panic),
+        Ok(Err(err)) => Err(err),
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+#[cfg(test)]
+pub(super) fn with_owner(test: impl FnOnce(HWND)) {
     // SAFETY: the hidden owner and all dialogs belong to this test thread.
     unsafe {
         let owner = CreateWindowExW(
@@ -1416,6 +1617,14 @@ unsafe extern "system" fn proc(dialog: HWND, message: u32, wp: WPARAM, _: LPARAM
                     if let Some(index) = index {
                         action(Action::Selected(index, code == LBN_DBLCLK as u16));
                     }
+                    1
+                }
+                link::LINKS if code == EN_CHANGE as u16 && link::active() => {
+                    action(Action::Changed(input()));
+                    1
+                }
+                program::ARGUMENTS if code == EN_CHANGE as u16 && program::active() => {
+                    action(Action::Changed(input()));
                     1
                 }
                 242 if code == EN_CHANGE as u16 && is_network() => {

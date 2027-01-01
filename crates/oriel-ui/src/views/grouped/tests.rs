@@ -54,6 +54,156 @@ fn spans() -> Vec<Group> {
         },
     ]
 }
+
+#[test]
+fn details_groups_share_arrows_and_remember_collapse_in_the_same_folder() {
+    let mut m = model();
+    m.configure_groups(GroupBy::Type, true);
+    let txt = m.groups.iter().position(|g| g.label == ".TXT").unwrap();
+    assert_eq!(m.group_heading(txt), "⌄ .TXT (2)");
+    assert!(m.toggle_group(txt));
+    m.configure_groups(GroupBy::Name, true);
+    assert_eq!(m.indices.len(), 5);
+    m.configure_groups(GroupBy::Type, true);
+    assert_eq!(m.group_heading(txt), "› .TXT (2)");
+    assert_eq!(m.indices.len(), 3);
+    m.root = r"D:\other".into();
+    m.resort();
+    assert_eq!(m.group_heading(txt), "⌄ .TXT (2)");
+}
+
+#[test]
+fn details_groups_adjacent_headers_stay_clickable_after_all_collapse() {
+    use crate::views::details::Details;
+    let mut m = model();
+    m.configure_groups(GroupBy::Type, true);
+    let mut v = Details::new();
+    v.layout(&m, [15., 20., 223., 420.], 144, Metrics::default());
+    v.horizontal_key(true);
+    let [left, top, right, bottom] = v.body();
+    let row = v.columns.row_height;
+    assert!(v.scroll_offset()[0] > 0.);
+    assert_eq!(v.group_header_at(left, top - 1.), None);
+    assert_eq!(v.group_header_at(right, top), None);
+    assert_eq!(v.group_header_at(left, bottom), None);
+    assert_eq!(v.group_header_at(left, top + row), None);
+    for i in 0..m.groups.len() {
+        let y = top + row * (i as f32 + 0.5);
+        assert_eq!(v.group_header_at(left + 2., y), Some(i));
+        assert_eq!(v.row_at(&m, left + 2., y), None);
+        assert!(m.toggle_group(i));
+        v.refresh(&m);
+    }
+    assert!(m.indices.is_empty());
+    assert!(m.message.is_empty());
+    assert_eq!(v.visible_range(&m), 0..0);
+    for i in (0..m.groups.len()).rev() {
+        let y = top + row * (i as f32 + 0.5);
+        assert_eq!(v.group_header_at(right - 1., y), Some(i));
+        assert!(m.toggle_group(i));
+        v.refresh(&m);
+        assert_eq!(v.row_of(0), i + 1);
+    }
+    assert_eq!(m.indices.len(), 5);
+    v.layout(&m, [0., 0., 180., 100.], 96, Metrics::default());
+    v.set_scroll(&m, v.columns.row_height * 2.);
+    assert_eq!(v.group_header_at(5., v.body()[1] + 2.), Some(1));
+}
+
+#[test]
+fn details_groups_keep_labels_through_filter_sort_and_checkbox_changes() {
+    use crate::views::{
+        checkbox::{header_state, Header},
+        details::Details,
+    };
+    let mut m = model();
+    m.configure_groups(GroupBy::Type, true);
+    let mut v = Details::new();
+    v.set_checkboxes(true);
+    v.layout(&m, [0., 0., 800., 360.], 96, Metrics::default());
+    let txt = m.groups.iter().position(|g| g.label == ".TXT").unwrap();
+    assert!(m.toggle_group(txt));
+    m.set_filter("*.txt");
+    v.refresh(&m);
+    assert_eq!(m.groups.len(), 1);
+    assert_eq!(m.groups[0].count, 2);
+    assert!(!m.panel.filter_empty);
+    assert_eq!(v.group_header_at(60., v.body()[1] + 1.), Some(0));
+    assert!(m.indices.is_empty());
+    m.set_filter("");
+    m.set_order(oriel_fs::SortOrder {
+        direction: oriel_fs::SortDirection::Descending,
+        ..Default::default()
+    });
+    v.refresh(&m);
+    assert_eq!(m.indices.len(), 3);
+    let [x, y, _, _] = v.checkbox_header_rect().unwrap();
+    assert!(v.checkbox_press(&mut m, x + 1., y + 1.));
+    assert_eq!(header_state(&m.selection, &m.indices), Header::All);
+    assert!(m.toggle_group(txt));
+    v.refresh(&m);
+    assert_eq!(header_state(&m.selection, &m.indices), Header::Some);
+    let start = m.groups[txt].start;
+    assert_eq!(m.indices[start..start + 2], [0, 2]);
+    assert!(v.checkbox_press(&mut m, x + 1., y + 1.));
+    assert!(v.checkbox_press(&mut m, x + 1., y + 1.));
+    assert_eq!(header_state(&m.selection, &m.indices), Header::None);
+}
+
+#[test]
+#[ignore = "manual timings for IMP-050"]
+fn details_groups_cost_25000() {
+    use crate::views::checkbox::{header_state, Header};
+    use std::{hint::black_box, time::Instant};
+    let mut m = model();
+    m.set_listing(Arc::new(FolderListing {
+        entries: (0..25_000)
+            .map(|i| {
+                let name = format!("item{i:05}.ext{}", i % 10);
+                Entry::new(name.encode_utf16().collect(), 0, 42, 0).unwrap()
+            })
+            .collect(),
+        directory_mtime: 0,
+        timings: Default::default(),
+    }));
+    m.configure_groups(GroupBy::Type, true);
+    fn measure(name: &str, mut run: impl FnMut()) {
+        let mut times = Vec::new();
+        for _ in 0..21 {
+            let start = Instant::now();
+            run();
+            times.push(start.elapsed());
+        }
+        times.sort();
+        eprintln!("{name}: median {:?}, p95 {:?}", times[10], times[19]);
+    }
+    for state in [Header::None, Header::All, Header::Some] {
+        match state {
+            Header::None => m.selection.selected.clear(),
+            Header::All => m.selection.select_all(&m.indices),
+            Header::Some => {
+                m.selection.selected.remove(m.indices.last().unwrap());
+            }
+        }
+        measure(state.name(), || {
+            assert_eq!(
+                header_state(black_box(&m.selection), black_box(&m.indices)),
+                state
+            );
+        });
+    }
+    measure("split", || {
+        black_box(crate::pane::group::split(
+            &m.indices,
+            &m.listing.as_ref().unwrap().entries,
+            GroupBy::Type,
+            &crate::pane::group::Clock::now(),
+            &EN,
+        ));
+    });
+    measure("toggle", || assert!(m.toggle_group(0)));
+}
+
 #[test]
 fn grouped_layout_headers_cells_hit_keys_and_marquee() {
     for flow in [
@@ -177,7 +327,7 @@ fn grouped_views_reuse_details_order_all_modes_and_skip_collapsed_items() {
             v.set_scroll(&m, 0.);
             assert_eq!(v.group_header_at(9., if icon { 23. } else { 5. }), Some(0));
             m.configure_groups(by, false);
-            assert_eq!(m.indices, details.indices, "Details must remain expanded");
+            assert_eq!(m.indices, details.indices, "collapse disabled");
             m.configure_groups(by, true);
             assert!(m.indices.is_empty(), "collapse remains in this pane/folder");
             m.root = r"C:\other".into();

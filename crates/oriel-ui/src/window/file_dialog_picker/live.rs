@@ -74,7 +74,7 @@ impl Picker {
             });
         }
         let family = settings_window::edit_faces::for_settings(self.hwnd, s);
-        for host in [&mut self.name, &mut self.address] {
+        for host in [&mut self.name, &mut self.address, &mut self.rename] {
             host.configure_font(self.dpi, appearance_assets::chrome_font(14.), &family)?;
         }
         let req = &self.model.req;
@@ -83,6 +83,9 @@ impl Picker {
                 .as_deref()
                 .unwrap_or(self.labels.file_name),
         );
+        let _ = self
+            .rename
+            .set_accessible_name(language::strings().t(oriel_core::catalogue::Key::Rename));
         let _ = self.address.set_accessible_name(self.labels.current_folder);
         // SAFETY: a live, owned HWND copies the terminated title synchronously.
         let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(title(req, &self.labels))) };
