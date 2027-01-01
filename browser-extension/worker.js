@@ -5,20 +5,29 @@ import {createBubble} from './bubble.mjs';
 import {createForms} from './forms.mjs';
 import {createArrivals} from './arrivals.mjs';
 import {createSites} from './sites.mjs';
+import {onTurnChange, whenActive} from './turn.mjs';
 
 const {local, session} = chrome.storage;
 const browser = /Edg\//.test(navigator.userAgent) ? 'edge' : 'chrome';
 const key = id => 'download:'+id;
 let latestTakeover;
+let cachedTakeover;
 const forms = chrome.webRequest && createForms(chrome.webRequest);
 const arrivals = chrome.webRequest?.onCompleted && createArrivals(chrome.webRequest);
-function listenForTakeover(enabled) {
+function listenForTakeover(enabled, keepObserved) {
   forms?.listen(enabled);
-  arrivals?.listen(enabled);
+  arrivals?.listen(enabled, keepObserved);
 }
-listenForTakeover(true);
+function syncTakeoverListeners() {
+  return whenActive(() => listenForTakeover((latestTakeover ?? cachedTakeover) !== false),
+    () => listenForTakeover(false, true));
+}
+void syncTakeoverListeners();
 void session.get('takeover').then(({takeover}) => {
-  if (latestTakeover === undefined && takeover === false) listenForTakeover(false);
+  if (latestTakeover === undefined && takeover === false) {
+    cachedTakeover = false;
+    return syncTakeoverListeners();
+  }
 }).catch(() => {});
 const ordinary = async () => Object.entries(await session.get(null))
   .filter(([id]) => id.startsWith('download:')).map(([, row]) => row);
@@ -36,7 +45,7 @@ async function send(payload) {
   sites.learn(reply.excluded);
   if (typeof reply.takeover === 'boolean') {
     latestTakeover = reply.takeover;
-    listenForTakeover(latestTakeover);
+    void syncTakeoverListeners();
     void session.set({takeover:latestTakeover}).catch(() => {});
   }
   return reply;
@@ -146,7 +155,7 @@ const takeover = createTakeover(chrome, {
   },
 });
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
-  void takeover.filename(item, suggest).catch(() => {});
+  void whenActive(() => takeover.filename(item, suggest).catch(() => {}), () => suggest());
   return true;
 });
 
@@ -172,16 +181,18 @@ async function askAboutAllSites(reason) {
   if (siteQuestion !== undefined) return;
   if (isOn ? await chrome.permissions.contains(access) : reason !== 'install') return;
   await local.set({siteQuestion:'open'});
-  await bubble.open();
+  await whenActive(() => bubble.open());
 }
 
 // The browser may close the bubble while it asks for the permission, so the worker finishes.
-async function allowAllSites() {
-  const {siteQuestion} = await local.get('siteQuestion');
-  if (siteQuestion !== 'allowing' || !await chrome.permissions.contains(access)) return;
-  const reply = await send({type:'enable'});
-  await local.set({siteQuestion:reply.status === 'ok' ? 'answered' : 'open'});
-  return reply;
+function allowAllSites() {
+  return whenActive(async () => {
+    const {siteQuestion} = await local.get('siteQuestion');
+    if (siteQuestion !== 'allowing' || !await chrome.permissions.contains(access)) return;
+    const reply = await send({type:'enable'});
+    await local.set({siteQuestion:reply.status === 'ok' ? 'answered' : 'open'});
+    return reply;
+  });
 }
 chrome.permissions.onAdded?.addListener(() => void allowAllSites().catch(() => {}));
 
@@ -221,12 +232,20 @@ const recover = poll => takeover.wake(poll).then(() => queue(poll ? connected : 
 async function installMenu() {
   if (!chrome.contextMenus) return;
   await chrome.contextMenus.removeAll();
-  chrome.contextMenus.create({
-    id:menuId, title:chrome.i18n.getMessage('downloadWithOriel'),
-    contexts:['link','image','video','audio'], targetUrlPatterns:access.origins,
-  }, () => { void chrome.runtime.lastError; });
+  await whenActive(() => {
+    chrome.contextMenus.create({
+      id:menuId, title:chrome.i18n.getMessage('downloadWithOriel'),
+      contexts:['link','image','video','audio'], targetUrlPatterns:access.origins,
+    }, () => { void chrome.runtime.lastError; });
+  });
 }
+onTurnChange(() => {
+  void syncTakeoverListeners();
+  void installMenu().catch(() => {});
+  void whenActive(() => {}, () => takeover.restIfIdle().catch(() => {}));
+});
 chrome.contextMenus?.onClicked.addListener((info, tab) => {
+  // Skip whenActive so the permission request runs during the user's click gesture.
   void takeover.click(info, tab).then(() => queue(() => update())).catch(() => {});
 });
 chrome.alarms?.onAlarm.addListener(({name}) => {
@@ -234,13 +253,13 @@ chrome.alarms?.onAlarm.addListener(({name}) => {
 });
 chrome.runtime.onInstalled.addListener(({reason}) => {
   void installMenu().catch(() => {});
-  void askAboutAllSites(reason).catch(() => {});
-  void bubble.refresh();
+  void whenActive(() => askAboutAllSites(reason).catch(() => {}));
+  void whenActive(() => bubble.refresh());
 });
 chrome.runtime.onStartup.addListener(() => {
   void recover();
-  void greet();
-  void bubble.refresh();
+  void whenActive(greet);
+  void whenActive(() => bubble.refresh());
 });
 // Chrome can run replaced worker files with the manifest it loaded before the replacement.
 const loadedManifestVersion = chrome.runtime.getManifest().version;

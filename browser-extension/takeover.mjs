@@ -690,7 +690,7 @@ export function createTakeover(api, {
   }
 
   return {
-    filename, placed:checkDownload, ended, click, wake, takenTasks, checkDownload,
+    filename, placed:checkDownload, ended, click, wake, takenTasks, checkDownload, restIfIdle,
     handles: id => downloads.has(id),
     busy: async () => menuClicks > 0 || active.size > 0 || (await rows()).some(row => row.stage !== 'taken' ||
       row.id !== undefined),

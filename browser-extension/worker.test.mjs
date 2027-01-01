@@ -2,15 +2,19 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
+const identity = fs.readFileSync(new URL('../crates/oriel-core/src/identity.rs', import.meta.url), 'utf8');
+const releaseId = identity.match(/pub const RELEASE:[^}]*extension_id: "([a-p]{32})"/)[1];
+
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
 const bubblePage = 'chrome-extension://self/popup.html';
 let visits = 0;
 
 // The installer writes `config.js`, so the worker is loaded with one of the test.
-function workerModule() {
+function workerModule(dev) {
   const config = "data:text/javascript,export const hostName='test.host', version='1.0'";
   const source = fs.readFileSync(new URL('worker.js', import.meta.url), 'utf8')
     .replace("'./config.js'", JSON.stringify(config))
+    .replace("'./turn.mjs'", dev ? "'./dev-turn.mjs'" : "'./turn.mjs'")
     .replace(/from '(\.\/[^']+)'/g, (_, file) => `from '${new URL(file, import.meta.url)}'`);
   return 'data:text/javascript,' + encodeURIComponent(source + '\n//' + ++visits);
 }
@@ -18,12 +22,16 @@ function workerModule() {
 // As much of a browser as the worker needs to start.
 async function start(answer = () => ({}), badge = '', cachedTakeover, {
   webRequest = true, loadedManifest = '1.3.1', diskManifest = loadedManifest, local = {}, item, granted = () => true,
+  release, requestPermission = async () => true,
 } = {}) {
   const sent = [];
   const listeners = {};
   const filters = {};
   const badges = [];
   const popups = [];
+  const menus = new Set();
+  const panels = [];
+  const reads = [];
   const session = cachedTakeover === undefined ? {} : {takeover:cachedTakeover};
   const event = name => ({
     addListener:(listener, filter) => { listeners[name] = listener; filters[name] = filter; },
@@ -31,9 +39,12 @@ async function start(answer = () => ({}), badge = '', cachedTakeover, {
   });
   const reloads = [];
   const storage = data => ({
-    get:async keys => structuredClone(keys === null ? data : Object.fromEntries(
-      [keys].flat().filter(key => Object.hasOwn(data, key)).map(key => [key, data[key]]),
-    )),
+    get:async keys => {
+      reads.push(keys);
+      return structuredClone(keys === null ? data : Object.fromEntries(
+        [keys].flat().filter(key => Object.hasOwn(data, key)).map(key => [key, data[key]]),
+      ));
+    },
     set:async values => { Object.assign(data, structuredClone(values)); },
     remove:async key => { delete data[key]; },
   });
@@ -50,11 +61,20 @@ async function start(answer = () => ({}), badge = '', cachedTakeover, {
         (state === undefined || state === item.state) ? [{...item}] : [],
       pause:async () => { item.paused = true; },
       resume:async () => { item.paused = false; },
-      setUiOptions:async () => {}, download:async () => 1,
+      setUiOptions:async ({enabled}) => { panels.push(enabled); }, download:async () => 1,
       erase:async () => { item.erased = true; },
       onDeterminingFilename:event('filename'), onChanged:event('changed'), onErased:event('erased'),
     },
-    contextMenus:{onClicked:event('menu'), removeAll:async () => {}, create() {}},
+    contextMenus:{onClicked:event('menu'), removeAll:async () => menus.clear(), create:({id}) => menus.add(id)},
+    management: release && {
+      get:async id => {
+        assert.equal(id, releaseId);
+        if (release.enabled === undefined) throw Error('not installed');
+        return {id, enabled:release.enabled};
+      },
+      onEnabled:event('enabled'), onDisabled:event('disabled'),
+      onInstalled:event('extensionInstalled'), onUninstalled:event('uninstalled'),
+    },
     cookies:{getAll:async () => []},
     webRequest:webRequest ? {
       onBeforeRequest:event('request'), onBeforeSendHeaders:event('requestHeaders'),
@@ -62,7 +82,7 @@ async function start(answer = () => ({}), badge = '', cachedTakeover, {
       onCompleted:event('completed'),
     } : undefined,
     i18n:{getMessage:key => key},
-    permissions:{contains:async () => granted(), request:async () => true, onAdded:event('permission')},
+    permissions:{contains:async () => granted(), request:requestPermission, onAdded:event('permission')},
     runtime:{
       id:'self', getURL:file => 'chrome-extension://self/' + file,
       getManifest:() => ({version:loadedManifest}),
@@ -89,7 +109,7 @@ async function start(answer = () => ({}), badge = '', cachedTakeover, {
     return {ok:true, json:async () => ({version:diskManifest, homepage_url:'https://portal.test/'})};
   };
   try {
-    await import(workerModule());
+    await import(workerModule(!!release));
     await settle();
   } catch (error) {
     leave();
@@ -101,10 +121,148 @@ async function start(answer = () => ({}), badge = '', cachedTakeover, {
     await settle();
     return {isAnswered, reply};
   };
-  return {sent, listeners, filters, badges, popups, reloads, session, ask, leave};
+  return {sent, listeners, filters, badges, popups, reloads, session, menus, panels, reads, ask, leave};
 }
 
 const withoutFrame = ({v, browser, ...message}) => message;
+
+const requestEvents = ['request','requestHeaders','responseHeaders','requestError','completed'];
+const menuId = 'takeover-download';
+const newDownload = () => ({id:7, url:'https://portal.test/file.zip', referrer:'https://portal.test/', filename:'file.zip',
+  startTime:new Date().toISOString(), mime:'application/zip', totalBytes:8 * 1024 * 1024, bytesReceived:0, state:'in_progress'});
+
+test('release enters takeover synchronously before its filename listener returns', async () => {
+  const item = newDownload();
+  const worker = await start(undefined, '', false, {item});
+  try {
+    worker.reads.length = 0;
+    let asyncResponse;
+    const done = new Promise(resolve => { asyncResponse = worker.listeners.filename(item, resolve); });
+    assert.equal(asyncResponse, true);
+    assert.deepEqual(worker.reads, [null], 'the takeover journal read started inline');
+    await done;
+    await settle();
+  } finally { worker.leave(); }
+});
+
+for (const [variant, release] of [
+  ['release', undefined],
+  ['active Dev', {enabled:false}],
+  ['Dev handling a stale menu click', {enabled:true}],
+]) {
+  test(`${variant} requests permission before the menu click listener returns`, async () => {
+    let requests = 0;
+    const worker = await start(undefined, '', false, {release, requestPermission:async () => {
+      requests++;
+      return false;
+    }});
+    try {
+      worker.listeners.menu({menuItemId:menuId, linkUrl:newDownload().url}, {});
+      assert.equal(requests, 1);
+    } finally {
+      await settle();
+      worker.leave();
+    }
+  });
+}
+
+test('Dev yields new downloads and site questions while release is enabled, even after a host reply', async () => {
+  const item = newDownload();
+  const worker = await start(() => ({takeover:true}), '', true, {release:{enabled:true}, item, granted:() => false});
+  try {
+    assert.ok(requestEvents.every(event => !worker.listeners[event]));
+    assert.deepEqual([...worker.menus], []);
+    const calls = [];
+    assert.equal(worker.listeners.filename(item, (...args) => calls.push(args)), true);
+    worker.listeners.installed({reason:'install'});
+    worker.listeners.startup();
+    await settle();
+    assert.deepEqual(calls, [[]]);
+    assert.deepEqual(worker.sent, []);
+    assert.equal(item.paused, undefined);
+    assert.ok(!worker.panels.includes(false));
+    assert.deepEqual(worker.popups, []);
+    await worker.ask({type:'recent'});
+    assert.ok(requestEvents.every(event => !worker.listeners[event]));
+    assert.deepEqual([...worker.menus], []);
+  } finally { worker.leave(); }
+});
+
+test('Dev completes a held download across a switch and restores intake on switch back', async () => {
+  const release = {enabled:false};
+  const local = {};
+  const item = newDownload();
+  let takeover = true;
+  const worker = await start(({type}) => ({takeover, host:'portal.test',
+    status:{where:'match', ready:'ok', adopt:'adopted', done:'received'}[type] ?? 'none'}),
+    '', true, {release, item, local});
+  try {
+    assert.ok(requestEvents.every(event => worker.listeners[event]));
+    assert.deepEqual([...worker.menus], [menuId]);
+    await new Promise(resolve => worker.listeners.filename(item, resolve));
+    assert.equal(item.paused, true);
+    assert.equal(worker.panels.at(-1), false);
+    worker.listeners.completed({url:item.url});
+    release.enabled = true;
+    worker.listeners.enabled({id:releaseId});
+    await settle();
+    assert.ok(requestEvents.every(event => !worker.listeners[event]));
+    assert.deepEqual([...worker.menus], []);
+    assert.equal(worker.panels.at(-1), false, 'do not show the panel while the held item is still moving');
+    worker.listeners.changed({id:item.id, filename:{current:item.filename}});
+    await settle();
+    assert.equal(item.paused, false, 'an arrival already seen before the switch still protects the download');
+    assert.equal(worker.sent.some(({type}) => type === 'take'), false);
+    Object.assign(item, {state:'complete', fileSize:item.totalBytes, endTime:new Date().toISOString()});
+    worker.listeners.changed({id:item.id, state:{current:'complete'}});
+    await settle();
+    assert.equal(worker.sent.filter(({type}) => type === 'adopt').length, 1);
+    assert.equal(worker.sent.filter(({type}) => type === 'done').length, 1);
+    assert.equal(item.erased, true);
+    assert.equal(worker.panels.at(-1), true);
+
+    release.enabled = false;
+    worker.listeners.disabled({id:releaseId});
+    await settle();
+    assert.ok(requestEvents.every(event => worker.listeners[event]));
+    assert.deepEqual([...worker.menus], [menuId]);
+
+    worker.panels.length = 0;
+    release.enabled = true;
+    worker.listeners.extensionInstalled({id:releaseId});
+    await settle();
+    assert.deepEqual([...worker.menus], []);
+    assert.deepEqual(worker.panels, [true]);
+    release.enabled = undefined;
+    worker.listeners.uninstalled(releaseId);
+    await settle();
+    assert.ok(requestEvents.every(event => worker.listeners[event]));
+    assert.deepEqual([...worker.menus], [menuId]);
+  } finally {
+    release.enabled = false;
+    takeover = false;
+    await worker.ask({type:'recent'});
+    worker.leave();
+  }
+});
+
+test('fresh Dev workers read live state on startup and for each filename', async () => {
+  const release = {enabled:false};
+  for (const enabled of [true, false, undefined]) {
+    release.enabled = enabled;
+    const item = newDownload();
+    const worker = await start(undefined, '', true, {release, item});
+    try {
+      assert.deepEqual([...worker.menus], enabled ? [] : [menuId]);
+      assert.equal(requestEvents.every(event => !!worker.listeners[event] === !enabled), true);
+      release.enabled = true;
+      const calls = [];
+      await new Promise(resolve => worker.listeners.filename(item, (...args) => { calls.push(args); resolve(); }));
+      assert.deepEqual(calls, [[]]);
+      assert.deepEqual(worker.sent, []);
+    } finally { worker.leave(); }
+  }
+});
 
 test('a delayed done and a refused done both protect the browser history from erase', async () => {
   for (const retry of [false,true]) {
@@ -196,7 +354,7 @@ test('a worker without webRequest still offers a regular download', async () => 
 test('a stale manifest reloads only once per disk version across worker starts', async () => {
   const local = {};
   for (const [diskManifest, expectedReloads] of [
-    ['1.3.1', 1], ['1.3.1', 0], ['1.3.3', 1], ['1.3.1', 0],
+    ['1.3.1', 1], ['1.3.1', 0], ['1.3.4', 1], ['1.3.1', 0],
   ]) {
     const worker = await start(undefined, '', undefined, {loadedManifest:'1.3.0', diskManifest, local});
     try {
@@ -205,7 +363,7 @@ test('a stale manifest reloads only once per disk version across worker starts',
       assert.deepEqual(worker.session, {});
     } finally { worker.leave(); }
   }
-  assert.deepEqual(local, {triedManifestVersions:['1.3.1', '1.3.3']});
+  assert.deepEqual(local, {triedManifestVersions:['1.3.1', '1.3.4']});
 });
 
 test('a stale manifest waits until an active browser download ends', async () => {

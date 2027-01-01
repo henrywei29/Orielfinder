@@ -28,12 +28,14 @@ export function createArrivals(webRequest, clock = globalThis, now = () => perfo
     timer ??= clock.setTimeout(expire, lifetime);
   }
 
-  function listen(enabled) {
-    if (enabled === listening) return;
-    listening = enabled;
-    if (enabled) webRequest.onCompleted.addListener(completed, filter);
-    else {
-      webRequest.onCompleted.removeListener(completed);
+  function listen(enabled, keepObserved = false) {
+    if (enabled !== listening) {
+      listening = enabled;
+      if (enabled) webRequest.onCompleted.addListener(completed, filter);
+      else webRequest.onCompleted.removeListener(completed);
+    }
+    // While yielding, a completion already observed can still protect a held download.
+    if (!enabled && !keepObserved) {
       clock.clearTimeout(timer);
       timer = undefined;
       arrivals.clear();

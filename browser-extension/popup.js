@@ -1,5 +1,6 @@
 import {hostname} from './logic.mjs';
 import {access} from './takeover.mjs';
+import {onTurnChange, whenActive} from './turn.mjs';
 
 const refreshMs = 1000;
 const localize = key => chrome.i18n.getMessage(key);
@@ -188,13 +189,14 @@ function showSite(site, paused) {
   byId('site').hidden = false;
 }
 
+function toggleQuestion(isOpen) {
+  byId('question').hidden = !isOpen;
+  byId('usual').hidden = isOpen;
+}
+
 // Only a click may ask the browser for the permission, so nothing is awaited before that.
 function showQuestion() {
   const answer = siteQuestion => chrome.storage.local.set({siteQuestion}).catch(() => {});
-  const show = isOpen => {
-    byId('question').hidden = !isOpen;
-    byId('usual').hidden = isOpen;
-  };
   byId('question-text').textContent = localize('allowAllQuestion');
   byId('allow-all').textContent = localize('allowAll');
   byId('later').textContent = localize('later');
@@ -205,14 +207,14 @@ function showQuestion() {
       return;
     }
     await ask({type:'allowAllSites'});
-    show(false);
+    toggleQuestion(false);
     await showSettings();
   };
   byId('later').onclick = async () => {
     await answer('answered');
-    show(false);
+    toggleQuestion(false);
   };
-  show(true);
+  toggleQuestion(true);
 }
 
 async function showSettings() {
@@ -239,6 +241,13 @@ async function showSettings() {
 
 
 const {siteQuestion} = await chrome.storage.local.get('siteQuestion');
-if (siteQuestion === 'open' || siteQuestion === 'allowing') showQuestion();
+if (siteQuestion === 'open' || siteQuestion === 'allowing') {
+  void whenActive(showQuestion);
+  onTurnChange(() => void chrome.storage.local.get('siteQuestion').then(({siteQuestion}) => {
+    if (siteQuestion === 'open' || siteQuestion === 'allowing') {
+      return whenActive(showQuestion, () => toggleQuestion(false));
+    }
+  }).catch(() => {}));
+}
 void refresh();
 void showSettings();

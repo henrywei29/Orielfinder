@@ -42,7 +42,7 @@ const css = fs.readFileSync(new URL('popup.css', import.meta.url), 'utf8');
 let visits = 0;
 
 async function open({
-  url, answers = {}, takeover = false, granted = false, accept = () => true, siteQuestion,
+  url, answers = {}, takeover = false, granted = false, accept = () => true, siteQuestion, management,
 } = {}) {
   const ids = {};
   for (const [tag, id] of html.matchAll(/<[^>]* id="([^"]+)"[^>]*>/g)) {
@@ -58,6 +58,7 @@ async function open({
     setTimeout(run) { page.nextLook = run; return 1; },
     clearTimeout() {},
     chrome:{
+      management,
       i18n:{getMessage:key => key},
       tabs:{query:async () => url ? [{url}] : []},
       runtime:{sendMessage:async message => {
@@ -83,10 +84,44 @@ async function open({
   const original = Object.fromEntries(Object.keys(scope).map(key => [key, globalThis[key]]));
   Object.assign(globalThis, scope);
   page.leave = () => Object.assign(globalThis, original);
-  await import('./popup.js?visit=' + ++visits);
+  if (management) {
+    const source = fs.readFileSync(new URL('popup.js', import.meta.url), 'utf8')
+      .replace("'./turn.mjs'", "'./dev-turn.mjs'")
+      .replace(/from '(\.\/[^']+)'/g, (_, file) => `from '${new URL(file, import.meta.url)}'`);
+    await import('data:text/javascript,' + encodeURIComponent(source + '\n//' + ++visits));
+  } else {
+    await import('./popup.js?visit=' + ++visits);
+  }
   await settle();
   return page;
 }
+
+test('a previously queued all-sites question stays hidden while Dev yields', async () => {
+  let enabled = true;
+  let enabledListener;
+  let disabledListener;
+  let releaseId;
+  const page = await open({siteQuestion:'open', management:{
+    get:async id => { releaseId = id; return {id, enabled}; },
+    onEnabled:{addListener:listener => { enabledListener = listener; }},
+    onDisabled:{addListener:listener => { disabledListener = listener; }},
+    onInstalled:{addListener() {}}, onUninstalled:{addListener() {}},
+  }});
+  try {
+    assert.equal(page.ids.question.hidden, true);
+    assert.equal(page.ids.usual.hidden, false);
+    enabled = false;
+    disabledListener({id:releaseId});
+    await settle();
+    assert.equal(page.ids.question.hidden, false);
+    enabled = true;
+    enabledListener({id:releaseId});
+    await settle();
+    assert.equal(page.ids.question.hidden, true);
+    assert.equal(page.ids.usual.hidden, false);
+    assert.equal(page.stored.siteQuestion, 'open');
+  } finally { page.leave(); }
+});
 
 const pause = {action:'pause', label:'Pause', icon:'P'};
 const retry = {action:'resume', label:'Retry', icon:null};

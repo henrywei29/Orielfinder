@@ -7,6 +7,7 @@ const { hostname, determine, retryList, completion, report, replay, shouldReload
 require('./takeover.test.mjs');
 require('./bubble.test.mjs');
 require('./popup.test.mjs');
+require('./dev.test.mjs');
 require('./sites.test.mjs');
 require('./worker.test.mjs');
 
@@ -123,7 +124,7 @@ test('both public keys match allowed native origins', () => {
   ]);
   assert.equal(manifest.incognito,'not_allowed');
   assert.deepEqual(manifest.host_permissions, ['http://*/*','https://*/*']);
-  assert.equal(manifest.version, '1.3.3');
+  assert.equal(manifest.version, '1.3.5');
   const identity = fs.readFileSync(__dirname+'/../crates/oriel-core/src/identity.rs','utf8');
   const ids = [...identity.matchAll(/extension_id: "([a-p]{32})"/g)].map(m => m[1]);
   // Chromium takes the first 128 bits of SHA-256(SPKI DER) and maps hex 0..f to a..p.

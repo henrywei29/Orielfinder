@@ -1,5 +1,6 @@
 //! Called by the settings worker only. The host never registers itself.
 use super::*;
+use oriel_core::{build_info::is_dev, identity::Identity};
 use std::path::PathBuf;
 use windows::{
     core::{HSTRING, PCWSTR},
@@ -44,20 +45,21 @@ fn manifest(exe: &Path) -> Value {
     json!({"name":CURRENT.browser_host,"description":"OrielFolder","path":exe,"type":"stdio","allowed_origins":[origin()]})
 }
 
-fn bundled_files(mut file: impl FnMut(&str, &[u8]) -> io::Result<()>) -> io::Result<()> {
+fn extension_manifest(dev: bool) -> io::Result<Vec<u8>> {
     let mut manifest: Value = serde_json::from_str(SOURCE)?;
-    if cfg!(feature = "release") {
+    if dev {
+        manifest["name"] = json!("OrielFolder Dev");
+        manifest["permissions"]
+            .as_array_mut()
+            .ok_or(io::ErrorKind::InvalidData)?
+            .push(json!("management"));
+    } else {
         manifest["key"] = json!(include_str!("../../../browser-extension/release.pub").trim());
     }
-    file("manifest.json", &serde_json::to_vec(&manifest)?)?;
-    file(
-        "config.js",
-        format!(
-            "export const hostName = '{}', version = '{VERSION}';\n",
-            CURRENT.browser_host
-        )
-        .as_bytes(),
-    )?;
+    Ok(serde_json::to_vec(&manifest)?)
+}
+
+fn shared_files(mut file: impl FnMut(&str, &[u8]) -> io::Result<()>) -> io::Result<()> {
     macro_rules! assets {
         ($($file:literal),+) => { $(
             file($file,include_bytes!(concat!("../../../browser-extension/",$file)))?;
@@ -71,7 +73,6 @@ fn bundled_files(mut file: impl FnMut(&str, &[u8]) -> io::Result<()>) -> io::Res
         "forms.mjs",
         "arrivals.mjs",
         "sites.mjs",
-        "popup.html",
         "popup.css",
         "popup.js"
     );
@@ -81,6 +82,25 @@ fn bundled_files(mut file: impl FnMut(&str, &[u8]) -> io::Result<()>) -> io::Res
         )+ };
     }
     locales!("en", "de", "es", "fr", "ja", "ko", "pl", "pt_BR", "zh_CN", "zh_TW");
+    Ok(())
+}
+
+fn bundle_dev_icons(mut file: impl FnMut(&str, &[u8]) -> io::Result<()>) -> io::Result<()> {
+    macro_rules! icon {
+        ($name:literal) => {
+            file(
+                $name,
+                include_bytes!(concat!("../../../browser-extension/dev-icons/", $name)),
+            )
+        };
+    }
+    icon!("16.png")?;
+    icon!("32.png")?;
+    icon!("48.png")?;
+    icon!("128.png")
+}
+
+fn bundle_release_icons(mut file: impl FnMut(&str, &[u8]) -> io::Result<()>) -> io::Result<()> {
     // The product ICO already contains native-size PNG frames.
     let ico = include_bytes!("../../../assets/product-icons/blue.ico");
     for entry in ico[6..]
@@ -98,8 +118,44 @@ fn bundled_files(mut file: impl FnMut(&str, &[u8]) -> io::Result<()>) -> io::Res
     Ok(())
 }
 
+fn bundled_files(
+    identity: &Identity,
+    mut file: impl FnMut(&str, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let dev = is_dev(identity);
+    file("manifest.json", &extension_manifest(dev)?)?;
+    let config = format!(
+        "export const hostName = '{}', version = '{VERSION}';\n",
+        identity.browser_host
+    );
+    file("config.js", config.as_bytes())?;
+    shared_files(&mut file)?;
+
+    const POPUP: &str = include_str!("../../../browser-extension/popup.html");
+    if dev {
+        file(
+            "turn.mjs",
+            include_bytes!("../../../browser-extension/dev-turn.mjs"),
+        )?;
+        file(
+            "dev.mjs",
+            include_bytes!("../../../browser-extension/dev.mjs"),
+        )?;
+        let popup = format!("{POPUP}<script type=\"module\" src=\"dev.mjs\"></script>\n");
+        file("popup.html", popup.as_bytes())?;
+        bundle_dev_icons(file)
+    } else {
+        file(
+            "turn.mjs",
+            include_bytes!("../../../browser-extension/turn.mjs"),
+        )?;
+        file("popup.html", POPUP.as_bytes())?;
+        bundle_release_icons(file)
+    }
+}
+
 fn matches_bundle(dir: &Path) -> bool {
-    bundled_files(|relative, expected| {
+    bundled_files(CURRENT, |relative, expected| {
         let path = dir.join(relative);
         if fs::metadata(&path)?.len() != expected.len() as u64 || fs::read(path)? != expected {
             return Err(io::ErrorKind::InvalidData.into());
@@ -125,7 +181,7 @@ fn install_files(paths: &AppPaths, exe: &Path) -> io::Result<PathBuf> {
         }
     }
     fs::create_dir(&staged)?;
-    bundled_files(|relative, bytes| {
+    bundled_files(CURRENT, |relative, bytes| {
         let path = staged.join(relative);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -351,6 +407,117 @@ fn forget_browser(paths: &AppPaths, browser: Browser, keep_files: bool) -> io::R
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oriel_core::identity::{DEV, RELEASE};
+    use std::collections::BTreeMap;
+
+    fn bundle(identity: &Identity) -> BTreeMap<String, Vec<u8>> {
+        let mut files = BTreeMap::new();
+        bundled_files(identity, |name, bytes| {
+            assert!(files.insert(name.to_owned(), bytes.to_vec()).is_none());
+            Ok(())
+        })
+        .unwrap();
+        files
+    }
+
+    #[test]
+    fn only_dev_bundles_the_release_switch() {
+        let dev = bundle(&DEV);
+        let release = bundle(&RELEASE);
+        assert_eq!(dev.len(), 28);
+        assert_eq!(release.len(), 27);
+        assert_eq!(
+            dev["dev.mjs"],
+            include_bytes!("../../../browser-extension/dev.mjs").as_slice()
+        );
+        assert!(!release.contains_key("dev.mjs"));
+        assert!(!dev.contains_key("dev-turn.mjs"));
+        assert!(!release.contains_key("dev-turn.mjs"));
+        assert_eq!(
+            dev["turn.mjs"],
+            fs::read("../../browser-extension/dev-turn.mjs").unwrap()
+        );
+
+        let popup = include_str!("../../../browser-extension/popup.html");
+        assert_eq!(release["popup.html"], popup.as_bytes());
+        assert_eq!(
+            dev["popup.html"],
+            format!("{popup}<script type=\"module\" src=\"dev.mjs\"></script>\n").as_bytes()
+        );
+        for (name, bytes) in &release {
+            let content = String::from_utf8_lossy(bytes);
+            for dev_only in [
+                "management",
+                RELEASE.extension_id,
+                "dev.mjs",
+                "dev-turn.mjs",
+            ] {
+                assert!(!content.contains(dev_only), "{name} contains {dev_only}");
+            }
+            if matches!(name.as_str(), "config.js" | "manifest.json") || name.ends_with(".png") {
+                continue;
+            }
+            let source = fs::read(Path::new("../../browser-extension").join(name)).unwrap();
+            assert!(bytes == &source, "{name}");
+            if !matches!(name.as_str(), "popup.html" | "turn.mjs") {
+                assert!(dev[name] == source, "{name}");
+            }
+        }
+        check_manifests(&dev["manifest.json"], &release["manifest.json"]);
+        check_config(&dev, &DEV);
+        check_config(&release, &RELEASE);
+        check_icons(&dev, &release);
+    }
+
+    fn check_manifests(dev: &[u8], release: &[u8]) {
+        let mut original: Value = serde_json::from_str(SOURCE).unwrap();
+        assert_eq!(original["version"], "1.3.5");
+        assert_eq!(original["name"], "__MSG_title__");
+        let permissions = original["permissions"].as_array().unwrap();
+        assert!(!permissions.contains(&json!("management")));
+        let dev: Value = serde_json::from_slice(dev).unwrap();
+        assert_eq!(dev["name"], "OrielFolder Dev");
+        assert_eq!(dev["version"], original["version"]);
+        assert!(dev["key"] == original["key"]);
+        let mut expected = permissions.clone();
+        expected.push(json!("management"));
+        assert_eq!(dev["permissions"], Value::Array(expected));
+
+        original["key"] = json!(include_str!("../../../browser-extension/release.pub").trim());
+        assert!(release == serde_json::to_vec(&original).unwrap());
+    }
+
+    fn check_config(files: &BTreeMap<String, Vec<u8>>, identity: &Identity) {
+        let config = format!(
+            "export const hostName = '{}', version = '{VERSION}';\n",
+            identity.browser_host
+        );
+        assert_eq!(files["config.js"], config.as_bytes());
+    }
+
+    fn check_icons(dev: &BTreeMap<String, Vec<u8>>, release: &BTreeMap<String, Vec<u8>>) {
+        let ico = fs::read("../../assets/product-icons/blue.ico").unwrap();
+        let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+        let (entries, _) = ico[6..6 + count * 16].as_chunks::<16>();
+        for size in [16, 32, 48, 128] {
+            let name = format!("{size}.png");
+            let source =
+                fs::read(Path::new("../../browser-extension/dev-icons").join(&name)).unwrap();
+            assert!(dev[&name] == source, "Dev {name} differs from dev-icons");
+
+            let entry = entries.iter().find(|e| e[..2] == [size, size]).unwrap();
+            let len = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+            let start = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+            assert!(
+                release[&name] == ico[start..start + len],
+                "Release {name} differs from blue.ico"
+            );
+            for png in [&dev[&name], &release[&name]] {
+                assert!(png.starts_with(b"\x89PNG"));
+                assert_eq!([png[19], png[23]], [size, size]);
+            }
+        }
+    }
 
     #[test]
     fn installed_worker_has_all_its_relative_imports() {
@@ -499,7 +666,7 @@ mod tests {
             json!([origin()])
         );
         assert_eq!(disk_version(&paths), VERSION);
-        assert_eq!(read(&live.join("manifest.json"))["version"], "1.3.3");
+        assert_eq!(read(&live.join("manifest.json"))["version"], "1.3.5");
         assert!(live.join("arrivals.mjs").is_file());
         assert_eq!(fs::read_dir(live.join("_locales")).unwrap().count(), 10);
         for size in [16, 32, 48, 128] {
